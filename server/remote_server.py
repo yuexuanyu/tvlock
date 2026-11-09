@@ -1,0 +1,2920 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+电视答题锁 · 远程看护服务端（单文件，纯标准库，SQLite，无第三方依赖）
+
+════════════════════════════════════════════════════════════════════
+它是干什么的
+════════════════════════════════════════════════════════════════════
+电视在家庭宽带 NAT 后面、没有公网 IP，家长在外面主动连电视是连不上的。
+所以方向反过来：**电视每 30 秒主动来问「有我的指令吗」**，顺手把状态报上来。
+这台服务器就是那个「双方都能连到的中间点」。
+
+它只转发几 KB 的 JSON、存一份最近状态，不做视频、不做实时流、不做 AI。
+一台常开的旧电脑、一台 NAS、一台 1 核 1G 的轻量云都能跑。
+
+════════════════════════════════════════════════════════════════════
+登录方式（2.1.1 起）
+════════════════════════════════════════════════════════════════════
+账号 + 密码，**不发短信**（短信要钱、要备案、要模板审核，对家用产品不划算）。
+
+    - 密码用 PBKDF2-HMAC-SHA256（20 万次迭代 + 每账号独立盐）存，
+      库里没有明文，也没有可逆的东西。
+    - 会话是 HttpOnly + SameSite=Lax 的随机 token，30 天过期，存在库里。
+    - 登录失败按 IP 限速（10 分钟内 8 次），防在线爆破。
+
+════════════════════════════════════════════════════════════════════
+怎么跑
+════════════════════════════════════════════════════════════════════
+    # 直接跑（需要本机有 python3）
+    python3 remote_server.py --port 8099 --db ./data/tvlock.db
+
+    # 或者用 Docker（推荐，见同目录 docker-compose.yml）
+    docker compose up -d
+
+电视上配置服务器地址（把 IP 换成这台机器的内网地址）：
+    adb shell am broadcast -a com.ts.launcher.action.GATE_CONFIG \\
+        --es cmd remote_set --es token '<管理口令>' --es url http://192.168.1.10:8099
+然后家长手机打开 http://192.168.1.10:8099 ，注册账号 → 输入电视上的 6 位绑定码。
+
+════════════════════════════════════════════════════════════════════
+安全模型
+════════════════════════════════════════════════════════════════════
+    - 设备身份 = ECDSA P-256 签名。电视首次启用时生成密钥对，这里只存公钥。
+      每个请求带 X-Device-Id / X-Device-Ts / X-Device-Sig，
+      签名内容 = deviceId|ts|sha256(body)。服务器不存任何设备私钥。
+    - 家长身份 = 账号密码 + 会话 token。绑定码 6 位、10 分钟有效、一次性。
+    - 越权：所有查询都按 account_id 过滤，家长只能看/控自己绑的电视。
+    - 传输：公网必须走 HTTPS（Cloudflare Tunnel / 反代）。电视端只接受
+      https://，或 http:// 且主机是内网/本机地址——所以局域网直连可以用 http。
+"""
+
+import argparse
+import base64
+import gzip
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+# ────────────────────────── P-256（只用来验签） ──────────────────────────
+# 与 tools/gen_license_v2.py 同一套参数。这里只需要 verify，不需要签发。
+
+P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+A = P - 3
+N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+GX = 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296
+GY = 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
+
+
+def _inv(x):
+    """模 P 求逆（曲线运算用）。"""
+    return pow(x, P - 2, P)
+
+
+def _invn(x):
+    """模 N 求逆（标量运算用）。
+
+    ⚠ 这两个不能混：验签里的 w = s^-1 是在**群的阶 N** 上求逆，用 P 求出来的是
+    另一个数，签名会永远验不过。这里踩过一次，别改回去。
+    """
+    return pow(x, N - 2, N)
+
+
+def _add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    x1, y1 = p1
+    x2, y2 = p2
+    if x1 == x2 and (y1 + y2) % P == 0:
+        return None
+    if p1 == p2:
+        lam = (3 * x1 * x1 + A) * _inv(2 * y1) % P
+    else:
+        lam = (y2 - y1) * _inv(x2 - x1) % P
+    x3 = (lam * lam - x1 - x2) % P
+    return (x3, (lam * (x1 - x3) - y1) % P)
+
+
+def _mul(k, pt):
+    r = None
+    while k:
+        if k & 1:
+            r = _add(r, pt)
+        pt = _add(pt, pt)
+        k >>= 1
+    return r
+
+
+def spki_to_point(der: bytes):
+    """从 X.509 SubjectPublicKeyInfo 尾部取 04||X||Y。P-256 的 SPKI 尾部固定 65 字节。"""
+    if len(der) < 65 or der[-65] != 0x04:
+        return None
+    return (int.from_bytes(der[-64:-32], "big"), int.from_bytes(der[-32:], "big"))
+
+
+def ecdsa_verify(pub_point, data: bytes, der_sig: bytes) -> bool:
+    """ECDSA-SHA256 验签（DER 编码签名）。纯 Python，一次约 1~2 ms。"""
+    try:
+        if not der_sig or der_sig[0] != 0x30:
+            return False
+        i = 2
+        if der_sig[i] != 0x02:
+            return False
+        ln = der_sig[i + 1]
+        r = int.from_bytes(der_sig[i + 2:i + 2 + ln], "big")
+        i = i + 2 + ln
+        if der_sig[i] != 0x02:
+            return False
+        ln2 = der_sig[i + 1]
+        s = int.from_bytes(der_sig[i + 2:i + 2 + ln2], "big")
+    except (IndexError, ValueError):
+        return False
+    if not (1 <= r < N and 1 <= s < N):
+        return False
+    z = int.from_bytes(hashlib.sha256(data).digest(), "big")
+    w = _invn(s)
+    pt = _add(_mul(z * w % N, (GX, GY)), _mul(r * w % N, pub_point))
+    return pt is not None and pt[0] % N == r
+
+
+# ────────────────────────── 密码 ──────────────────────────
+
+PBKDF2_ROUNDS = 200_000
+
+
+def hash_password(pw: str, salt_hex: str = None):
+    """返回 (salt_hex, hash_hex)。20 万次 PBKDF2，一次约 60~100 ms——登录慢一点，爆破更慢。"""
+    salt_hex = salt_hex or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt_hex), PBKDF2_ROUNDS)
+    return salt_hex, dk.hex()
+
+
+def verify_password(pw: str, salt_hex: str, expect_hex: str) -> bool:
+    _, got = hash_password(pw, salt_hex)
+    return hmac.compare_digest(got, expect_hex)
+
+
+# ────────────────────────── 存储 ──────────────────────────
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    username    TEXT UNIQUE NOT NULL,
+    salt        TEXT NOT NULL,
+    pwd         TEXT NOT NULL,
+    created     INTEGER
+);
+-- 2.3.0：监护人同意记录（P0-2 合规）。处理不满 14 周岁信息须监护人同意并留痕。
+CREATE TABLE IF NOT EXISTS consents (
+    account_id  INTEGER PRIMARY KEY,
+    version     TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    created     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+    id          TEXT PRIMARY KEY,
+    pub         TEXT NOT NULL,
+    bind_code   TEXT,
+    bind_exp    INTEGER DEFAULT 0,
+    account_id  INTEGER,
+    created     INTEGER,
+    last_seen   INTEGER DEFAULT 0,
+    status      TEXT,
+    -- 2.1.14：设备级授权。客户还没建账号时，售后也能先扫码开通（不用等注册）。
+    grant_until INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS commands (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id   TEXT NOT NULL,
+    op          TEXT NOT NULL,
+    args        TEXT,
+    created     INTEGER,
+    delivered   INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token       TEXT PRIMARY KEY,
+    account_id  INTEGER NOT NULL,
+    created     INTEGER,
+    expires     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_cmd_device ON commands(device_id, delivered);
+-- 2.1.4 OTA：托管配置包（单行，id 恒为 1）。
+-- payload 是运维要统一下发的配置 JSON，sig 是用与客户端一致的共享密钥做的 HMAC-SHA256，
+-- 客户端验签通过才落盘 —— 防止隧道/公网侧被塞进伪造的规则。
+-- 2.1.6 OTA 路径 B：APK 更新元数据（单行）。只登记「从哪下、多大、sha256、版本号」，
+-- 并整包签名；电视验签 + 校验 sha256 通过才允许弹出系统安装确认。
+CREATE TABLE IF NOT EXISTS apk_release (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    version_code INTEGER NOT NULL,
+    version_name TEXT NOT NULL,
+    url          TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    size         INTEGER,
+    sig          TEXT NOT NULL,
+    updated      INTEGER
+);
+CREATE TABLE IF NOT EXISTS resource (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    sig     TEXT NOT NULL,
+    updated INTEGER
+);
+
+-- 2.1.12 订阅：兑换码（一次性）与变更审计。
+-- 线下收款 → 运维生成兑换码 → 家长在 /home 自助兑换；不接入任何支付回调。
+CREATE TABLE IF NOT EXISTS vouchers (
+    code    TEXT PRIMARY KEY,
+    days    INTEGER NOT NULL,
+    batch   TEXT,
+    created INTEGER,
+    used_by INTEGER,
+    used_at INTEGER,
+    note    TEXT
+);
+CREATE TABLE IF NOT EXISTS sub_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    days       INTEGER,
+    detail     TEXT,
+    created    INTEGER
+);
+-- 2.2.4：手机端两个 App 的 OTA（按渠道分行，互不覆盖）
+CREATE TABLE IF NOT EXISTS app_release (
+    channel      TEXT PRIMARY KEY,
+    version_code INTEGER NOT NULL,
+    version_name TEXT NOT NULL,
+    url          TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    size         INTEGER,
+    updated      INTEGER
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+-- 2.2.5：统一题库。各端（电视 / 安卓手机 / 鸿蒙）都从这里拉，改一处全端生效。
+CREATE TABLE IF NOT EXISTS questions (
+    qid         TEXT PRIMARY KEY,
+    subject     TEXT,
+    grade       TEXT,
+    term        TEXT,
+    ord         INTEGER,
+    kp          TEXT,
+    stem        TEXT NOT NULL,
+    options     TEXT NOT NULL,      -- JSON 数组字符串
+    answer      INTEGER NOT NULL,   -- 0 基下标
+    explanation TEXT,
+    qtype       TEXT,
+    enabled     INTEGER DEFAULT 1,
+    updated     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_questions_enabled ON questions(enabled);
+-- 2.2.7：账号级统一管控配置。电视和手机读同一份，改一处两端都生效。
+-- 2.2.7：手机端状态（让手机也出现在同一管理端）
+CREATE TABLE IF NOT EXISTS phone_status (
+    account_id INTEGER PRIMARY KEY,
+    status     TEXT,
+    updated    INTEGER
+);
+CREATE TABLE IF NOT EXISTS account_config (
+    account_id INTEGER PRIMARY KEY,
+    cfg        TEXT,
+    updated    INTEGER
+);
+"""
+
+SESSION_DAYS = 30
+LOGIN_WINDOW_S = 600
+LOGIN_MAX_FAILS = 8
+
+# ── 2.1.12 订阅 ─────────────────────────────────────────────
+SUB_DAY = 86400
+GRACE_DAYS = 7          # 到期后宽限期，期间仍可用远程看护
+NOTICE_DAYS = 15        # 提前 15 天开始提醒
+PLANS = {
+    "month":   {"days": 30,  "price": 9.9, "label": "月付 ¥9.9"},
+    "quarter": {"days": 90,  "price": 27,  "label": "季付 ¥27"},
+    "year":    {"days": 365, "price": 99,  "label": "年付 ¥99"},
+}
+
+
+# 2.1.16：APK 元数据签名密钥。与电视端 SignedJson.SECRET_HEX 一致，
+# 只放在服务端 —— 手机运维助手不需要（也不应该）内置这把密钥。
+OTA_SECRET_HEX = "7d3e9a1c5b2f8406e1c9d7a3b5f20846c8e0a2d4f6b8e0c2a4d6f8b0e2c4a6d8"
+
+
+def _canon_str(x):
+    out = ['"']
+    for ch in x:
+        o = ord(ch)
+        if ch == '"':
+            out.append('\\"')
+        elif ch == '\\':
+            out.append('\\\\')
+        elif ch == '\n':
+            out.append('\\n')
+        elif ch == '\r':
+            out.append('\\r')
+        elif ch == '\t':
+            out.append('\\t')
+        elif o < 0x20:
+            out.append('\\u%04x' % o)
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _canon(v):
+    """与 Java SignedJson.canonicalBytes 逐字节一致的精简实现（元数据都是简单类型）。"""
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        return _canon_str(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ",".join(_canon(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(_canon_str(k) + ":" + _canon(v[k]) for k in sorted(v)) + "}"
+    return _canon_str(str(v))
+
+
+def apk_meta_sig(meta):
+    canon = _canon(meta).encode("utf-8")
+    return hmac.new(bytes.fromhex(OTA_SECRET_HEX), canon, hashlib.sha256).hexdigest()
+
+
+def remote_allowed(sub):
+    """订阅是否允许「不在家也能看/改/停」。所有到期判定 ONLY 在服务端做。"""
+    return bool(sub) and sub.get("state") in ("active", "grace")
+
+
+def _fmt_date(ts):
+    return time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "—"
+
+
+def sub_notice(sub):
+    """提醒文案。只描述「不在家暂时看不了」，不写「已停用/立即续费」，
+    避免孩子看到后觉得电视坏了、也避免威胁式催费。"""
+    if not sub:
+        return ""
+    st, exp, dl, gl = sub["state"], sub["expires_at"], sub["days_left"], sub["grace_left"]
+    if st == "free":
+        return "远程看护还没有开通。开通后不在家也能看状态、改规则；电视本地管控一直免费。"
+    if st == "active":
+        if dl <= NOTICE_DAYS:
+            return ("远程看护将于 %s 到期（还有 %d 天）。"
+                    "到期后电视本地管控照常，只是不在家暂时看不了、改不了。"
+                    % (_fmt_date(exp), dl))
+        return ""
+    if st == "grace":
+        return ("远程看护已到期，还有 %d 天宽限期；本地管控照常。"
+                "续费后下一次轮询即恢复。" % gl)
+    if st == "expired":
+        return "远程看护已到期，电视本地管控照常可用；输入兑换码即可恢复。"
+    return "账号已停用，电视本地管控照常可用。"
+
+
+
+class Store:
+    def __init__(self, path):
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+        self.path = path
+        self.lock = threading.Lock()
+        con = self._conn()
+        con.executescript(SCHEMA)
+        con.commit()
+        con.close()
+        self._migrate()
+        # 2.2.5：题库为空时从 server/questions_seed.json 灌一次种子（2428 题）
+        try:
+            self._seed_questions()
+        except Exception as e:
+            print("[quiz] 题库种子导入失败: %s" % e, flush=True)
+        # 2.1.9：启动时先备份一次，之后每 6 小时一次，保留 14 天。
+        # 单库没有备份 = 删库/换机就全户账号和绑定归零，这是商用前必须补的。
+        try:
+            self.backup()
+        except Exception as e:
+            print("[backup] 启动备份失败: %s" % e, flush=True)
+        self._start_backup_loop()
+
+    def _conn(self):
+        con = sqlite3.connect(self.path, timeout=10)
+        con.row_factory = sqlite3.Row
+        return con
+
+    # ---------- 2.2.5 统一题库 ----------
+    def _seed_questions(self):
+        """题库为空时，从同目录的 questions_seed.json 灌入种子。已有数据则跳过。"""
+        con = self._conn()
+        try:
+            n = con.execute("SELECT COUNT(*) c FROM questions").fetchone()["c"]
+            if n > 0:
+                return
+            seed = os.path.join(os.path.dirname(os.path.abspath(__file__)), "questions_seed.json")
+            if not os.path.isfile(seed):
+                print("[quiz] 找不到 %s，题库保持为空" % seed, flush=True)
+                return
+            with open(seed, "r", encoding="utf-8") as f:
+                items = json.load(f)
+            now = int(time.time())
+            rows = []
+            for q in items:
+                rows.append((
+                    str(q.get("id") or ""),
+                    q.get("subject") or "",
+                    q.get("grade") or "",
+                    q.get("term") or "",
+                    int(q.get("order") or 0),
+                    q.get("knowledge_point") or "",
+                    q.get("stem") or "",
+                    json.dumps(q.get("options") or [], ensure_ascii=False),
+                    int(q.get("answer") or 0),
+                    q.get("explanation") or "",
+                    q.get("type") or "",
+                    now,
+                ))
+            rows = [r for r in rows if r[0] and r[6] and r[7] != "[]"]
+            con.executemany(
+                "INSERT OR IGNORE INTO questions"
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('quiz_version','1')")
+            con.commit()
+            print("[quiz] 已导入 %d 道种子题" % len(rows), flush=True)
+        finally:
+            con.close()
+
+    def quiz_version(self):
+        con = self._conn()
+        try:
+            r = con.execute("SELECT value FROM meta WHERE key='quiz_version'").fetchone()
+            return int(r["value"]) if r else 1
+        finally:
+            con.close()
+
+    def bump_quiz_version(self):
+        con = self._conn()
+        try:
+            v = con.execute("SELECT value FROM meta WHERE key='quiz_version'").fetchone()
+            nv = (int(v["value"]) if v else 0) + 1
+            con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('quiz_version',?)", (str(nv),))
+            con.commit()
+            return nv
+        finally:
+            con.close()
+
+    def list_questions(self):
+        """按客户端 schema 返回全部启用题目。"""
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT * FROM questions WHERE enabled=1 ORDER BY grade, subject, ord, qid"
+            ).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            try:
+                opts = json.loads(r["options"])
+            except Exception:
+                continue
+            if not isinstance(opts, list) or len(opts) < 2:
+                continue
+            out.append({
+                "id": r["qid"],
+                "subject": r["subject"] or "",
+                "grade": r["grade"] or "",
+                "term": r["term"] or "",
+                "order": r["ord"] or 0,
+                "knowledge_point": r["kp"] or "",
+                "stem": r["stem"],
+                "options": opts,
+                "answer": int(r["answer"]),
+                "explanation": r["explanation"] or "",
+                "type": r["qtype"] or "",
+            })
+        return out
+
+    def quiz_payload(self):
+        """返回带签名的题库信封。签名算法与电视端 SignedJson 逐字节一致。"""
+        qs = self.list_questions()
+        if not qs:
+            return None
+        return {
+            "version": self.quiz_version(),
+            "count": len(qs),
+            "questions": qs,
+            "sig": apk_meta_sig(qs),
+        }
+
+    def import_questions(self, items):
+        """批量导入题库（只在空库时用，或补题）。已存在的 qid 跳过。
+
+        <p>为什么需要这个：服务端自更新只推 remote_server.py，不推同目录的
+        questions_seed.json，所以线上容器里没有种子文件，_seed_questions 灌不进去。
+        用这个接口把种子从开发机 POST 过去。
+        """
+        con = self._conn()
+        try:
+            now = int(time.time())
+            rows = []
+            for q in items:
+                if not isinstance(q, dict):
+                    continue
+                qid = str(q.get("id") or "").strip()
+                stem = (q.get("stem") or "").strip()
+                opts = q.get("options") or []
+                if not qid or not stem or not isinstance(opts, list) or len(opts) < 2:
+                    continue
+                rows.append((qid, q.get("subject") or "", q.get("grade") or "",
+                             q.get("term") or "", int(q.get("order") or 0),
+                             q.get("knowledge_point") or "", stem,
+                             json.dumps(opts, ensure_ascii=False),
+                             int(q.get("answer") or 0),
+                             q.get("explanation") or "", q.get("type") or "", now))
+            before = con.execute("SELECT COUNT(*) c FROM questions").fetchone()["c"]
+            con.executemany(
+                "INSERT OR IGNORE INTO questions"
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            con.commit()
+            after = con.execute("SELECT COUNT(*) c FROM questions").fetchone()["c"]
+        finally:
+            con.close()
+        added = after - before
+        if added > 0:
+            self.bump_quiz_version()
+        return {"received": len(items), "valid": len(rows), "inserted": added, "total": after}
+
+    def upsert_question(self, q):
+        """新增/覆盖一道题，并让题库版本 +1（各端下次同步就能拿到）。"""
+        qid = (q.get("id") or "").strip()
+        stem = (q.get("stem") or "").strip()
+        opts = q.get("options") or []
+        if not qid or not stem or len(opts) < 2:
+            raise ValueError("id / stem / options 必填，且至少两个选项")
+        ans = int(q.get("answer", 0))
+        if ans < 0 or ans >= len(opts):
+            raise ValueError("answer 必须是 0 基下标且在选项范围内")
+        con = self._conn()
+        try:
+            con.execute(
+                "INSERT OR REPLACE INTO questions"
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,enabled,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                (qid, q.get("subject") or "", q.get("grade") or "", q.get("term") or "",
+                 int(q.get("order") or 0), q.get("knowledge_point") or "", stem,
+                 json.dumps(opts, ensure_ascii=False), ans,
+                 q.get("explanation") or "", q.get("type") or "", int(time.time())))
+            con.commit()
+        finally:
+            con.close()
+        return self.bump_quiz_version()
+
+    def delete_question(self, qid):
+        con = self._conn()
+        try:
+            cur = con.execute("DELETE FROM questions WHERE qid=?", (qid,))
+            con.commit()
+            ok = cur.rowcount > 0
+        finally:
+            con.close()
+        if ok:
+            self.bump_quiz_version()
+        return ok
+
+    # ---------- 2.2.7 账号级统一配置 ----------
+    CONFIG_KEYS = ("grade", "subjects", "watch_minutes", "questions_per_round",
+                   "rest_every_minutes", "rest_minutes",
+                   "game_minutes_per", "game_questions_per", "game_control")
+
+    def get_account_config(self, account_id):
+        con = self._conn()
+        try:
+            r = con.execute("SELECT cfg FROM account_config WHERE account_id=?",
+                            (account_id,)).fetchone()
+        finally:
+            con.close()
+        if not r or not r["cfg"]:
+            return {}
+        try:
+            cfg = json.loads(r["cfg"])
+            return cfg if isinstance(cfg, dict) else {}
+        except Exception:
+            return {}
+
+    def save_account_config(self, account_id, patch):
+        """合并写入账号配置，只接受白名单字段。返回合并后的完整配置。"""
+        cur = self.get_account_config(account_id)
+        for k in self.CONFIG_KEYS:
+            if k in patch and patch[k] is not None:
+                cur[k] = patch[k]
+        con = self._conn()
+        try:
+            con.execute("INSERT OR REPLACE INTO account_config(account_id,cfg,updated)"
+                        " VALUES(?,?,?)",
+                        (account_id, json.dumps(cur, ensure_ascii=False), int(time.time())))
+            con.commit()
+        finally:
+            con.close()
+        return cur
+
+    def get_phone_status(self, account_id):
+        con = self._conn()
+        try:
+            r = con.execute("SELECT status,updated FROM phone_status WHERE account_id=?",
+                            (account_id,)).fetchone()
+        finally:
+            con.close()
+        if not r:
+            return None
+        try:
+            st = json.loads(r["status"] or "{}")
+        except Exception:
+            st = {}
+        st["_updated"] = r["updated"] or 0
+        return st
+
+    def account_devices(self, account_id):
+        con = self._conn()
+        try:
+            rows = con.execute("SELECT id FROM devices WHERE account_id=?",
+                               (account_id,)).fetchall()
+        finally:
+            con.close()
+        return [r["id"] for r in rows]
+
+    def quiz_stats(self):
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT subject, grade, COUNT(*) c FROM questions WHERE enabled=1"
+                " GROUP BY subject, grade").fetchall()
+            total = con.execute("SELECT COUNT(*) c FROM questions WHERE enabled=1").fetchone()["c"]
+        finally:
+            con.close()
+        return {"total": total, "rows": [dict(r) for r in rows]}
+
+    # ---------- 备份 ----------
+    def backup(self):
+        """把数据库热备到 <db目录>/backups/tvlock-YYYYMMDD.db，保留 14 天。
+
+        用 sqlite3 的 backup() 而不是 copy 文件：WAL 模式下直接复制可能拿到不一致的快照。
+        """
+        base = os.path.join(os.path.dirname(os.path.abspath(self.path)), "backups")
+        os.makedirs(base, exist_ok=True)
+        dst = os.path.join(base, "tvlock-%s.db" % time.strftime("%Y%m%d"))
+        tmp = dst + ".tmp"
+        with self.lock:
+            src = sqlite3.connect(self.path)
+            try:
+                out = sqlite3.connect(tmp)
+                try:
+                    with out:
+                        src.backup(out)
+                finally:
+                    out.close()
+            finally:
+                src.close()
+        os.replace(tmp, dst)
+        # 只留最近 14 天
+        try:
+            files = sorted(f for f in os.listdir(base) if f.startswith("tvlock-") and f.endswith(".db"))
+            for old in files[:-14]:
+                os.remove(os.path.join(base, old))
+        except OSError:
+            pass
+        return dst
+
+    def _start_backup_loop(self):
+        def loop():
+            while True:
+                time.sleep(6 * 3600)
+                try:
+                    self.backup()
+                    print("[backup] ok %s" % time.strftime("%Y-%m-%d %H:%M:%S"), flush=True)
+                except Exception as e:
+                    print("[backup] 失败: %s" % e, flush=True)
+        t = threading.Thread(target=loop, name="backup", daemon=True)
+        t.start()
+
+    def _migrate(self):
+        """从 2.1.0 的「account TEXT」升到「account_id INTEGER」。
+
+        老库里的 account 是手机号字符串，升级时自动建一个同名账号、密码设为
+        随机值（登录不了，需要用户走「注册」重新建一个再重新绑定设备）。
+        这么做而不是直接丢弃，是为了保留已绑定设备的历史状态不丢。
+        """
+        with self.lock, self._conn() as c:
+            cols = [r["name"] for r in c.execute("PRAGMA table_info(devices)")]
+            if "account_id" not in cols:
+                c.execute("ALTER TABLE devices ADD COLUMN account_id INTEGER")
+            if "account" in cols:
+                for row in c.execute("SELECT DISTINCT account FROM devices "
+                                     "WHERE account IS NOT NULL AND account<>''").fetchall():
+                    old = row["account"]
+                    if c.execute("SELECT 1 FROM accounts WHERE username=?", (old,)).fetchone():
+                        continue
+                    salt, pwd = hash_password(secrets.token_urlsafe(24))
+                    cur = c.execute(
+                        "INSERT INTO accounts(username,salt,pwd,created) VALUES(?,?,?,?)",
+                        (old, salt, pwd, int(time.time())))
+                    c.execute("UPDATE devices SET account_id=? WHERE account=?",
+                              (cur.lastrowid, old))
+
+            # 2.1.9：账号套餐/状态字段（只加字段，暂不参与任何判定，避免误停服务）
+            acc_cols = [r["name"] for r in c.execute("PRAGMA table_info(accounts)")]
+            for col, decl in (
+                ("plan", "TEXT DEFAULT 'free'"),
+                ("expires_at", "INTEGER DEFAULT 0"),
+                ("status", "TEXT DEFAULT 'active'"),
+                ("device_limit", "INTEGER DEFAULT 1"),
+            ):
+                if col not in acc_cols:
+                    c.execute("ALTER TABLE accounts ADD COLUMN %s %s" % (col, decl))
+            # 2.1.14：设备级授权（未绑定设备也能先开通）
+            dev_cols = [r["name"] for r in c.execute("PRAGMA table_info(devices)")]
+            if "grant_until" not in dev_cols:
+                c.execute("ALTER TABLE devices ADD COLUMN grant_until INTEGER DEFAULT 0")
+            # 2.1.9：命令审计 —— 记下下发者
+            cmd_cols = [r["name"] for r in c.execute("PRAGMA table_info(commands)")]
+            if "account_id" not in cmd_cols:
+                c.execute("ALTER TABLE commands ADD COLUMN account_id INTEGER")
+
+            # 2.1.12：订阅上线基线。**首年含在装机价里** —— 迁移时已存在的账号
+            # 统一给一年，避免老用户升级后突然变成"未开通"。新注册账号默认 free。
+            # 用 meta.sub_baseline 固定基准时刻，重复启动不会重复发放。
+            c.execute("INSERT OR IGNORE INTO meta(key,value) "
+                      "VALUES('sub_baseline', CAST(strftime('%s','now') AS INTEGER))")
+            baseline = int(c.execute(
+                "SELECT value FROM meta WHERE key='sub_baseline'").fetchone()[0])
+            c.execute("UPDATE accounts SET expires_at=? "
+                      "WHERE (expires_at IS NULL OR expires_at=0) "
+                      "AND created IS NOT NULL AND created<=?",
+                      (baseline + 365 * SUB_DAY, baseline))
+            if "auto_renew" not in acc_cols:
+                # 只预留字段，不启用：真实自动扣款要商户号/代扣签约/回调/对账，个人形态做不到。
+                c.execute("ALTER TABLE accounts ADD COLUMN auto_renew INTEGER DEFAULT 0")
+
+    # ---------- 账号 ----------
+    def account_count(self):
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"]
+
+    def account_by_name(self, username):
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT * FROM accounts WHERE username=?", (username,)).fetchone()
+
+    def create_account(self, username, password):
+        salt, pwd = hash_password(password)
+        with self.lock, self._conn() as c:
+            try:
+                now = int(time.time())
+                # 2.1.12：首年含在装机价里 —— 新注册账号直接送一年，不是 free。
+                # 否则家长刚装完、绑定完却发现「远程看护未开通」，是最难解释的投诉。
+                cur = c.execute(
+                    "INSERT INTO accounts(username,salt,pwd,created,expires_at,plan,status) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (username, salt, pwd, now, now + 365 * SUB_DAY, "trial_year", "active"))
+                uid = cur.lastrowid
+                c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
+                          "VALUES(?,?,?,?,?)", (uid, "first_year", 365, "首年含在装机价里", now))
+                return uid
+            except sqlite3.IntegrityError:
+                return None
+
+    # ---------- 会话 ----------
+    def new_session(self, account_id):
+        tok = secrets.token_urlsafe(32)
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            c.execute("INSERT INTO sessions(token,account_id,created,expires) VALUES(?,?,?,?)",
+                      (tok, account_id, now, now + SESSION_DAYS * 86400))
+        return tok
+
+    def session(self, tok):
+        if not tok:
+            return None
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT * FROM sessions WHERE token=?", (tok,)).fetchone()
+            if row is None:
+                return None
+            if row["expires"] < int(time.time()):
+                c.execute("DELETE FROM sessions WHERE token=?", (tok,))
+                return None
+            return row
+
+    def drop_session(self, tok):
+        with self.lock, self._conn() as c:
+            c.execute("DELETE FROM sessions WHERE token=?", (tok,))
+
+    # ---------- 监护人同意 / 账号注销（P0-2 合规） ----------
+    def record_consent(self, account_id, version, method):
+        with self.lock, self._conn() as c:
+            # INSERT OR REPLACE：同一账号重新同意时覆盖，保留最新版本与时间
+            c.execute(
+                "INSERT OR REPLACE INTO consents(account_id,version,method,created) "
+                "VALUES(?,?,?,?)",
+                (account_id, version, method, int(time.time())))
+
+    def get_consent(self, account_id):
+        with self.lock, self._conn() as c:
+            row = c.execute(
+                "SELECT version,method,created FROM consents WHERE account_id=?",
+                (account_id,)).fetchone()
+            return dict(row) if row else None
+
+    def delete_account_data(self, account_id):
+        """注销账号并删除该账号下全部儿童相关数据（P0-2：监护人删除权）。"""
+        with self.lock, self._conn() as c:
+            dev_ids = [r["id"] for r in c.execute(
+                "SELECT id FROM devices WHERE account_id=?", (account_id,)).fetchall()]
+            if dev_ids:
+                ph = ",".join("?" * len(dev_ids))
+                c.execute("DELETE FROM commands WHERE device_id IN (%s)" % ph, dev_ids)
+            c.execute("DELETE FROM commands WHERE device_id=?", ("phone:%d" % account_id,))
+            c.execute("DELETE FROM sub_events WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM account_config WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM phone_status WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM devices WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM sessions WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM consents WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+
+    # ---------- 设备 ----------
+    def device(self, dev_id):
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT * FROM devices WHERE id=?", (dev_id,)).fetchone()
+
+    def upsert_device(self, dev_id, pub):
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT id, pub FROM devices WHERE id=?", (dev_id,)).fetchone()
+            if row is None:
+                code = "%06d" % secrets.randbelow(1000000)
+                c.execute(
+                    "INSERT INTO devices(id,pub,bind_code,bind_exp,created) VALUES(?,?,?,?,?)",
+                    (dev_id, pub, code, int(time.time()) + 600, int(time.time())))
+                return code
+            if row["pub"] != pub:
+                # 公钥变了 = 换了设备或有人冒用 id。拒绝，不静默改绑。
+                return None
+            return c.execute("SELECT bind_code FROM devices WHERE id=?", (dev_id,)).fetchone()["bind_code"]
+
+    # ── 2.1.4 OTA：托管配置包 ──────────────────────────────────────────
+    def get_resource(self):
+        """当前要下发的托管配置；没有发布过就返回 None。"""
+        with self.lock, self._conn() as c:
+            return c.execute(
+                "SELECT version,payload,sig FROM resource WHERE id=1").fetchone()
+
+    def set_resource(self, version, payload_text, sig_hex):
+        """运维发布一份新的托管配置（由 tools/publish_resource.py 调用）。"""
+        with self.lock, self._conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO resource(id,version,payload,sig,updated) "
+                "VALUES(1,?,?,?,?)",
+                (int(version), payload_text, sig_hex, int(time.time())))
+            return True
+
+    # ── 2.1.6 OTA 路径 B：APK 更新元数据 ──────────────────────────────
+    def get_apk(self):
+        with self.lock, self._conn() as c:
+            return c.execute(
+                "SELECT version_code,version_name,url,sha256,size,sig "
+                "FROM apk_release WHERE id=1").fetchone()
+
+    def set_apk(self, version_code, version_name, url, sha256, size, sig_hex):
+        with self.lock, self._conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO apk_release"
+                "(id,version_code,version_name,url,sha256,size,sig,updated) "
+                "VALUES(1,?,?,?,?,?,?,?)",
+                (int(version_code), version_name, url, sha256, int(size),
+                 sig_hex, int(time.time())))
+            return True
+
+    def rotate_bind_code(self, dev_id):
+        """给「未绑定」设备换一张新码并续期 10 分钟。已绑定的不动。"""
+        with self.lock, self._conn() as c:
+            code = "%06d" % secrets.randbelow(1000000)
+            cur = c.execute(
+                "UPDATE devices SET bind_code=?, bind_exp=? "
+                "WHERE id=? AND account_id IS NULL",
+                (code, int(time.time()) + 600, dev_id))
+            return code if cur.rowcount else None
+
+    def touch(self, dev_id, status_json):
+        with self.lock, self._conn() as c:
+            c.execute("UPDATE devices SET last_seen=?, status=? WHERE id=?",
+                      (int(time.time()), status_json, dev_id))
+
+    def pending(self, dev_id, limit=10):
+        with self.lock, self._conn() as c:
+            rows = c.execute(
+                "SELECT id,op,args FROM commands WHERE device_id=? AND delivered=0 "
+                "ORDER BY id LIMIT ?", (dev_id, limit)).fetchall()
+            if rows:
+                ids = [r["id"] for r in rows]
+                c.execute("UPDATE commands SET delivered=1 WHERE id IN (%s)"
+                          % ",".join("?" * len(ids)), ids)
+            return rows
+
+    def enqueue(self, dev_id, op, args, account_id=None):
+        with self.lock, self._conn() as c:
+            # 2.1.9：记下是哪个账号下的命令。多户后「谁把孩子电视锁了」要查得到。
+            c.execute("INSERT INTO commands(device_id,op,args,created,account_id) "
+                      "VALUES(?,?,?,?,?)",
+                      (dev_id, op, json.dumps(args or {}, ensure_ascii=False),
+                       int(time.time()), account_id))
+
+    def bind_code_ok(self, code):
+        """注册前预检绑定码：不落库，只回答「这个码现在能不能用」。
+
+        2.1.4：注册流程原来是「建账号 → bind → 丢弃返回值」，填错码也照样注册成功，
+        家长登录后只看到「还没有绑定电视」，不知道是自己输错了。先预检就能当场报错。
+        """
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT bind_exp FROM devices WHERE bind_code=?", (code,)).fetchone()
+            if row is None:
+                return "绑定码不对，或者已经在别处用过了"
+            if row["bind_exp"] < int(time.time()):
+                return "绑定码已过期，请回到电视「家长设置」页刷新后重试"
+            return None
+
+    def bind(self, code, account_id):
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT * FROM devices WHERE bind_code=?", (code,)).fetchone()
+            if row is None:
+                return "绑定码不对，或者已经在别处用过了"
+            if row["bind_exp"] < int(time.time()):
+                return "绑定码已过期，请回到电视「家长设置」页刷新后重试"
+            # 2.1.4：**跨租户抢绑防护**（商用多户的头号问题）。
+            # 旧实现只要码对就直接 UPDATE account_id —— 已经绑在 A 家的电视，
+            # 只要 B 家拿到/枚举到它当前的码，就能把归属改成 B，A 家 devices_of()
+            # 立刻查不到、完全无感，之后还能对这台电视下发 force_rest/release。
+            # 现在：已绑定到**别的**账号一律拒绝；已绑定到**自己**则幂等放行（重扫同一台不报错）。
+            owner = row["account_id"]
+            if owner is not None and int(owner) != int(account_id):
+                return "这台电视已绑定其他账号，请联系售后解绑后再绑定"
+            # 2.1.12：套餐设备数上限。基础档 1 台，第二台起加钱。
+            lim = c.execute("SELECT device_limit FROM accounts WHERE id=?",
+                            (account_id,)).fetchone()
+            limit = int(lim["device_limit"] or 1) if lim else 1
+            used = c.execute("SELECT COUNT(*) n FROM devices WHERE account_id=?",
+                             (account_id,)).fetchone()["n"]
+            if owner is None and used >= limit:
+                return "当前套餐最多绑定 %d 台电视，需要加设备请联系售后" % limit
+            # 一次性：绑完立刻换新码，旧码失效
+            new_code = "%06d" % secrets.randbelow(1000000)
+            c.execute("UPDATE devices SET account_id=?, bind_code=?, bind_exp=? WHERE id=?",
+                      (account_id, new_code, int(time.time()) + 600, row["id"]))
+            return None
+
+    def unbind_device(self, dev_id):
+        """运维解绑：把设备从当前账号摘下来（account_id 置空），旧绑定码同时作废。
+
+        2.1.4 加了归属校验后，没有解绑入口就会「换家长 / 二手转卖 / 装错户」全部卡死。
+        运维用 `python3 -c` 或 sqlite3 直接调即可，见 server/README-部署.md。
+        """
+        with self.lock, self._conn() as c:
+            cur = c.execute(
+                "UPDATE devices SET account_id=NULL, bind_code=NULL, bind_exp=0 WHERE id=?",
+                (dev_id,))
+            return cur.rowcount > 0
+
+    # ---------- 2.2.4 手机端 OTA ----------
+    def set_app_release(self, channel, vc, vn, url, sha, size):
+        with self.lock, self._conn() as c:
+            c.execute("INSERT INTO app_release(channel,version_code,version_name,url,sha256,size,updated) "
+                      "VALUES(?,?,?,?,?,?,?) ON CONFLICT(channel) DO UPDATE SET "
+                      "version_code=excluded.version_code, version_name=excluded.version_name, "
+                      "url=excluded.url, sha256=excluded.sha256, size=excluded.size, "
+                      "updated=excluded.updated",
+                      (channel, vc, vn, url, sha, size, int(time.time())))
+        return {"channel": channel, "version_code": vc, "version_name": vn,
+                "url": url, "sha256": sha, "size": size}
+
+    def get_app_release(self, channel):
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT * FROM app_release WHERE channel=?", (channel,)).fetchone()
+        return dict(row) if row else None
+
+    # ---------- 2.1.14 扫码：设备二维码 / 扫码登录 / 扫码授权 ----------
+    def _qr_secret(self):
+        """二维码签名密钥：首次生成后存 meta，重启不变。"""
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT value FROM meta WHERE key='qr_secret'").fetchone()
+            if row:
+                return row["value"]
+            v = secrets.token_hex(32)
+            c.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('qr_secret',?)", (v,))
+            row = c.execute("SELECT value FROM meta WHERE key='qr_secret'").fetchone()
+            return row["value"] if row else v
+
+    def qr_token(self, dev_id, ttl=86400):
+        """给一台设备签发扫码令牌（默认 24 小时）。内容不可伪造：HMAC(secret, id|exp)。"""
+        exp = int(time.time()) + ttl
+        msg = "%s|%d" % (dev_id, exp)
+        sig = hmac.new(bytes.fromhex(self._qr_secret()), msg.encode(),
+                       hashlib.sha256).hexdigest()[:32]
+        raw = "%s|%d|%s" % (dev_id, exp, sig)
+        return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("="), exp
+
+    def qr_verify(self, token):
+        """验扫码令牌。返回 (dev_id, None) 或 (None, 中文错误)。"""
+        token = (token or "").strip()
+        try:
+            raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+            dev_id, exp_s, sig = raw.rsplit("|", 2)
+            exp = int(exp_s)
+        except Exception:
+            return None, "二维码格式不对，请在电视上重新打开"
+        if exp < int(time.time()):
+            return None, "二维码已过期，请在电视上刷新后重新扫码"
+        msg = "%s|%d" % (dev_id, exp)
+        want = hmac.new(bytes.fromhex(self._qr_secret()), msg.encode(),
+                        hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(want, sig):
+            return None, "二维码无效"
+        return dev_id, None
+
+    def device_subscription(self, dev_id):
+        """设备的订阅态：已绑定看账号，未绑定看设备级授权（grant_until）。"""
+        with self.lock, self._conn() as c:
+            d = c.execute("SELECT account_id, grant_until FROM devices WHERE id=?",
+                          (dev_id,)).fetchone()
+        if d is None:
+            return None
+        if d["account_id"]:
+            return self.subscription(d["account_id"])
+        now = int(time.time())
+        g = int(d["grant_until"] or 0)
+        if g <= 0:
+            state = "free"
+        elif g > now:
+            state = "active"
+        elif g + GRACE_DAYS * SUB_DAY > now:
+            state = "grace"
+        else:
+            state = "expired"
+        days_left = max(0, (g - now + SUB_DAY - 1) // SUB_DAY)
+        grace_left = max(0, (g + GRACE_DAYS * SUB_DAY - now + SUB_DAY - 1) // SUB_DAY)
+        sub = {"state": state, "expires_at": g, "days_left": days_left,
+               "grace_left": grace_left, "plan": "device", "device_limit": 1}
+        sub["notice"] = sub_notice(sub)
+        sub["notice_level"] = ("info" if state == "active" and days_left > 7
+                               else "warn" if state == "active" and days_left > 2
+                               else "urgent")
+        return sub
+
+    def resolve_device_id(self, text):
+        """把售后读到的「设备识别码」解析成完整 device_id。
+
+        支持完整 16 位、前 8 位短码（电视屏上显示的 XXXX-XXXX）、以及带连字符写法。
+        短码不唯一时明确报错，绝不随便选一台授权。
+        """
+        t = (text or "").strip().lower().replace("-", "")
+        if not t:
+            return None, "设备识别码为空"
+        with self.lock, self._conn() as c:
+            row = c.execute("SELECT id FROM devices WHERE lower(id)=?", (t,)).fetchone()
+            if row:
+                return row["id"], None
+            rows = c.execute(
+                "SELECT id FROM devices WHERE lower(substr(id,1,?))=?",
+                (len(t), t)).fetchall()
+        if len(rows) == 1:
+            return rows[0]["id"], None
+        if len(rows) > 1:
+            return None, "这个识别码有多台设备匹配，请用完整识别码"
+        return None, "找不到这个设备识别码，请确认电视已联网上报过"
+
+    def list_devices_summary(self):
+        """运维台设备清单：短码、归属、在线、订阅状态。售后可对着客户照片核对。"""
+        with self.lock, self._conn() as c:
+            rows = c.execute(
+                "SELECT id,account_id,last_seen FROM devices ORDER BY last_seen DESC").fetchall()
+            accs = {r["id"]: r["username"]
+                    for r in c.execute("SELECT id,username FROM accounts")}
+        now = int(time.time())
+        out = []
+        for r in rows:
+            sub = self.device_subscription(r["id"])
+            out.append({
+                "device": r["id"],
+                "short": r["id"][:8].upper(),
+                "account": accs.get(r["account_id"], "") if r["account_id"] else "",
+                "bound": r["account_id"] is not None,
+                "online": (now - int(r["last_seen"] or 0)) < 90,
+                "state": sub["state"] if sub else "free",
+                "days_left": sub["days_left"] if sub else 0,
+            })
+        return out
+
+    def grant_device(self, dev_id, days, detail=""):
+        """给设备授权。已绑定 → 记到账号；未绑定 → 记到设备（grant_until）。"""
+        with self.lock, self._conn() as c:
+            d = c.execute("SELECT account_id, grant_until FROM devices WHERE id=?",
+                          (dev_id,)).fetchone()
+            if d is None:
+                return None
+            now = int(time.time())
+            if d["account_id"]:
+                acc = c.execute("SELECT expires_at FROM accounts WHERE id=?",
+                                (d["account_id"],)).fetchone()
+                base = max(int(acc["expires_at"] or 0), now) if acc else now
+                new_exp = base + int(days) * SUB_DAY
+                c.execute("UPDATE accounts SET expires_at=?, plan='paid', status='active' "
+                          "WHERE id=?", (new_exp, d["account_id"]))
+                c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
+                          "VALUES(?,?,?,?,?)",
+                          (d["account_id"], "qr_grant", int(days), detail or dev_id[:8], now))
+            else:
+                base = max(int(d["grant_until"] or 0), now)
+                c.execute("UPDATE devices SET grant_until=? WHERE id=?",
+                          (base + int(days) * SUB_DAY, dev_id))
+        return self.device_subscription(dev_id)
+
+    def bind_by_device(self, dev_id, account_id):
+        """扫码注册时直接绑定设备（不走绑定码）。已绑到别人则拒绝。"""
+        with self.lock, self._conn() as c:
+            d = c.execute("SELECT account_id FROM devices WHERE id=?", (dev_id,)).fetchone()
+            if d is None:
+                return "设备不存在"
+            if d["account_id"] is not None and int(d["account_id"]) != int(account_id):
+                return "这台电视已绑定其他账号"
+            lim = c.execute("SELECT device_limit FROM accounts WHERE id=?",
+                            (account_id,)).fetchone()
+            limit = int(lim["device_limit"] or 1) if lim else 1
+            used = c.execute("SELECT COUNT(*) n FROM devices WHERE account_id=?",
+                             (account_id,)).fetchone()["n"]
+            if d["account_id"] is None and used >= limit:
+                return "当前套餐最多绑定 %d 台电视" % limit
+            c.execute("UPDATE devices SET account_id=?, bind_code=NULL, bind_exp=0 WHERE id=?",
+                      (account_id, dev_id))
+            return None
+
+    # ---------- 2.1.12 订阅 ----------
+    def subscription(self, account_id):
+        """订阅状态机。只在这里判定，客户端永远不判「欠费」——
+        这是「没续费也不锁死电视」红线最便宜的实现。
+
+        free    未订阅（新注册账号默认）
+        active  有效
+        grace   到期后 7 天宽限，仍可用远程看护
+        expired 宽限期也过了
+        disabled 运维手动停用
+        """
+        with self.lock, self._conn() as c:
+            acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if acc is None:
+            return None
+        now = int(time.time())
+        exp = int(acc["expires_at"] or 0)
+        status = acc["status"] or "active"
+        if status == "disabled":
+            state = "disabled"
+        elif exp <= 0:
+            state = "free"
+        elif exp > now:
+            state = "active"
+        elif exp + GRACE_DAYS * SUB_DAY > now:
+            state = "grace"
+        else:
+            state = "expired"
+        days_left = max(0, (exp - now + SUB_DAY - 1) // SUB_DAY)
+        grace_left = max(0, (exp + GRACE_DAYS * SUB_DAY - now + SUB_DAY - 1) // SUB_DAY)
+        sub = {
+            "state": state,
+            "expires_at": exp,
+            "days_left": days_left,
+            "grace_left": grace_left,
+            "plan": acc["plan"] or "free",
+            "device_limit": int(acc["device_limit"] or 1),
+        }
+        sub["notice"] = sub_notice(sub)
+        # 提醒分级：15 天起 info（蓝）、7 天内 warn（黄）、2 天内或已过期 urgent（红）。
+        # 文案每天随 days_left 变化，等于每天提醒一次，不用额外定时任务。
+        if state == "active" and days_left > 7:
+            sub["notice_level"] = "info"
+        elif state == "active" and days_left > 2:
+            sub["notice_level"] = "warn"
+        else:
+            sub["notice_level"] = "urgent"
+        return sub
+
+    def create_voucher(self, days, batch="", note=""):
+        """运维生成一次性兑换码。码只是随机串，状态存在服务端 DB，
+        不依赖客户端可信、也不怕被猜（12 位 hex = 48bit）。"""
+        raw = secrets.token_hex(6).upper()
+        code = "TL-%s-%s-%s" % (raw[0:4], raw[4:8], raw[8:12])
+        with self.lock, self._conn() as c:
+            c.execute("INSERT INTO vouchers(code,days,batch,created,note) VALUES(?,?,?,?,?)",
+                      (code, int(days), batch, int(time.time()), note))
+        return code
+
+    def redeem_voucher(self, code, account_id):
+        """家长自助兑换：一次性、写审计、时间叠加（不覆盖已有到期日）。"""
+        code = (code or "").strip().upper()
+        with self.lock, self._conn() as c:
+            v = c.execute("SELECT * FROM vouchers WHERE code=?", (code,)).fetchone()
+            if v is None:
+                return None, "兑换码不对，请检查有没有输错"
+            if v["used_by"] is not None:
+                return None, "这张兑换码已经用过了"
+            now = int(time.time())
+            acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if acc is None:
+                return None, "账号异常，请重新登录"
+            base = max(int(acc["expires_at"] or 0), now)
+            days = int(v["days"])
+            new_exp = base + days * SUB_DAY
+            c.execute("UPDATE vouchers SET used_by=?, used_at=? WHERE code=?",
+                      (account_id, now, code))
+            c.execute("UPDATE accounts SET expires_at=?, plan='paid', status='active' "
+                      "WHERE id=?", (new_exp, account_id))
+            c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
+                      "VALUES(?,?,?,?,?)", (account_id, "redeem", days, code, now))
+        return self.subscription(account_id), "兑换成功，远程看护已延长 %d 天（到 %s）。" % (
+            days, _fmt_date(new_exp))
+
+    def set_subscription_days(self, account_id, days, kind, detail=""):
+        """运维直接调整到期日（装机首年、补时、纠错）。写审计。"""
+        with self.lock, self._conn() as c:
+            acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if acc is None:
+                return None
+            now = int(time.time())
+            base = max(int(acc["expires_at"] or 0), now)
+            new_exp = base + int(days) * SUB_DAY
+            c.execute("UPDATE accounts SET expires_at=? WHERE id=?", (new_exp, account_id))
+            c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
+                      "VALUES(?,?,?,?,?)", (account_id, kind, int(days), detail, now))
+        return self.subscription(account_id)
+
+    def devices_of(self, account_id):
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT * FROM devices WHERE account_id=? ORDER BY created",
+                             (account_id,)).fetchall()
+
+    def device_owned(self, dev_id, account_id):
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT * FROM devices WHERE id=? AND account_id=?",
+                             (dev_id, account_id)).fetchone()
+
+
+# ────────────────────────── 登录限速 ──────────────────────────
+
+_fails = {}
+_fails_lock = threading.Lock()
+
+
+def login_blocked(ip):
+    with _fails_lock:
+        n, t0 = _fails.get(ip, (0, 0))
+        if time.time() - t0 > LOGIN_WINDOW_S:
+            _fails.pop(ip, None)
+            return False
+        return n >= LOGIN_MAX_FAILS
+
+
+def note_login_fail(ip):
+    with _fails_lock:
+        n, t0 = _fails.get(ip, (0, 0))
+        if time.time() - t0 > LOGIN_WINDOW_S:
+            _fails[ip] = (1, time.time())
+        else:
+            _fails[ip] = (n + 1, t0)
+
+
+def clear_login_fail(ip):
+    with _fails_lock:
+        _fails.pop(ip, None)
+
+
+# 2.1.4：绑定码是 6 位数字，不限速的话换 XFF 头就能无限枚举。
+# 复用同一个 _fails 表，但用 "bind|" 前缀与登录失败分开计数，互不影响。
+BIND_MAX_FAILS = 10
+
+
+def _win_blocked(key, max_fails):
+    with _fails_lock:
+        n, t0 = _fails.get(key, (0, 0))
+        if time.time() - t0 > LOGIN_WINDOW_S:
+            _fails.pop(key, None)
+            return False
+        return n >= max_fails
+
+
+def _win_note(key):
+    with _fails_lock:
+        n, t0 = _fails.get(key, (0, 0))
+        if time.time() - t0 > LOGIN_WINDOW_S:
+            _fails[key] = (1, time.time())
+        else:
+            _fails[key] = (n + 1, t0)
+
+
+def bind_blocked(ip):
+    return _win_blocked("bind|" + (ip or "-"), BIND_MAX_FAILS)
+
+
+def note_bind_fail(ip):
+    _win_note("bind|" + (ip or "-"))
+
+
+# ────────────────────────── HTTP ──────────────────────────
+
+STORE = None
+POLL_INTERVAL_MS = 30000
+FAST_POLL_MS = 5000
+# 2.1.6：OTA 发布用的管理口令。为空 = 关闭上传接口（默认关闭，避免误开）。
+# 由 --admin-token 或环境变量 TVLOCK_ADMIN_TOKEN 设置；建议 32 位以上随机串。
+ADMIN_TOKEN = ""
+# 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
+# 便于 push_server.py 校验「新代码真的起来了」。
+SERVER_VERSION = "tvlock-remote/2.3.0"
+
+# 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
+# 版本号与 docs/40 保持一致；法务复核后同步更新。
+PRIVACY_VERSION = "2026-11-09"
+PRIVACY_TEXT = (
+    "我们（答题锁）为帮助家长管理孩子观看时长而收集少量儿童信息：年级、每日/累计使用时长、"
+    "答题记录、游戏管控状态。用途：匹配题库、判断何时触发答题、统计节奏。数据经加密传输，"
+    "自更新安装包做证书锁定校验。您作为监护人享有查询、更正、删除、注销及撤回同意的权利；"
+    "撤回不影响此前处理的效力。完整《儿童个人信息处理规则与隐私政策》见 docs/40。"
+)
+
+
+def esc(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = SERVER_VERSION
+
+    # ---------- 工具 ----------
+    def _json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _html(self, code, text, cookie=None):
+        body = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _redirect(self, to, cookie=None):
+        self.send_response(303)
+        self.send_header("Location", to)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _cookie(self, name):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _form(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 256 * 1024:
+            return {}
+        return parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+
+    def _me(self):
+        return STORE.session(self._cookie("s"))
+
+    def _public_base(self):
+        """当前请求对外的根地址（用于拼二维码链接）。Funnel 会带 Host，按需补 https。"""
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            return ""
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        # Funnel 域名一律 https：电视端只接受 https 下载，不能因为代理头写成 http
+        if host.endswith(".ts.net"):
+            proto = "https"
+        elif not proto:
+            proto = "http"
+        return "%s://%s" % (proto, host)
+
+    def _ip(self):
+        """客户端 IP，用于限速与审计。
+
+        2.1.4：**取 X-Forwarded-For 的最右一项，而不是最左**。
+
+        为什么：XFF 是「代理逐跳追加」的，最左边是客户端自己写的、可以随便伪造；
+        最右边才是离我们最近的那层代理（Tailscale Funnel）追加的，客户端改不到。
+        旧实现取最左（`.split(",")[0]`）等于把限速键交给攻击者——换一个 XFF 头
+        就是一次全新的「干净 IP」，10 分钟 8 次的登录限速形同虚设。
+        """
+        xff = self.headers.get("X-Forwarded-For", "")
+        if xff:
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
+        return self.client_address[0]
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (time.strftime("%m-%d %H:%M:%S"), fmt % args))
+
+    # ---------- 路由 ----------
+    def do_GET(self):
+        u = urlparse(self.path)
+        p = u.path
+        if p == "/health":
+            return self._json(200, {"ok": True, "ts": int(time.time()),
+                                    "version": SERVER_VERSION})
+        if p == "/":
+            return self.page_root()
+        if p == "/home":
+            return self.page_home()
+        if p == "/bind":
+            return self.page_bind_form()
+        if p == "/logout":
+            tok = self._cookie("s")
+            if tok:
+                STORE.drop_session(tok)
+            return self._redirect("/", "s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+        # 2.2.4：手机端 OTA 检查（公开，不需要鉴权）
+        if p == "/api/v1/app/latest":
+            q = urlparse(self.path).query
+            channel = ""
+            for kv in q.split("&"):
+                if kv.startswith("channel="):
+                    channel = kv[8:]
+            if channel not in ("console", "guard", "tv"):
+                return self._json(400, {"error": "bad channel"})
+            rel = STORE.get_app_release(channel)
+            if rel is None:
+                return self._json(404, {"error": "no release"})
+            return self._json(200, rel)
+
+        # 2.2.5：统一题库。各端（电视/安卓手机/鸿蒙）拉同一份，签名防篡改。
+        if p == "/api/v1/questions":
+            return self.serve_questions()
+        # 2.2.7：手机端拉账号级统一配置
+        if p == "/api/v1/config":
+            return self.api_get_config()
+        # 2.3.0：手机端看账号下所有设备
+        if p == "/api/v1/devices":
+            return self.api_devices()
+        # 2.3.0：监护人同意记录查询 + 隐私政策摘要（P0-2 合规）
+        if p == "/api/v1/consent":
+            return self.api_consent()
+        if p == "/api/v1/privacy":
+            return self.api_privacy()
+        # 2.2.5：题库管理页（家长/我们自己加题用）
+        if p == "/admin/questions":
+            return self.page_admin_questions(u.query)
+
+        # 2.1.14：扫码入口。家长扫 → 直接进管理端；未绑定 → 设账号即绑定。
+        if p.startswith("/q/"):
+            return self.page_q(p[3:])
+        # 2.1.6 OTA 路径 B：APK 下载。公开可读（电视下载时没有账号），
+        # 完整性靠 apk_release 里的 sha256 + 元数据签名保证 —— 被替换的包校验不过，不会装。
+        if p.startswith("/dl/"):
+            return self.serve_download(p[4:])
+        return self._html(404, "<h3>页面不存在</h3><a href='/'>回首页</a>")
+
+    def serve_questions(self):
+        """题库下发。带 ETag + gzip，客户端命中 304 就不重传（题库 879K，省流量）。"""
+        payload = STORE.quiz_payload()
+        if payload is None:
+            return self._json(404, {"error": "no questions"})
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = 'W/"quiz-%d-%d"' % (payload["version"], len(body))
+        if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        accept = (self.headers.get("Accept-Encoding") or "").lower()
+        if "gzip" in accept:
+            body = gzip.compress(body, 6)
+            enc = "gzip"
+        else:
+            enc = None
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        if enc:
+            self.send_header("Content-Encoding", enc)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def serve_download(self, name):
+        """从 <数据库所在目录>/dl/ 里取 APK 发给电视。文件名做严格白名单，防目录穿越。"""
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name or ""):
+            return self._html(404, "<h3>文件不存在</h3>")
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+        path = os.path.join(base, name)
+        if not os.path.isfile(path):
+            return self._html(404, "<h3>文件不存在</h3>"
+                                   "<p>把 APK 放到服务端的 <code>data/dl/</code> 目录下。</p>")
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                while True:
+                    b = f.read(65536)
+                    if not b:
+                        break
+                    self.wfile.write(b)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    # ── 2.1.6 OTA 发布接口（开发机直接上传，不用登录服务器改文件）──────────
+    def _admin_ok(self):
+        if not ADMIN_TOKEN:
+            return False   # 没设口令 = 接口关闭
+        tok = self.headers.get("X-Admin-Token", "")
+        return bool(tok) and hmac.compare_digest(tok, ADMIN_TOKEN)
+
+    def admin_upload_apk(self):
+        """接收开发机上传的 APK：落盘到 <db目录>/dl/ 并登记版本元数据。
+
+        签名由开发机用 tools/publish_apk.py 算好放进 X-Apk-Meta（base64 JSON），
+        服务端只校验 sha256 与文件一致 —— 服务端不需要持有签名实现，也不该持有。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import re
+        q = parse_qs(urlparse(self.path).query)
+        name = (q.get("name") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name or ""):
+            return self._json(400, {"error": "bad name"})
+        meta_b64 = self.headers.get("X-Apk-Meta", "")
+        try:
+            meta = json.loads(
+                base64.urlsafe_b64decode(meta_b64 + "=" * (-len(meta_b64) % 4)).decode("utf-8"))
+            vc = int(meta["version_code"])
+            vn = str(meta["version_name"])
+            url = str(meta["url"])
+            sig = str(meta["sig"])
+            want_sha = str(meta["sha256"])
+        except Exception:
+            return self._json(400, {"error": "bad meta"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 200 * 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, name)
+        tmp = path + ".part"
+        h = hashlib.sha256()
+        try:
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    b = self.rfile.read(min(65536, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    h.update(b)
+                    left -= len(b)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self._json(500, {"error": "write failed: %s" % e})
+        got = h.hexdigest()
+        if got != want_sha:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self._json(400, {"error": "sha256 mismatch", "got": got})
+        os.replace(tmp, path)
+        size = os.path.getsize(path)
+        STORE.set_apk(vc, vn, url, got, size, sig)
+        self.log_message("apk released vc=%s name=%s size=%d", vc, name, size)
+        return self._json(200, {"ok": True, "sha256": got, "size": size})
+
+    def admin_upload_resource(self):
+        """接收开发机上传的托管配置包（已签名）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 256 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            ver = int(body["version"])
+            payload = body["payload"]
+            sig = str(body["sig"])
+            if not isinstance(payload, dict) or not payload:
+                raise ValueError("payload")
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        STORE.set_resource(ver, json.dumps(payload, ensure_ascii=False), sig)
+        self.log_message("resource released v=%d", ver)
+        return self._json(200, {"ok": True, "version": ver})
+
+    def admin_publish_apk(self):
+        """2.1.16：手机运维助手一键发布电视新版。
+
+        与 /admin/upload-apk 的区别：那个要求调用方自己算好 HMAC 元数据（开发工具用）；
+        这个由**服务端**算签名 —— 手机 App 里不内置任何共享密钥，只传文件 + 版本号。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import re
+        name = (self.headers.get("X-Apk-File") or "").strip()
+        vn = (self.headers.get("X-Apk-Name") or "").strip()
+        try:
+            vc = int(self.headers.get("X-Apk-Code") or "0")
+        except ValueError:
+            return self._json(400, {"error": "X-Apk-Code 必须是整数"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name or ""):
+            return self._json(400, {"error": "文件名不合法"})
+        if not vn or vc <= 0:
+            return self._json(400, {"error": "缺 X-Apk-Name / X-Apk-Code"})
+        if n <= 100 * 1024 or n > 30 * 1024 * 1024:
+            return self._json(400, {"error": "APK 大小不对（%d 字节）" % n})
+
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, name)
+        tmp = path + ".part"
+        h = hashlib.sha256()
+        try:
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    b = self.rfile.read(min(65536, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    h.update(b)
+                    left -= len(b)
+            if left:
+                raise IOError("数据没收全，还差 %d 字节" % left)
+            os.replace(tmp, path)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self._json(500, {"error": "写入失败：%s" % e})
+
+        sha = h.hexdigest()
+        url = "%s/dl/%s" % (self._public_base(), name)
+        meta = {"version_code": vc, "version_name": vn,
+                "url": url, "sha256": sha, "size": n}
+        sig = apk_meta_sig(meta)
+        STORE.set_apk(vc, vn, url, sha, n, sig)
+        self.log_message("publish-apk %s (%d bytes) vc=%d", name, n, vc)
+        return self._json(200, {"ok": True, **meta})
+
+    def admin_publish_app(self):
+        """2.2.4：发布手机端 App（console / guard）或电视端（tv）的新版本。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import re
+        channel = (self.headers.get("X-App-Channel") or "").strip()
+        name = (self.headers.get("X-App-File") or "").strip()
+        vn = (self.headers.get("X-App-Name") or "").strip()
+        try:
+            vc = int(self.headers.get("X-App-Code") or "0")
+        except ValueError:
+            return self._json(400, {"error": "X-App-Code 必须是整数"})
+        if channel not in ("console", "guard", "tv"):
+            return self._json(400, {"error": "X-App-Channel 必须是 console / guard / tv"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name or ""):
+            return self._json(400, {"error": "文件名不合法"})
+        if not vn or vc <= 0:
+            return self._json(400, {"error": "缺 X-App-Name / X-App-Code"})
+        if n <= 100 * 1024 or n > 30 * 1024 * 1024:
+            return self._json(400, {"error": "APK 大小不对（%d 字节）" % n})
+
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, name)
+        tmp = path + ".part"
+        h = hashlib.sha256()
+        try:
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    b = self.rfile.read(min(65536, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    h.update(b)
+                    left -= len(b)
+            if left:
+                raise IOError("数据没收全")
+            os.replace(tmp, path)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self._json(500, {"error": "写入失败：%s" % e})
+
+        url = "%s/dl/%s" % (self._public_base(), name)
+        rel = STORE.set_app_release(channel, vc, vn, url, h.hexdigest(), n)
+        self.log_message("publish-app %s %s vc=%d", channel, name, vc)
+        return self._json(200, {"ok": True, **rel})
+
+    def admin_self_update(self):
+        """服务端自更新：接收新的 remote_server.py，校验后落盘并重启自己。
+
+        2.1.10：每次改服务端都要手动传文件 + `docker compose up --build` 太麻烦。
+        现在开发机一条命令推上来，容器内的 supervisor.py 会重新拉起新代码；
+        如果新代码起不来，supervisor 自动回滚到 .bak。
+
+        安全：必须带 X-Admin-Token；写入前做语法编译校验，写前自动备份。
+        重启用「回复后退出码 75」而不是 os.execv —— 交给 supervisor 才能回滚。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 1024 or n > 4 * 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        src = self.rfile.read(n)
+        try:
+            text = src.decode("utf-8")
+        except Exception:
+            return self._json(400, {"error": "not utf-8"})
+        # 防止传错文件把服务端写死：必须像服务端源码
+        for marker in ("def main(", "class Handler", "ThreadingHTTPServer"):
+            if marker not in text:
+                return self._json(400, {"error": "看起来不是服务端源码：缺 %s" % marker})
+        try:
+            compile(src, "remote_server.py", "exec")
+        except SyntaxError as e:
+            return self._json(400, {"error": "语法错误 第 %s 行：%s" % (e.lineno, e.msg)})
+        target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remote_server.py")
+        try:
+            if os.path.isfile(target):
+                shutil.copy2(target, target + ".bak")
+            tmp = target + ".new"
+            with open(tmp, "wb") as f:
+                f.write(src)
+            os.replace(tmp, target)
+        except Exception as e:
+            return self._json(500, {"error": "写入失败：%s" % e})
+        self.log_message("self-update written (%d bytes), restarting", len(src))
+        self._json(200, {"ok": True, "restarting": True, "bytes": len(src)})
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
+        # 给响应一点时间发出去，然后以 75 退出让 supervisor 拉起新代码
+        threading.Timer(0.6, lambda: os._exit(75)).start()
+
+    def do_POST(self):
+        p = urlparse(self.path).path
+        if p == "/api/v1/poll":
+            return self.api_poll()
+        # 2.2.7：手机端登录 + 改配置
+        if p == "/api/v1/login":
+            return self.api_login()
+        if p == "/api/v1/config":
+            return self.api_set_config()
+        if p == "/api/v1/phone/poll":
+            return self.api_phone_poll()
+        # 2.3.0：手机端给其他设备下命令
+        if p == "/api/v1/cmd":
+            return self.api_cmd()
+        # 2.3.0：监护人同意记录（P0-2 合规）。GET 查 / POST 记，走 api_consent 内部按 self.command 分流。
+        if p == "/api/v1/consent":
+            return self.api_consent()
+        # 2.3.0：账号注销 + 儿童数据删除（P0-2 合规，需再次校验密码）。
+        if p == "/api/v1/account/delete":
+            return self.api_delete_account()
+        if p == "/register":
+            return self.do_register()
+        if p == "/login":
+            return self.do_login()
+        if p == "/bind":
+            return self.do_bind()
+        if p == "/p/cmd":
+            return self.page_cmd()
+        if p == "/p/redeem":
+            return self.page_redeem()
+        if p == "/pay/callback":
+            return self.pay_callback_stub()
+        if p == "/q/bind":
+            return self.do_q_bind()
+        # 2.1.14：售后扫码授权
+        if p == "/admin/grant":
+            return self.admin_grant()
+        # 2.1.12：运维发码 / 查看到期清单
+        if p == "/admin/voucher":
+            return self.admin_voucher()
+        if p == "/admin/subscription":
+            return self.admin_subscription()
+        # 2.1.6：开发机直接上传发布物（需 X-Admin-Token；未设口令时接口关闭）
+        if p == "/admin/upload-apk":
+            return self.admin_upload_apk()
+        if p == "/admin/upload-resource":
+            return self.admin_upload_resource()
+        # 2.1.10：服务端自更新（推新代码 → 校验 → 重启，坏代码由 supervisor 回滚）
+        if p == "/admin/self-update":
+            return self.admin_self_update()
+        if p == "/admin/publish-apk":
+            return self.admin_publish_apk()
+        if p == "/admin/publish-app":
+            return self.admin_publish_app()
+        if p == "/admin/question":
+            return self.admin_question_save()
+        if p == "/admin/question/delete":
+            return self.admin_question_delete()
+        if p == "/admin/questions/import":
+            return self.admin_questions_import()
+        return self._json(404, {"error": "not found"})
+
+    # ---------- 2.2.5 题库管理 ----------
+    def _quiz_token_ok(self, query):
+        if not ADMIN_TOKEN:
+            return False
+        tok = ""
+        for kv in (query or "").split("&"):
+            if kv.startswith("token="):
+                tok = kv[6:]
+        return bool(tok) and hmac.compare_digest(tok, ADMIN_TOKEN)
+
+    def admin_question_save(self):
+        """新增/覆盖一道题。请求体是 JSON，鉴权走 X-Admin-Token。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 64 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            q = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "不是合法 JSON"})
+        try:
+            v = STORE.upsert_question(q)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        return self._json(200, {"ok": True, "quiz_version": v})
+
+    def admin_question_delete(self):
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        qid = (self.headers.get("X-Quiz-Id") or "").strip()
+        if not qid:
+            return self._json(400, {"error": "缺 X-Quiz-Id"})
+        ok = STORE.delete_question(qid)
+        return self._json(200 if ok else 404, {"ok": ok})
+
+    def admin_questions_import(self):
+        """批量导入题库。请求体是 JSON 数组（就是 questions_seed.json 的内容）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8 * 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            items = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "不是合法 JSON"})
+        if not isinstance(items, list):
+            return self._json(400, {"error": "需要 JSON 数组"})
+        return self._json(200, STORE.import_questions(items))
+
+    def page_admin_questions(self, query):
+        if not self._quiz_token_ok(query):
+            return self._html(403, "<h3>需要口令</h3><p>用 /admin/questions?token=你的口令 打开。</p>")
+        st = STORE.quiz_stats()
+        rows = "".join(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td style='text-align:right'>%d</td></tr>"
+            % (esc(r["subject"]), esc(r["grade"]), "", r["c"])
+            for r in st["rows"])
+        body = """
+<h2>题库管理</h2>
+<p>当前启用 <b>%d</b> 道题，版本 <b>v%d</b>。各端下次同步即可拿到。</p>
+<table style="border-collapse:collapse;width:100%%;font-size:13px">
+<tr><th align=left>学科</th><th align=left>年级</th><th align=left></th><th align=right>题数</th></tr>
+%s
+</table>
+
+<h3 style="margin-top:24px">新增一道题</h3>
+<form id="f" style="display:grid;gap:8px;max-width:640px">
+  <label>题目 ID <input name="id" required placeholder="例如 math-g1-9001" style="width:100%%"></label>
+  <label>题干 <input name="stem" required style="width:100%%"></label>
+  <label>选项（每行一个，至少两个）
+    <textarea name="options" rows="4" required style="width:100%%"></textarea></label>
+  <label>正确选项序号（从 1 开始）<input name="answer" type="number" min="1" value="1" style="width:100%%"></label>
+  <label>学科 <input name="subject" value="数学" style="width:100%%"></label>
+  <label>年级 <input name="grade" value="一年级" style="width:100%%"></label>
+  <label>解析（可选）<input name="explanation" style="width:100%%"></label>
+  <button type="submit" style="padding:8px 16px">保存</button>
+</form>
+<p id="msg" style="color:#2b6cf6"></p>
+
+<h3 style="margin-top:24px">按 ID 删除</h3>
+<form id="d" style="display:flex;gap:8px;max-width:420px">
+  <input name="qid" placeholder="题目 ID" style="flex:1">
+  <button type="submit">删除</button>
+</form>
+<p id="msg2" style="color:#e5484d"></p>
+
+<script>
+const TOKEN = %s;
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const opts = (fd.get('options') || '').split('\\n').map(s => s.trim()).filter(Boolean);
+  const payload = {
+    id: fd.get('id'), stem: fd.get('stem'), options: opts,
+    answer: parseInt(fd.get('answer'), 10) - 1,
+    subject: fd.get('subject'), grade: fd.get('grade'),
+    explanation: fd.get('explanation') || '', type: 'custom'
+  };
+  const r = await fetch('/admin/question', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Admin-Token': TOKEN},
+    body: JSON.stringify(payload)
+  });
+  const j = await r.json();
+  document.getElementById('msg').textContent = j.ok ? ('已保存，题库版本 v' + j.quiz_version) : ('失败：' + j.error);
+});
+document.getElementById('d').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const qid = new FormData(e.target).get('qid');
+  const r = await fetch('/admin/question/delete', { method: 'POST', headers: {'X-Admin-Token': TOKEN, 'X-Quiz-Id': qid} });
+  const j = await r.json();
+  document.getElementById('msg2').textContent = j.ok ? '已删除' : '没找到这个 ID';
+});
+</script>
+""" % (st["total"], STORE.quiz_version(), rows, json.dumps(ADMIN_TOKEN))
+        return self._html(200, _page("题库管理", body))
+
+    # ---------- 设备轮询 ----------
+    def api_poll(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 512 * 1024:
+            return self._json(400, {"error": "bad length"})
+        body = self.rfile.read(n)
+
+        dev_id = self.headers.get("X-Device-Id", "")
+        ts = self.headers.get("X-Device-Ts", "")
+        sig_b64 = self.headers.get("X-Device-Sig", "")
+        pub_b64 = self.headers.get("X-Device-Pub", "")
+        if not dev_id or not ts or not sig_b64:
+            return self._json(401, {"error": "missing headers"})
+
+        # 时间戳窗口：防重放。电视时间可能不准，给 10 分钟宽容度。
+        try:
+            if abs(int(time.time()) * 1000 - int(ts)) > 10 * 60 * 1000:
+                return self._json(401, {"error": "stale timestamp"})
+        except ValueError:
+            return self._json(401, {"error": "bad timestamp"})
+
+        # 2.1.9：**先验签、后注册**。
+        # 旧顺序是「先 upsert 再验签」，验的是刚写进库的公钥 —— 自己签自己验，
+        # 等于任何人随便造一对密钥就能凭空注册一台设备、领到绑定码。
+        # 现在首次注册也必须用这次带来的公钥验签通过，才允许落库。
+        try:
+            sig = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
+        except Exception:
+            return self._json(401, {"error": "bad sig encoding"})
+        signed = ("%s|%s|%s" % (dev_id, ts, hashlib.sha256(body).hexdigest())).encode()
+
+        row = STORE.device(dev_id)
+        if row is None:
+            if not pub_b64:
+                return self._json(401, {"error": "unknown device, no pubkey"})
+            try:
+                pub_der = base64.b64decode(pub_b64)
+            except Exception:
+                return self._json(401, {"error": "bad pubkey encoding"})
+            pt = spki_to_point(pub_der)
+            if pt is None:
+                return self._json(401, {"error": "bad pubkey"})
+            if not ecdsa_verify(pt, signed, sig):
+                return self._json(401, {"error": "bad signature"})
+            code = STORE.upsert_device(dev_id, pub_b64)
+            if code is None:
+                return self._json(409, {"error": "pubkey conflict"})
+            row = STORE.device(dev_id)
+            self.log_message("enrolled device %s bind_code=%s", dev_id[:8], code)
+        else:
+            try:
+                pub_der = base64.b64decode(row["pub"])
+            except Exception:
+                return self._json(401, {"error": "bad key encoding"})
+            pt = spki_to_point(pub_der)
+            if pt is None:
+                return self._json(401, {"error": "bad pubkey"})
+            if not ecdsa_verify(pt, signed, sig):
+                return self._json(401, {"error": "bad signature"})
+
+        try:
+            status = json.loads(body.decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        # 2.1.9：未绑定的设备，绑定码过期就自动换一张新的。
+        # 旧实现码 10 分钟不续期，过期后「回电视家长设置页刷新」拿到的还是同一张废码，
+        # 家长永远绑不上，只能删库。现在过期即轮换，电视下次轮询就能显示新码。
+        if row["account_id"] is None and int(row["bind_exp"] or 0) < int(time.time()):
+            new_code = STORE.rotate_bind_code(dev_id)
+            if new_code:
+                row = STORE.device(dev_id)
+                self.log_message("bind_code rotated %s -> %s", dev_id[:8], new_code)
+        STORE.touch(dev_id, body.decode("utf-8", "replace"))
+
+        cmds = STORE.pending(dev_id)
+        out = []
+        for c in cmds:
+            try:
+                args = json.loads(c["args"] or "{}")
+            except Exception:
+                args = {}
+            out.append({"id": c["id"], "op": c["op"], "args": args})
+        # 有命令待执行就让电视加快节奏，让「强制停止观看」几秒内生效
+        interval = FAST_POLL_MS if out else POLL_INTERVAL_MS
+        resp = {
+            "ok": True,
+            "bind_code": row["bind_code"],
+            "next_poll_ms": interval,
+            "commands": out,
+        }
+        # 2.1.4 OTA：带上当前托管配置包（版本 + payload + 签名）。
+        # 老客户端不认识这个字段会直接忽略（optJSONObject 返回 null），向后兼容。
+        # 每 30 秒一次的 poll 里重复下发几十字节的配置，比让电视再发一次 HTTP 请求省事得多。
+        res = STORE.get_resource()
+        if res is not None:
+            try:
+                payload = json.loads(res["payload"])
+            except Exception:
+                payload = None
+            if payload is not None:
+                resp["resource"] = {
+                    "version": res["version"],
+                    "payload": payload,
+                    "sig": res["sig"],
+                }
+        # 2.1.6 OTA 路径 B：APK 更新元数据（版本号/下载地址/大小/sha256/签名）。
+        # 电视只负责「知道有新版本」，真正安装要家长在家长设置里点一次确认。
+        apk = STORE.get_apk()
+        if apk is not None:
+            resp["apk"] = {
+                "version_code": apk["version_code"],
+                "version_name": apk["version_name"],
+                "url": apk["url"],
+                "sha256": apk["sha256"],
+                "size": apk["size"],
+                "sig": apk["sig"],
+            }
+        # 2.1.12：把订阅状态随轮询下发给电视，让家长设置/桌面能显示提醒。
+        # 客户端**不据此做任何拦截**，只显示文字；拦截只在服务端 /p/cmd 做。
+        # 老客户端不认识这个字段会直接忽略，向后兼容。
+        resp["subscription"] = STORE.device_subscription(dev_id) or {
+            "state": "free", "expires_at": 0, "days_left": 0, "grace_left": 0,
+            "plan": "free", "device_limit": 1,
+            "notice": "这台电视还没绑定家长账号；绑定并开通后，不在家也能看状态、改规则。"
+        }
+        # 2.1.14：下发扫码令牌，电视端把它画成二维码。
+        # 家长扫 → 直接进管理端（免地址/免绑定码/免登录）；售后扫 → 直接授权。
+        try:
+            tok, exp = STORE.qr_token(dev_id)
+            base = self._public_base()
+            if base:
+                resp["qr"] = {"url": "%s/q/%s" % (base, tok), "exp": exp}
+        except Exception:
+            pass
+        return self._json(200, resp)
+
+    # ---------- 账号页 ----------
+    def page_root(self):
+        me = self._me()
+        if me:
+            return self._redirect("/home")
+        if STORE.account_count() == 0:
+            return self._html(200, PAGE_REGISTER.replace("<!--ERR-->", ""))
+        return self._html(200, PAGE_LOGIN.replace("<!--ERR-->", ""))
+
+    def do_register(self):
+        ip = self._ip()
+        if bind_blocked(ip):
+            return self._html(429, PAGE_REGISTER.replace(
+                "<!--ERR-->", "尝试太多次了，等 10 分钟再试"))
+        f = self._form()
+        user = (f.get("username") or [""])[0].strip()
+        pw = (f.get("password") or [""])[0]
+        pw2 = (f.get("password2") or [""])[0]
+        code = (f.get("code") or [""])[0].strip()
+        err = ""
+        if len(user) < 2 or len(user) > 32:
+            err = "用户名请用 2~32 个字符"
+        elif len(pw) < 6:
+            err = "密码至少 6 位"
+        elif pw != pw2:
+            err = "两次输入的密码不一样"
+        # 2.1.4：先预检绑定码。旧实现是「建账号 → bind → 丢弃返回值」，
+        # 填错码也照样注册成功，家长登录后只看到「还没有绑定电视」，根本不知道输错了。
+        if not err and code:
+            err = STORE.bind_code_ok(code)
+        if err:
+            if code:
+                note_bind_fail(ip)
+            return self._html(400, PAGE_REGISTER.replace("<!--ERR-->", esc(err)))
+        uid = STORE.create_account(user, pw)
+        if uid is None:
+            return self._html(400, PAGE_REGISTER.replace(
+                "<!--ERR-->", esc("这个用户名已经有人用了，换一个")))
+        tok = STORE.new_session(uid)
+        if code:
+            berr = STORE.bind(code, uid)
+            if berr:
+                # 预检通过后仍失败只可能是并发（码刚被别人用掉）。账号已建好不能丢，
+                # 提示用刚设的密码登录后到「绑定」页重试。
+                return self._html(400, PAGE_REGISTER.replace(
+                    "<!--ERR-->",
+                    esc("账号已创建，但绑定失败：" + berr
+                        + "。请用刚设的密码登录后，在「绑定」页重试。")))
+        return self._redirect("/home", "s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax"
+                             % (tok, SESSION_DAYS * 86400))
+
+    def do_login(self):
+        ip = self._ip()
+        if login_blocked(ip):
+            return self._html(429, PAGE_LOGIN.replace(
+                "<!--ERR-->", "试错太多次了，等 10 分钟再试"))
+        f = self._form()
+        user = (f.get("username") or [""])[0].strip()
+        pw = (f.get("password") or [""])[0]
+        acc = STORE.account_by_name(user)
+        if acc is None or not verify_password(pw, acc["salt"], acc["pwd"]):
+            note_login_fail(ip)
+            return self._html(401, PAGE_LOGIN.replace("<!--ERR-->", "用户名或密码不对"))
+        clear_login_fail(ip)
+        tok = STORE.new_session(acc["id"])
+        return self._redirect("/home", "s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax"
+                             % (tok, SESSION_DAYS * 86400))
+
+    # ── 2.1.14 扫码：一个二维码，两种人扫 ──────────────────────────
+    def page_q(self, token):
+        """扫电视上的二维码进来。
+
+        - 已绑定账号 → **直接建会话进管理端**（免输地址、免绑定码、免账号密码）
+        - 未绑定   → 显示「设置家长账号」，提交即建号并绑定（同样不用绑定码）
+        """
+        dev_id, err = STORE.qr_verify(token)
+        if dev_id is None:
+            return self._html(400, _page("扫码", """<div class=card>
+              <h3>%s</h3><p class=hint>请在电视「家长设置」页重新打开二维码再扫。
+              <a href=/>回首页</a></p></div>""" % esc(err)))
+        dev = STORE.device(dev_id)
+        if dev is None:
+            return self._html(404, _page("扫码", "<div class=card><h3>这台电视还没连上服务器</h3>"
+                                                  "<p class=hint>等电视联网后重试。</p></div>"))
+        if dev["account_id"]:
+            tok = STORE.new_session(dev["account_id"])
+            self.log_message("qr login dev=%s account=%s", dev_id[:8], dev["account_id"])
+            return self._redirect(
+                "/home", "s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax"
+                % (tok, SESSION_DAYS * 86400))
+        return self._html(200, PAGE_Q_BIND.replace("{{TOKEN}}", esc(token))
+                          .replace("<!--ERR-->", ""))
+
+    def do_q_bind(self):
+        """扫码后首次设置账号：建号 + 直接绑定这台电视，不用再输绑定码。"""
+        f = self._form()
+        token = (f.get("token") or [""])[0]
+        user = (f.get("username") or [""])[0].strip()
+        pw = (f.get("password") or [""])[0]
+        pw2 = (f.get("password2") or [""])[0]
+        dev_id, err = STORE.qr_verify(token)
+        if dev_id is None:
+            return self._html(400, _page("扫码", "<div class=card><h3>%s</h3>"
+                                                  "<p class=hint><a href=/>回首页</a></p></div>"
+                                          % esc(err)))
+        if len(user) < 2 or len(user) > 32:
+            err = "用户名请用 2~32 个字符"
+        elif len(pw) < 6:
+            err = "密码至少 6 位"
+        elif pw != pw2:
+            err = "两次输入的密码不一样"
+        if err:
+            return self._html(400, PAGE_Q_BIND.replace("{{TOKEN}}", esc(token))
+                              .replace("<!--ERR-->", esc(err)))
+        uid = STORE.create_account(user, pw)
+        if uid is None:
+            return self._html(400, PAGE_Q_BIND.replace("{{TOKEN}}", esc(token))
+                              .replace("<!--ERR-->", esc("这个用户名已经有人用了，换一个")))
+        berr = STORE.bind_by_device(dev_id, uid)
+        if berr:
+            return self._html(400, _page("扫码", """<div class=card><h3>%s</h3>
+              <p class=hint>账号已创建（用户名 %s），但这台电视没能绑定。
+              请联系售后处理，或回首页用绑定码绑定。</p></div>"""
+                                          % (esc(berr), esc(user))))
+        tok = STORE.new_session(uid)
+        self.log_message("qr bind dev=%s account=%s", dev_id[:8], uid)
+        return self._redirect(
+            "/home", "s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax"
+            % (tok, SESSION_DAYS * 86400))
+
+    def admin_grant(self):
+        """售后扫码授权：把客户发来的二维码照片内容直接变成开通天数。
+
+        接受两种入参：`qr`（整段 https://…/q/xxx 或裸 token）或 `device`（设备 ID）。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        f = self._form()
+        qr = (f.get("qr") or [""])[0].strip()
+        dev_id = (f.get("device") or [""])[0].strip()
+        try:
+            days = int((f.get("days") or ["30"])[0])
+        except ValueError:
+            return self._json(400, {"error": "days 必须是整数"})
+        if qr:
+            tok = qr.split("/q/")[-1] if "/q/" in qr else qr
+            dev_id, err = STORE.qr_verify(tok)
+            if dev_id is None:
+                return self._json(400, {"error": err})
+        elif dev_id:
+            # 2.1.15：售后直接输入照片上的 8 位短码也能授权
+            dev_id, err = STORE.resolve_device_id(dev_id)
+            if dev_id is None:
+                return self._json(400, {"error": err})
+        else:
+            return self._json(400, {"error": "要给 qr 或 device"})
+        sub = STORE.grant_device(dev_id, days, "售后扫码授权")
+        if sub is None:
+            return self._json(404, {"error": "设备不存在"})
+        self.log_message("qr grant dev=%s days=%d state=%s", dev_id[:8], days, sub["state"])
+        return self._json(200, {"ok": True, "device": dev_id[:8], "days": days,
+                                "subscription": sub})
+
+    def page_redeem(self):
+        """家长在 /home 输入兑换码，自助延长到期日。"""
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        f = self._form()
+        code = (f.get("code") or [""])[0]
+        _, msg = STORE.redeem_voucher(code, me["account_id"])
+        return self._html(200, _page("远程看护 · 续期", """<div class=wrap><div class=card>
+          <h3>续期结果</h3><p>%s</p><p class=hint>电视本地管控一直免费，不受影响。
+          <a href=/home>返回我的电视</a></p></div></div>""" % esc(msg)))
+
+    def admin_voucher(self):
+        """运维生成兑换码（线下收款后发码）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        f = self._form()
+        try:
+            days = int((f.get("days") or ["30"])[0])
+            count = max(1, min(100, int((f.get("count") or ["1"])[0])))
+        except ValueError:
+            return self._json(400, {"error": "days/count 必须是整数"})
+        batch = (f.get("batch") or [""])[0]
+        note = (f.get("note") or [""])[0]
+        codes = [STORE.create_voucher(days, batch, note) for _ in range(count)]
+        self.log_message("vouchers generated days=%d count=%d", days, count)
+        return self._json(200, {"ok": True, "days": days, "codes": codes})
+
+    def admin_subscription(self):
+        """运维查看到期清单 / 直接补时。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        f = self._form()
+        # 2.1.15：先取完快照再退出锁。原来在 `with STORE.lock` 里对每行调用
+        # STORE.subscription()（它内部还要拿同一把锁）→ 账号多于 0 个就死锁。
+        # 线上账号为空所以一直没暴露，e2e 里多账号才复现。
+        with STORE.lock, STORE._conn() as c:
+            accs = c.execute("SELECT id,username FROM accounts").fetchall()
+        out = []
+        for a in accs:
+            sub = STORE.subscription(a["id"])
+            out.append({"account": a["username"], "account_id": a["id"], **sub})
+        # 可选：给指定账号补天数
+        uid = (f.get("account_id") or [""])[0]
+        days = (f.get("add_days") or [""])[0]
+        if uid and days:
+            STORE.set_subscription_days(int(uid), int(days), "admin_adjust", "via /admin/subscription")
+        return self._json(200, {"ok": True, "accounts": out,
+                                "devices": STORE.list_devices_summary()})
+
+    def pay_callback_stub(self):
+        """支付渠道回调的预留位置（当前不挂载）。
+
+        将来接微信支付时在这里做：签名校验 → 订单号幂等去重 →
+        set_subscription_days(订单里的 account_id, 套餐天数, "pay", 订单号)。
+        现在明确返回 501，避免出现「我以为自动扣了、结果停了」的假象。
+        """
+        return self._json(501, {"error": "支付渠道尚未接入；当前用兑换码续期"})
+
+    def page_bind_form(self):
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        return self._html(200, PAGE_BIND.replace("<!--ERR-->", ""))
+
+    def do_bind(self):
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        ip = self._ip()
+        if bind_blocked(ip):
+            return self._html(429, PAGE_BIND.replace(
+                "<!--ERR-->", "尝试太多次了，等 10 分钟再试"))
+        f = self._form()
+        code = (f.get("code") or [""])[0].strip()
+        if not code:
+            return self._html(400, PAGE_BIND.replace("<!--ERR-->", "请填绑定码"))
+        err = STORE.bind(code, me["account_id"])
+        if err:
+            note_bind_fail(ip)
+            return self._html(400, PAGE_BIND.replace("<!--ERR-->", esc(err)))
+        return self._redirect("/home")
+
+    def page_home(self):
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        rows = STORE.devices_of(me["account_id"])
+        phone = STORE.get_phone_status(me["account_id"])
+        return self._html(200, render_home(rows, STORE.subscription(me["account_id"]), phone))
+
+    # ── 2.2.7 手机端账号接口 ──────────────────────────────────
+    def _api_account(self):
+        """手机 App 用 X-Account-Token 头带会话，不用 Cookie。"""
+        return STORE.session((self.headers.get("X-Account-Token") or "").strip())
+
+    def api_login(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        user = (req.get("username") or "").strip()
+        pw = req.get("password") or ""
+        ip = self._ip()
+        if login_blocked(ip):
+            return self._json(429, {"error": "试错太多次了，等 10 分钟再试"})
+        acc = STORE.account_by_name(user)
+        if acc is None or not verify_password(pw, acc["salt"], acc["pwd"]):
+            note_login_fail(ip)
+            return self._json(401, {"error": "用户名或密码不对"})
+        clear_login_fail(ip)
+        tok = STORE.new_session(acc["id"])
+        return self._json(200, {"ok": True, "token": tok, "account": acc["username"]})
+
+    def api_get_config(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        acc = me["account_id"]
+        return self._json(200, {
+            "ok": True,
+            "config": STORE.get_account_config(acc),
+            "devices": STORE.account_devices(acc),
+        })
+
+    def api_set_config(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            patch = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        if not isinstance(patch, dict):
+            return self._json(400, {"error": "需要 JSON 对象"})
+        acc = me["account_id"]
+        cfg = STORE.save_account_config(acc, patch)
+        # 账号下所有电视立即收到新配置（手机自己已经改好了）
+        devs = STORE.account_devices(acc)
+        for d in devs:
+            STORE.enqueue(d, "set_config", cfg, acc)
+        return self._json(200, {"ok": True, "config": cfg, "devices": devs})
+
+    def api_devices(self):
+        """账号下的设备清单 + 状态 + 订阅状态（手机端远程管理页用）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        acc = me["account_id"]
+        sub = STORE.subscription(acc)
+        now = int(time.time())
+        out = []
+        for r in STORE.devices_of(acc):
+            try:
+                st = json.loads(r["status"] or "{}")
+            except Exception:
+                st = {}
+            out.append({
+                "id": r["id"],
+                "online": (now - (r["last_seen"] or 0)) < 90,
+                "status": st,
+            })
+        return self._json(200, {
+            "ok": True,
+            "devices": out,
+            "phone": STORE.get_phone_status(acc),
+            "subscription": {
+                "state": sub["state"] if sub else "none",
+                "allowed": remote_allowed(sub),
+                "notice": sub_notice(sub) if sub else "还没有订阅",
+            },
+        })
+
+    def api_cmd(self):
+        """手机端给账号下任意设备下命令（等价于网页的 /p/cmd，但用账号 token）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        acc = me["account_id"]
+        sub = STORE.subscription(acc)
+        if not remote_allowed(sub):
+            return self._json(403, {"error": sub_notice(sub) if sub else "远程看护不可用"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        dev = (req.get("device") or "").strip()
+        op = (req.get("op") or "").strip()
+        args = req.get("args") or {}
+        if dev == "phone":
+            dev = "phone:%d" % acc
+        elif not dev or STORE.device_owned(dev, acc) is None:
+            return self._json(403, {"error": "not your device"})
+        if op not in ("set_config", "pause", "force_rest", "release"):
+            return self._json(400, {"error": "unknown op"})
+        if op == "set_config":
+            cfg = STORE.save_account_config(acc, args)
+            for d in STORE.account_devices(acc):
+                STORE.enqueue(d, "set_config", cfg, acc)
+            STORE.enqueue(dev, "set_config", cfg, acc) if dev.startswith("phone:") else None
+            return self._json(200, {"ok": True, "config": cfg})
+        STORE.enqueue(dev, op, args, acc)
+        return self._json(200, {"ok": True})
+
+    def api_phone_poll(self):
+        """手机端轮询：上报状态 + 取待执行命令 + 取最新配置。
+
+        手机不是电视那种 ECDSA 设备，用账号会话鉴权即可。
+        命令队列复用 commands 表，device_id 用 "phone:<account_id>" 这个伪设备号。
+        """
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        acc = me["account_id"]
+        n = int(self.headers.get("Content-Length") or 0)
+        status = {}
+        if 0 < n <= 64 * 1024:
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                status = body.get("status") or {}
+            except Exception:
+                status = {}
+        pseudo = "phone:%d" % acc
+        cmds = []
+        con = STORE._conn()
+        try:
+            con.execute("INSERT OR REPLACE INTO phone_status(account_id,status,updated)"
+                        " VALUES(?,?,?)",
+                        (acc, json.dumps(status, ensure_ascii=False), int(time.time())))
+            rows = con.execute(
+                "SELECT id,op,args FROM commands WHERE device_id=? AND delivered=0"
+                " ORDER BY id", (pseudo,)).fetchall()
+            if rows:
+                con.execute("UPDATE commands SET delivered=1 WHERE id IN (%s)"
+                            % ",".join(str(r["id"]) for r in rows))
+            con.commit()
+        finally:
+            con.close()
+        for r in rows:
+            try:
+                args = json.loads(r["args"]) if r["args"] else {}
+            except Exception:
+                args = {}
+            cmds.append({"op": r["op"], "args": args})
+        return self._json(200, {"ok": True, "commands": cmds,
+                                "config": STORE.get_account_config(acc)})
+
+    def page_cmd(self):
+        me = self._me()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        # 2.1.12：到期只停「远程命令」，本地管控/桌面/局域网手机页完全不受影响。
+        # 注意：/api/v1/poll 一律继续 200 —— 状态上报、绑定码轮换、OTA 都不能掐。
+        sub = STORE.subscription(me["account_id"])
+        if not remote_allowed(sub):
+            self.log_message("cmd blocked sub=%s account=%s", sub["state"] if sub else "none", me["account_id"])
+            return self._json(403, {"error": sub["notice"] if sub else "远程看护不可用"})
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        dev = req.get("device", "")
+        op = req.get("op", "")
+        args = req.get("args") or {}
+        if dev == "phone":
+            # 手机端没有 ECDSA 设备号，用账号下的伪设备号入队
+            dev = "phone:%d" % me["account_id"]
+        elif STORE.device_owned(dev, me["account_id"]) is None:
+            return self._json(403, {"error": "not your device"})
+        if op not in ("set_config", "pause", "force_rest", "release"):
+            return self._json(400, {"error": "unknown op"})
+        # 2.2.7：set_config 是账号级配置 —— 先落库，再发给该账号下所有设备，
+        # 这样电视和手机看到的是同一份规则。
+        if op == "set_config":
+            cfg = STORE.save_account_config(me["account_id"], args)
+            for d in STORE.account_devices(me["account_id"]):
+                STORE.enqueue(d, "set_config", cfg, me["account_id"])
+            return self._json(200, {"ok": True, "config": cfg})
+        # 2.1.9：带上账号，commands 表记下发者（多户后能查是谁下的命令）
+        STORE.enqueue(dev, op, args, me["account_id"])
+        return self._json(200, {"ok": True})
+
+    # 2.3.0：监护人同意记录与查询（P0-2 合规）。
+    # GET：返回当前账号的同意记录；POST：记录/更新同意（家长首启或注册时明示同意）。
+    def api_consent(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        if self.command == "GET":
+            return self._json(200, {"ok": True,
+                                    "version": PRIVACY_VERSION,
+                                    "consent": STORE.get_consent(me["account_id"])})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 4096:
+            return self._json(400, {"error": "bad length"})
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        version = (req.get("version") or "").strip()
+        method = (req.get("method") or "app_first_launch").strip()
+        if not version:
+            return self._json(400, {"error": "version required"})
+        STORE.record_consent(me["account_id"], version, method)
+        return self._json(200, {"ok": True, "version": version})
+
+    # 2.3.0：隐私政策摘要（公开，无需鉴权）。客户端首启弹窗拉取。
+    def api_privacy(self):
+        return self._json(200, {"ok": True,
+                                "version": PRIVACY_VERSION,
+                                "text": PRIVACY_TEXT})
+
+    # 2.3.0：账号注销 + 儿童数据删除（P0-2 合规）。需再次校验密码，
+    # 避免仅凭长期有效的会话 token 被误删/滥用。
+    def api_delete_account(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 4096:
+            return self._json(400, {"error": "bad length"})
+        try:
+            req = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        pw = req.get("password") or ""
+        acc = STORE.account_by_name(me["username"])
+        if acc is None or not verify_password(pw, acc["salt"], acc["pwd"]):
+            return self._json(401, {"error": "密码不对"})
+        STORE.delete_account_data(me["account_id"])
+        return self._json(200, {"ok": True})
+
+def render_phone_card(phone, cmds_cls):
+    """手机端卡片。和电视卡片并列，家长在一个页面就能管两台设备。"""
+    if not phone:
+        return ""
+    online = (int(time.time()) - (phone.get("_updated") or 0)) < 120
+    paused = phone.get("paused")
+    return """
+        <div class=card>
+          <h2><span class="%s">%s</span> <small>手机</small></h2>
+          <p>今天用了 <b>%s</b> 分钟 · 答题 <b>%s</b> 轮 · 待补 <b>%s</b> 道</p>
+          <p>本轮还剩 <b>%s</b> 分钟 · 年级 %s · 题库 %s 题%s</p>
+          <div class="%s">
+            <button onclick="cmd('phone','pause',{'minutes':60})">免打扰 1 小时</button>
+            <button onclick="cmd('phone','release',{})">放行一轮</button>
+            <button onclick="cmd('phone','force_rest',{'minutes':15})">强制休息</button>
+          </div>
+          <div class="%s">
+            <button onclick="cfg('phone',5,3)">看5分钟答3道</button>
+            <button onclick="cfg('phone',15,5)">看15分钟答5道</button>
+            <button onclick="cfg('phone',30,8)">看30分钟答8道</button>
+          </div>
+        </div>""" % (
+        "on" if online else "off", "在线" if online else "离线",
+        phone.get("today_minutes", 0), phone.get("rounds_today", 0),
+        phone.get("game_debt", 0), phone.get("left_minutes", 0),
+        esc(phone.get("grade", "-")), phone.get("quiz_bank", 0),
+        "（免打扰中）" if paused else "",
+        cmds_cls, cmds_cls,
+    )
+
+
+def render_home(rows, sub=None, phone=None):
+    banner = sub_banner(sub)
+    cmds_cls0 = "btns" if remote_allowed(sub) else "btns locked"
+    phone_card = render_phone_card(phone, cmds_cls0)
+    if not rows:
+        return (PAGE_HOME_EMPTY.replace("{{SUB_BANNER}}", banner)
+                .replace("{{PHONE_CARD}}", phone_card))
+    # 2.1.12：未开通/已过期/停用时，命令按钮置灰（服务端 /p/cmd 也会明确 403）
+    cmds_cls = "btns" if remote_allowed(sub) else "btns locked"
+    cards = []
+    for r in rows:
+        try:
+            st = json.loads(r["status"] or "{}")
+        except Exception:
+            st = {}
+        online = (int(time.time()) - (r["last_seen"] or 0)) < 90
+        gate = st.get("gate") or {}
+        today = st.get("today") or {}
+        hist = st.get("history") or []
+        bars = "".join(
+            "<div style='flex:1;background:#2e7dd1;margin-right:2px;height:%dpx'></div>"
+            % max(2, min(100, int(h.get("watch", 0))))
+            for h in hist[-30:])
+        paused = gate.get("paused")
+        cards.append("""
+        <div class=card>
+          <h2><span class="%s">%s</span> <small>%s</small></h2>
+          <p>今天看了 <b>%d</b> 分钟 · 做题 <b>%d</b> 道 · 答对 <b>%d</b> 道</p>
+          <p>规则：看满 <b>%s</b> 分钟答 <b>%s</b> 道 · %s · 星星 %s%s</p>
+          <div class=bars>%s</div>
+          <p class=rep>%s</p>
+          <div class="%s">
+            <button class=warn onclick="cmd('%s','force_rest',{'minutes':15})">立即停止观看</button>
+            <button onclick="cmd('%s','pause',{'minutes':60})">免打扰 1 小时</button>
+            <button onclick="cmd('%s','release',{})">放行</button>
+          </div>
+          <div class="%s">
+            <button onclick="cfg('%s',5,3)">看5分钟答3道</button>
+            <button onclick="cfg('%s',15,5)">看15分钟答5道</button>
+            <button onclick="cfg('%s',30,8)">看30分钟答8道</button>
+          </div>
+        </div>""" % (
+            "on" if online else "off", "在线" if online else "离线",
+            esc(r["id"][:8]),
+            today.get("watched_minutes", 0), today.get("answered", 0), today.get("correct", 0),
+            esc(gate.get("watch_minutes", "-")), esc(gate.get("questions_per_round", "-")),
+            esc(gate.get("grade", "")), gate.get("stars", 0),
+            "（免打扰中）" if paused else "",
+            bars, esc(st.get("week_report", "")),
+            cmds_cls, cmds_cls,
+            esc(r["id"]), esc(r["id"]), esc(r["id"]),
+            esc(r["id"]), esc(r["id"]), esc(r["id"]),
+        ))
+    return (PAGE_HOME.replace("{{CARDS}}", "".join(cards))
+            .replace("{{SUB_BANNER}}", banner)
+            .replace("{{PHONE_CARD}}", phone_card))
+
+
+# ────────────────────────── 页面 ──────────────────────────
+
+CSS = """body{font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+margin:0;padding:16px;background:#0b1220;color:#ecf0f8}
+.wrap{max-width:520px;margin:0 auto}
+.card{background:#1c2740;border-radius:14px;padding:16px;margin-bottom:14px}
+h2{font-size:17px;margin:0 0 8px}h3{font-size:20px;margin:0 0 12px}
+small{color:#96aac8;font-weight:400}
+.on{color:#26a65b}.off{color:#788caa}
+.bars{display:flex;align-items:flex-end;height:90px;margin:10px 0;background:#111a2c;padding:6px;border-radius:8px}
+.rep{color:#96aac8;white-space:pre-line;font-size:13px;margin:8px 0}
+.btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+button{flex:1;min-width:92px;padding:10px;font-size:14px;background:#2e7dd1;color:#fff;
+border:0;border-radius:9px}
+button.warn{background:#c63c3c}
+input{width:100%;padding:12px;font-size:16px;margin:7px 0;box-sizing:border-box;
+border-radius:9px;border:1px solid #2e3a52;background:#111a2c;color:#ecf0f8}
+label{color:#96aac8;font-size:13px}
+.err{color:#ff8a80;min-height:20px}
+a{color:#2e7dd1}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.sub{background:#1c2740;border-left:4px solid #2e7dd1;border-radius:12px;padding:14px;margin-bottom:14px}
+.sub.warnsub{border-left-color:#ffb74d;background:#2a2233}
+.sub.urgentsub{border-left-color:#ff8a80;background:#2e2029}
+.sub .big{font-size:16px;color:#ecf0f8;margin:0 0 6px}
+.sub .note{color:#96aac8;font-size:13px;line-height:1.6;margin:6px 0}
+.sub form{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.sub form input{flex:2;min-width:180px;margin:0}
+.sub form button{flex:1;min-width:100px}
+.sub .plans{color:#788caa;font-size:12px;margin-top:10px}
+.locked{opacity:.45;pointer-events:none}
+.hint{color:#96aac8;font-size:13px;line-height:1.65;margin:6px 0}"""
+
+
+def _page(title, body):
+    return ("<!doctype html><html><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>%s</title><style>%s</style></head><body><div class=wrap>%s</div></body></html>"
+            % (title, CSS, body))
+
+
+PAGE_LOGIN = _page("登录 · 电视看护", """
+<div class=top><h3>电视看护</h3></div>
+<div class=card>
+  <p class=err><!--ERR--></p>
+  <form method=post action=/login>
+    <label>用户名</label><input name=username autocomplete=username autofocus>
+    <label>密码</label><input name=password type=password autocomplete=current-password>
+    <button style="margin-top:12px">登录</button>
+  </form>
+</div>
+""")
+
+PAGE_REGISTER = _page("创建账号 · 电视看护", """
+<div class=top><h3>第一次使用：创建账号</h3></div>
+<div class=card>
+  <p style="color:#96aac8;font-size:13px">账号只存在你自己这台服务器上，不走短信、不联网验证。</p>
+  <p class=err><!--ERR--></p>
+  <form method=post action=/register>
+    <label>用户名</label><input name=username autocomplete=username autofocus>
+    <label>密码（至少 6 位）</label><input name=password type=password autocomplete=new-password>
+    <label>再输一次密码</label><input name=password2 type=password autocomplete=new-password>
+    <label>电视绑定码（可选，6 位，电视「家长设置」页顶部）</label>
+    <input name=code maxlength=6 inputmode=numeric>
+    <button style="margin-top:12px">创建并登录</button>
+  </form>
+</div>
+""")
+
+PAGE_BIND = _page("绑定电视", """
+<div class=top><h3>绑定一台电视</h3><a href=/home>返回</a></div>
+<div class=card>
+  <p style="color:#96aac8;font-size:13px">在电视「家长设置」页顶部找到 6 位绑定码。10 分钟内有效，用过一次就作废。</p>
+  <p class=err><!--ERR--></p>
+  <form method=post action=/bind>
+    <input name=code maxlength=6 inputmode=numeric placeholder="6 位绑定码" autofocus>
+    <button style="margin-top:12px">绑定</button>
+  </form>
+</div>
+""")
+
+PAGE_Q_BIND = _page("扫码开通 · 电视看护", """
+<div class=top><h3>扫码开通</h3></div>
+<div class=card>
+  <p>扫码成功。这台电视还没有绑定家长账号，设个账号就完成了。</p>
+  <p class=hint>不用再输 6 位绑定码 —— 提交后电视会自动绑到你这个账号上。</p>
+  <form method=post action=/q/bind>
+    <input type=hidden name=token value="{{TOKEN}}">
+    <label>用户名</label><input name=username maxlength=32 autocomplete=username>
+    <label>密码（至少 6 位）</label><input name=password type=password autocomplete=new-password>
+    <label>再输一次密码</label><input name=password2 type=password autocomplete=new-password>
+    <p class=err><!--ERR--></p>
+    <button type=submit>创建账号并绑定这台电视</button>
+  </form>
+</div>
+<div class=card>
+  <p class=hint>首年含在装机价里，开通后远程看护立即生效。<br>
+  到期只停「不在家看/改」，电视本地答题管控一直免费。</p>
+</div>
+""")
+
+
+def sub_banner(sub):
+    """三触点之一：网页 /home 顶部横幅。也是唯一放兑换码输入框的地方。"""
+    if not sub:
+        return ""
+    st, dl, exp = sub["state"], sub["days_left"], sub["expires_at"]
+    if st == "active":
+        head = "远程看护 · 有效至 %s（还有 %d 天）" % (_fmt_date(exp), dl)
+        lvl = sub.get("notice_level", "info")
+        cls = "sub" if lvl == "info" else ("sub warnsub" if lvl == "warn" else "sub urgentsub")
+    elif st == "grace":
+        head = "远程看护 · 已到期，还有 %d 天宽限期" % sub["grace_left"]
+        cls = "sub warnsub"
+    elif st == "free":
+        head = "远程看护 · 尚未开通"
+        cls = "sub"
+    elif st == "expired":
+        head = "远程看护 · 已到期"
+        cls = "sub warnsub"
+    else:
+        head = "远程看护 · 账号已停用"
+        cls = "sub warnsub"
+    note = sub["notice"] or ("本地管控、桌面、局域网手机页一直免费，不受订阅影响。")
+    plans = " · ".join(v["label"] for v in PLANS.values())
+    return """<div class="%s">
+      <p class=big>%s</p>
+      <p class=note>%s</p>
+      <form method=post action=/p/redeem>
+        <input name=code placeholder="输入兑换码（TL-XXXX-XXXX-XXXX）" autocomplete=off>
+        <button type=submit>兑换 / 续期</button>
+      </form>
+      <p class=plans>档位：%s　·　首年含在装机价里。到期只停远程看护，电视本地管控照常。</p>
+      <p class=plans>付款后向售后索取兑换码；续费后下一次轮询即恢复，不用上门、不用重装。</p>
+    </div>""" % (cls, esc(head), esc(note), esc(plans))
+
+
+PAGE_HOME = _page("我的设备 · 电视看护", """
+<div class=top><h3>我的设备</h3>
+<span><a href=/bind>＋绑定新电视</a> · <a href=/logout>退出</a></span></div>
+{{SUB_BANNER}}
+{{PHONE_CARD}}
+{{CARDS}}
+<script>
+async function cmd(dev,op,args){
+  const r=await fetch('/p/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({device:dev,op:op,args:args})});
+  if(!r.ok){alert('下发失败：'+(await r.text()));return;}
+  alert('已下发，设备最多 30 秒内执行');
+}
+function cfg(dev,mins,qs){ cmd(dev,'set_config',{watch_minutes:mins,questions_per_round:qs}); }
+</script>
+""")
+
+PAGE_HOME_EMPTY = _page("我的设备 · 电视看护", """
+<div class=top><h3>我的设备</h3><span><a href=/logout>退出</a></span></div>
+{{SUB_BANNER}}
+{{PHONE_CARD}}
+<div class=card>
+  <p>还没有绑定电视。</p>
+  <p style="color:#96aac8;font-size:13px">在电视「家长设置」页顶部找到 6 位绑定码，然后点下面的按钮。</p>
+  <a href=/bind><button style="margin-top:10px">绑定一台电视</button></a>
+</div>
+""")
+
+
+def main():
+    global STORE, POLL_INTERVAL_MS, ADMIN_TOKEN
+    ap = argparse.ArgumentParser(description="电视答题锁 远程看护服务端")
+    ap.add_argument("--port", type=int, default=8099)
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--db", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                 "data", "tvlock.db"))
+    ap.add_argument("--poll", type=int, default=30, help="空闲轮询间隔（秒）")
+    ap.add_argument("--admin-token", default=os.environ.get("TVLOCK_ADMIN_TOKEN", ""),
+                    help="OTA 发布口令（不设则上传接口关闭）。建议 32 位以上随机串")
+    a = ap.parse_args()
+    POLL_INTERVAL_MS = max(5, a.poll) * 1000
+    ADMIN_TOKEN = (a.admin_token or "").strip()
+    STORE = Store(a.db)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print("电视看护服务端已启动：http://%s:%d" % (a.host, a.port))
+    print("数据库：%s" % os.path.abspath(a.db))
+    print("健康检查：curl http://127.0.0.1:%d/health" % a.port)
+    if ADMIN_TOKEN:
+        print("OTA 发布接口：已开启（POST /admin/upload-apk、/admin/upload-resource）")
+    else:
+        print("OTA 发布接口：未开启（用 --admin-token 或 TVLOCK_ADMIN_TOKEN 打开）")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+
+
+if __name__ == "__main__":
+    main()

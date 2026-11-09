@@ -1,0 +1,80 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 交付版签名：钥匙随工程走，换电脑也能编出同一个签名的 APK。
+// 口令写在根目录 signing.properties（仅交付方保管，不随 APK 发给客户）。
+def signProps = new Properties()
+def signFile = rootProject.file('signing.properties')
+if (signFile.exists()) {
+    signFile.withInputStream { signProps.load(it) }
+}
+
+android {
+    // Java 源码包名沿用上游；applicationId 与之不同是允许的（R 类仍按 namespace 生成）。
+    namespace 'com.gathin.tvhome'
+    compileSdk 34
+
+    // g37：开启 BuildConfig 生成，家长管理页要显示 BuildConfig.VERSION_NAME。
+    // （AGP 默认关闭，不加这行编译会找不到 BuildConfig 符号。）
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(signProps.getProperty('keystore', 'keys/kiosk-release.jks'))
+            storePassword signProps.getProperty('storePassword', '')
+            keyAlias signProps.getProperty('keyAlias', 'kiosk')
+            keyPassword signProps.getProperty('keyPassword', '')
+        }
+    }
+
+    defaultConfig {
+        // 固定包名：小米 S55 固件的 HOME 白名单认可的就是 com.ts.launcher。
+        // 上游靠 -PlauncherApplicationId 覆盖，交付版不能依赖命令行参数——否则别人
+        // 一句 ./gradlew assembleRelease 会编出 com.gathin.tvhome，装上去覆盖不了旧版，
+        // 还会和已有的 com.ts.launcher 并存成两个桌面。
+        applicationId 'com.ts.launcher'
+        minSdk 26
+        targetSdk 34
+        // g33：试用授权 + 在线题库 + 崩溃取证 + 家长设置加固。
+        versionCode 47
+        versionName '2.2.3'
+    }
+
+    buildTypes {
+        release {
+            // R8 strips and optimises the code (AndroidX included): smaller APK, faster start on a slow TV CPU.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 固定钥匙。debug.keystore 是每台开发机各生成一把，绝不能用于交付。
+            signingConfig signingConfigs.release
+        }
+    }
+
+    packagingOptions {
+        resources {
+            // Kotlin metadata pulled in by AndroidX's dependencies. This launcher is plain Java and never reads it;
+            // leaving it out saves about 14 KB of every install.
+            excludes += ['kotlin/**', 'META-INF/*.version', 'META-INF/*.kotlin_module', 'DebugProbesKt.bin']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    // 2.1.8：OTA 安装用 FileProvider 把私有目录里的 APK 以 content:// 交给系统安装器
+    implementation 'androidx.core:core:1.7.0'
+    implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
+    // g37：本地 zxing core（已落位 app/libs/core-3.5.3.jar），离线可编，用于家长管理地址二维码。
+    implementation files('libs/core-3.5.3.jar')
+    // Test only (never in the APK): plain JVM tests for the module card validators, src/test.
+    testImplementation 'junit:junit:4.13.2'
+}

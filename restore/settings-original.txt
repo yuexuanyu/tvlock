@@ -1,0 +1,5 @@
+# 装机前的 settings 原值（namespace key value），完整还原时写回
+# 来源：~/.cleanyourtv/recovery-192.168.1.185-*.json 的 settings 字段
+global animator_duration_scale 0.5
+global transition_animation_scale 1.0
+global window_animation_scale 1.0

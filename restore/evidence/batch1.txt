@@ -1,0 +1,9 @@
+com.miui.tv.analytics
+com.xiaomi.tvqs
+com.xiaomi.mitv.tvpush.tvpushservice
+com.miui.hybrid.tv
+com.xm.webcontent
+com.mitv.shoplugin
+com.xiaomi.mitv.shop
+com.duokan.videodaily
+com.xiaomi.gamecenter.sdk.service.mibox

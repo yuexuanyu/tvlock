@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- OTA 自更新：查服务端版本 + 下载 APK。答题本身不需要联网。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 读取「当前前台是哪个 App / 用了多久」。这是 appop（PACKAGE_USAGE_STATS），
+         安装后必须在系统设置里手动允许，或用 adb：appops set com.ts.guard GET_USAGE_STATS allow -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- 「显示在其他应用上层」。除了画悬浮提示，它还是 Android 10+ 后台启动 Activity 的
+         合法豁免之一 —— 到点把答题页盖到当前 App 上就靠它。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- 常驻前台服务做 5 秒轮询。Android 14+ 必须声明类型，用 specialUse（侧载分发，不上商店）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- 2.2.5 游戏管控：Android 11+ 默认看不到别的应用（包可见性），
+         不声明这个权限 getApplicationInfo 会抛 NameNotFoundException，
+         拿不到 label 也拿不到 appCategory，游戏就识别不出来。
+         侧载分发不受应用市场对该权限的限制。 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- 2.2.5 游戏管控：先把游戏顶到后台，再杀掉它的进程。
+         前台应用杀不动，所以顺序是「回桌面 → killBackgroundProcesses」。 -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
+    <application
+        android:allowBackup="false"
+        android:label="答题锁 · 手机端"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name="com.gathin.tvlock.guard.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 答题页：全屏、不进最近任务、可从锁屏上方弹出。
+             用 singleTask + excludeFromRecents，避免孩子切后台把它顶掉。 -->
+        <activity
+            android:name="com.gathin.tvlock.guard.QuizActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar.Fullscreen" />
+
+        <service
+            android:name="com.gathin.tvlock.guard.GuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="parental_screen_time_guard" />
+        </service>
+
+        <!-- 专用机（Device Owner）用：普通手机上只是多一个"设备管理员"条目，不影响使用 -->
+        <receiver
+            android:name="com.gathin.tvlock.guard.GuardAdminReceiver"
+            android:exported="true"
+            android:label="答题锁设备管理"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.gathin.tvlock.guard.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <!-- OTA 装完包也要把服务拉起来，否则更新一次等于关掉一次 -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- OTA：把下载到 cache 的 APK 以 content:// 交给系统安装器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+</manifest>

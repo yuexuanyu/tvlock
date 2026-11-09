@@ -1,0 +1,43 @@
+# 电视答题锁 · 远程看护服务端（Docker Compose）
+#
+#   docker compose up -d --build     启动 / 重建
+#   docker compose logs -f           看日志
+#   docker compose down              停止（数据在 ./data，不会丢）
+#
+# 端口只映射到本机也能访问的程度：局域网里的电视直接连 http://<这台电脑的IP>:8099，
+# 异地访问靠隧道（见 README-部署.md 第 4 节），隧道指向 127.0.0.1:8099 即可。
+
+services:
+  tvlock:
+    build:
+      context: .
+      # 基础镜像走 .env 里的 PY_IMAGE（默认指向国内可用的加速地址）
+      args:
+        PY_IMAGE: ${PY_IMAGE:-python:3.12-slim}
+    image: tvlock-remote:2.1.10
+    container_name: tvlock-remote
+    restart: unless-stopped
+    ports:
+      # 前面加 127.0.0.1: 就只监听本机，公网必须经过隧道；
+      # 想让局域网里的电视直连，去掉 127.0.0.1: 即可（默认已去掉）。
+      - "8099:8099"
+    volumes:
+      # 账号、绑定关系、最近状态、命令队列都在这里。备份这个目录 = 备份全部数据。
+      - ./data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      # 2.1.6 OTA 发布口令。留空 = 关闭上传接口（推荐默认关闭，要用时再填）。
+      # 填了之后，开发机可以一条命令把 APK / 托管配置推上来，不用再拷文件。
+      - TVLOCK_ADMIN_TOKEN=${TVLOCK_ADMIN_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8099/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,15 @@
+package:com.duokan.airkan.tvbox
+package:com.mitv.alarmcenter
+package:com.xiaomi.gamecenter.sdk.service.mibox
+package:com.mitv.codec.update
+package:com.mitv.shoplugin
+package:com.ktcp.video
+package:com.hpplay.happyplay.aw
+package:com.xiaomi.mimusic2
+package:com.miui.analytics
+package:com.fmxos.app.smarttv
+package:com.creative.fastscreen.tv
+package:com.xiaomi.mitv.remotecontroller.service
+package:com.gitvdemo.video
+package:com.cibn.tv
+package:com.hunantv.license

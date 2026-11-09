@@ -1,0 +1,1150 @@
+package com.gathin.tvlock.guard;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.inputmethod.EditorInfo;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.Locale;
+
+/**
+ * 家长模式。
+ *
+ * <h3>门禁</h3>
+ * 首次进来要先过监护人同意闸门，再输家长口令（与电视端同一套时间动态口令）；
+ * 没这道门，孩子自己就能把锁关掉。
+ *
+ * <h3>能改什么</h3>
+ * 亮屏多久弹题、答对几道、多久强制休息、休息几分钟、免打扰、开关、重置今日。
+ */
+public class MainActivity extends Activity {
+
+    private TextView statusView;
+    private TextView permView;
+    private EditText minutesEdit;
+    private EditText questionsEdit;
+    private EditText restEveryEdit;
+    private EditText restMinutesEdit;
+    private Button toggleBtn;
+    private Button pauseBtn;
+    private Switch gameSwitch;
+    private EditText gameMinEdit;
+    private EditText gameQEdit;
+    private Button[] gradeBtns;
+    private Button[] subjectBtns;
+    private static final String[] SUBJECTS = {"数学", "语文", "英语"};
+    private TextView accountInfo;
+    private LinearLayout loginBox;
+    private LinearLayout deviceBox;
+    private TextView deviceSummary;
+    private TextView pinModeInfo;
+    private static final String[] GRADES =
+            {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级"};
+    private TextView gameInfo;
+    private TextView quizInfo;
+    private TextView historyInfo;
+    /** 上次通过 PIN 的时间：5 分钟内再进不用重复输（家长连续改设置时不烦）。 */
+    private static long lastAuthAt = 0;
+    /** 同意流程只走一次的保险：勾选框与「同意并继续」按钮都能触发，防 onAgree 跑两遍。 */
+    private boolean consentFired;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // P0-2 合规闸门：监护人知情同意（首次 / 隐私政策更新后必弹），通过后才进口令门禁。
+        ensureConsent(this::enterGate);
+    }
+
+    /** 口令门禁前的入口：冷却期 → 口令 → 自愈启动服务。 */
+    private void enterGate() {
+        // 冷却期内直接拒绝 —— 家长刚走、孩子立刻重开也进不来
+        long cd = GuardState.enterCooldownLeft(this);
+        if (cd > 0) {
+            showCooldown((int) ((cd + 999) / 1000));
+            return;
+        }
+        askPin();
+    }
+
+    // ────────────────────────── 监护人知情同意（P0-2） ──────────────────────────
+
+    /**
+     * 监护人知情同意闸门。本地从未记录同意 → 必须弹窗；已记录 → 放行并后台核对版本。
+     * 不同意则直接退出应用（未获监护人同意不得处理儿童个人信息）。
+     */
+    private void ensureConsent(Runnable next) {
+        if (ConsentSync.needsConsent(this)) {
+            showConsentDialog(next);
+            return;
+        }
+        // 已同意：本次直接放行，后台核对隐私政策版本，过期则下次冷启动重弹
+        new Thread(() -> ConsentSync.refreshIfStale(this), "consent-refresh").start();
+        next.run();
+    }
+
+    /** 首启同意弹窗：拉取隐私政策摘要，监护人勾选「已阅读并理解」后明确同意。 */
+    private void showConsentDialog(Runnable onAgree) {
+        consentFired = false;
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(18));
+        box.setBackground(Ui.roundStroke(Ui.CARD, Ui.SOFT_LINE, 1, 20, this));
+        sv.addView(box, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(this);
+        title.setText("家长知情同意");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Ui.INK);
+        title.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("本应用会处理您孩子的设备使用情况、使用时长、游戏识别与答题记录等"
+                + "儿童个人信息。请作为监护人阅读以下说明并明确同意。");
+        sub.setTextSize(14);
+        sub.setTextColor(Ui.SUB);
+        sub.setLineSpacing(dp(4), 1f);
+        sub.setPadding(0, dp(10), 0, dp(8));
+        box.addView(sub);
+
+        TextView body = new TextView(this);
+        body.setText("正在加载隐私政策…");
+        body.setTextSize(14);
+        body.setTextColor(Ui.INK);
+        body.setLineSpacing(dp(4), 1f);
+        box.addView(body);
+
+        final CheckBox cb = new CheckBox(this);
+        cb.setText("我已作为监护人，阅读并理解上述儿童个人信息处理规则");
+        cb.setTextSize(14);
+        cb.setTextColor(Ui.INK);
+        cb.setPadding(0, dp(14), 0, dp(4));
+        cb.setEnabled(false); // 等文本加载完才允许勾选
+        box.addView(cb);
+
+        // 拉到的服务端隐私政策版本；离线兜底用 FALLBACK_VERSION
+        final String[] fetchedVersion = {ConsentSync.FALLBACK_VERSION};
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(sv)
+                .setCancelable(false)
+                .setPositiveButton("同意并继续", null)
+                .setNegativeButton("不同意并退出", (d, w) -> finish())
+                .create();
+        dlg.show();
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        // 同意按钮默认关闭：文本未加载 / 未勾选时都不可点
+        if (dlg.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(Ui.PRIMARY_DK);
+        }
+
+        // 拉取隐私政策（公开接口），失败用内置兜底文本
+        new Thread(() -> {
+            final String[] p = ConsentSync.fetchPrivacy(this);
+            h.post(() -> {
+                if (p == null) {
+                    body.setText(ConsentSync.FALLBACK_TEXT);
+                    fetchedVersion[0] = ConsentSync.FALLBACK_VERSION;
+                } else {
+                    body.setText(p[1]);
+                    fetchedVersion[0] = p[0];
+                }
+                cb.setEnabled(true);
+                updateConsentPositive(dlg, cb);
+            });
+        }, "consent-fetch").start();
+
+        cb.setOnCheckedChangeListener((b, checked) -> {
+            updateConsentPositive(dlg, cb);
+            // 勾选即视为同意，自动走通同意流程（去掉「同意并继续」那一下多余点击）
+            if (checked) {
+                consentAgree(dlg, fetchedVersion[0], onAgree);
+            }
+        });
+
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!cb.isChecked()) {
+                Toast.makeText(this, "请先勾选同意", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            consentAgree(dlg, fetchedVersion[0], onAgree);
+        });
+    }
+
+    private void updateConsentPositive(AlertDialog dlg, CheckBox cb) {
+        if (dlg.isShowing() && dlg.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(cb.isEnabled() && cb.isChecked());
+        }
+    }
+
+    /** 记录监护人同意并放行（在 UI 线程 dismiss 弹窗 + 跑 onAgree 回调）。只走一次。 */
+    private void consentAgree(AlertDialog dlg, String ver, Runnable onAgree) {
+        if (consentFired) {
+            return;
+        }
+        consentFired = true;
+        new Thread(() -> {
+            ConsentSync.record(this, ver);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                dlg.dismiss();
+                if (onAgree != null) {
+                    onAgree.run();
+                }
+            });
+        }, "consent-rec").start();
+    }
+
+    // ────────────────────────── 口令门禁 ──────────────────────────
+
+    /**
+     * 口令门禁：和电视端同一套规则 —— 屏上只显示当前时间，
+     * 家长按「小时+分钟之和的个位」那一位数字进来。
+     * 规则不写在界面上（孩子看到时间也不知道要干什么）。
+     */
+    private void askPin() {
+        PinGate.verify(this, () -> {
+            GuardState.clearPinFails(MainActivity.this);
+            GuardState.markEntered(MainActivity.this);
+            lastAuthAt = System.currentTimeMillis();
+            buildUi();
+            // 自愈：锁是开着的但服务没在跑（重装/被系统杀掉/更新后常见），
+            // 进入家长模式后补拉一次，免得家长以为还锁着其实早就失效了。
+            if (GuardState.enabled(MainActivity.this)) {
+                try {
+                    startServiceCompat();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** 冷却期提示：不给输入框，倒计时每秒递减；归零后自动进入口令页。 */
+    private void showCooldown(int seconds) {
+        final int[] left = {seconds};
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final AlertDialog[] dlgRef = {null};
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (left[0] <= 0) {
+                    h.removeCallbacks(this);
+                    return;
+                }
+                left[0]--;
+                if (left[0] <= 0) {
+                    h.removeCallbacks(this);
+                    if (dlgRef[0] != null) {
+                        dlgRef[0].dismiss();
+                    }
+                    askPin();
+                    return;
+                }
+                if (dlgRef[0] != null && dlgRef[0].isShowing()) {
+                    dlgRef[0].setMessage("刚进入过，为防孩子接着进来改配置，\n请 "
+                            + left[0] + " 秒后再试。");
+                }
+                h.postDelayed(this, 1000);
+            }
+        };
+        dlgRef[0] = new AlertDialog.Builder(this)
+                .setTitle("家长模式")
+                .setMessage("刚进入过，为防孩子接着进来改配置，\n请 " + seconds + " 秒后再试。")
+                .setCancelable(false)
+                .setPositiveButton("知道了", (d, w) -> {
+                    h.removeCallbacks(tick);
+                    finish();
+                })
+                .show();
+        h.postDelayed(tick, 1000);
+    }
+
+    // ────────────────────────── 主界面 ──────────────────────────
+
+    private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        root.setPadding(pad, pad, pad, pad);
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(Ui.title(this, "答题锁 · 家长模式"));
+
+        TextView sub = new TextView(this);
+        sub.setText("亮屏使用到点弹题，答对才能继续；连续用久了强制休息。");
+        sub.setTextSize(13);
+        sub.setTextColor(Ui.SUB);
+        sub.setGravity(Gravity.CENTER_HORIZONTAL);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        root.addView(sub);
+
+        // ── 状态 ──
+        statusView = new TextView(this);
+        statusView.setTextSize(15);
+        statusView.setTextColor(Ui.INK);
+        statusView.setBackground(Ui.roundStroke(Ui.SOFT, Ui.SOFT_LINE, 1, 14, this));
+        statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
+        statusView.setLineSpacing(dp(3), 1f);
+        root.addView(statusView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ── 账号（电视和手机同一份配置）──
+        root.addView(Ui.header(this, "账号"));
+        accountInfo = new TextView(this);
+        accountInfo.setTextSize(13);
+        accountInfo.setLineSpacing(dp(3), 1f);
+        accountInfo.setPadding(0, dp(2), 0, dp(6));
+        accountInfo.setTextColor(Ui.SUB);
+        root.addView(accountInfo);
+
+        loginBox = new LinearLayout(this);
+        loginBox.setOrientation(LinearLayout.VERTICAL);
+        loginBox.addView(Ui.primary(this, "登录账号", v -> showLoginDialog()));
+        root.addView(loginBox);
+
+        root.addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
+        root.addView(Ui.ghost(this, "退出登录", v -> {
+            ConfigSync.logout(this);
+            refresh();
+            Toast.makeText(this, "已退出，本地规则保留", Toast.LENGTH_SHORT).show();
+        }));
+
+        // ── 远程管理（账号下的其他设备）──
+        root.addView(Ui.header(this, "远程管理"));
+        deviceSummary = new TextView(this);
+        deviceSummary.setTextSize(13);
+        deviceSummary.setLineSpacing(dp(3), 1f);
+        deviceSummary.setPadding(0, dp(2), 0, dp(6));
+        deviceSummary.setTextColor(Ui.SUB);
+        root.addView(deviceSummary);
+
+        deviceBox = new LinearLayout(this);
+        deviceBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(deviceBox);
+
+        root.addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
+
+        // ── 权限 ──
+        root.addView(Ui.header(this, "权限"));
+        permView = new TextView(this);
+        permView.setTextSize(13);
+        permView.setPadding(dp(4), dp(6), dp(4), dp(6));
+        permView.setTextColor(Ui.SUB);
+        root.addView(permView);
+        root.addView(Ui.ghost(this, "检查 / 去授权", v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } else {
+                Toast.makeText(this, "悬浮窗权限已允许", Toast.LENGTH_SHORT).show();
+            }
+        }));
+
+        // ── 规则 ──
+        root.addView(Ui.header(this, "规则"));
+        addGradeRow(root);
+        addSubjectRow(root);
+        minutesEdit = addEdit(root, "亮屏多少分钟弹题", GuardState.watchMinutes(this), Ui.INPUT_NUMBER);
+        minutesEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        minutesEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveRules();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        questionsEdit = addEdit(root, "答对几道才放行", GuardState.questionsPerRound(this), Ui.INPUT_NUMBER);
+        questionsEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        questionsEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveRules();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        restEveryEdit = addEdit(root, "连续用多久强制休息（0 = 不休息）",
+                GuardState.restEveryMinutes(this), Ui.INPUT_NUMBER);
+        restEveryEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        restEveryEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveRules();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        restMinutesEdit = addEdit(root, "每次休息几分钟", GuardState.restMinutes(this), Ui.INPUT_NUMBER);
+        restMinutesEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        restMinutesEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveRules();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        root.addView(Ui.primary(this, "保存规则", v -> {
+            saveRules();
+            pushConfigAsync();
+            refresh();
+            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        }));
+
+        // ── 免打扰 ──
+        root.addView(Ui.header(this, "免打扰"));
+        pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
+        root.addView(pauseBtn);
+
+        // ── 家长口令 ──
+        root.addView(Ui.header(this, "家长口令"));
+        pinModeInfo = new TextView(this);
+        pinModeInfo.setTextSize(13);
+        pinModeInfo.setTextColor(Ui.SUB);
+        pinModeInfo.setPadding(0, dp(2), 0, dp(6));
+        root.addView(pinModeInfo);
+        root.addView(Ui.ghost(this, "设置 / 修改家长口令", v -> showSetPinDialog()));
+
+        // ── 开关 ──
+        root.addView(Ui.header(this, "开关"));
+        toggleBtn = Ui.ghost(this, "", v -> {
+            boolean on = !GuardState.enabled(this);
+            GuardState.setEnabled(this, on);
+            if (on) {
+                startServiceCompat();
+            } else {
+                GuardService.cancelWatchdog(MainActivity.this);
+                stopService(new Intent(this, GuardService.class));
+                QuizOverlay.hide();
+                RestOverlay.hide();
+            }
+            refresh();
+        });
+        root.addView(toggleBtn);
+
+        root.addView(Ui.ghost(this, "立即测试弹题", v -> {
+            GuardState.markQuiz(this);
+            if (!QuizOverlay.show(this)) {
+                Toast.makeText(this, "悬浮窗权限没开，无法弹出", Toast.LENGTH_LONG).show();
+            }
+        }));
+        root.addView(Ui.ghost(this, "立即测试休息", v -> {
+            if (!RestOverlay.show(this)) {
+                Toast.makeText(this, "悬浮窗权限没开，无法弹出", Toast.LENGTH_LONG).show();
+            }
+        }));
+
+        // ── 游戏管控 ────────────────────────────────────────
+        root.addView(Ui.header(this, "游戏管控"));
+        gameSwitch = new Switch(this);
+        gameSwitch.setTextSize(14);
+        gameSwitch.setTextColor(Ui.INK);
+        gameSwitch.setChecked(GuardState.gameControl(this));
+        gameSwitch.setOnCheckedChangeListener((b, checked) -> {
+            GuardState.setGameControl(this, checked);
+            refresh();
+        });
+        root.addView(gameSwitch);
+
+        gameInfo = new TextView(this);
+        gameInfo.setTextSize(13);
+        gameInfo.setTextColor(Ui.SUB);
+        gameInfo.setLineSpacing(dp(3), 1f);
+        gameInfo.setPadding(0, dp(8), 0, dp(6));
+        root.addView(gameInfo);
+
+        gameMinEdit = addEdit(root, "游戏每多少分钟算一轮", GuardState.gameMinutesPer(this), Ui.INPUT_NUMBER);
+        gameMinEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        gameMinEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveGameRule();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        gameQEdit = addEdit(root, "每轮补几道题", GuardState.gameQuestionsPer(this), Ui.INPUT_NUMBER);
+        gameQEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        gameQEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveGameRule();
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        root.addView(Ui.primary(this, "保存游戏规则", v -> {
+            saveGameRule();
+            pushConfigAsync();
+            refresh();
+            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        }));
+
+        root.addView(Ui.ghost(this, "选择哪些应用算游戏", v ->
+                GamePicker.show(this, this::refresh)));
+
+        root.addView(Ui.ghost(this, "选择豁免应用（如网课不管控）", v ->
+                ExemptPicker.show(this, this::refresh)));
+
+        root.addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+            } catch (Throwable t) {
+                Toast.makeText(this,
+                        "打不开设置页，请手动到 设置 → 应用 → 特殊权限 → 使用情况访问",
+                        Toast.LENGTH_LONG).show();
+            }
+        }));
+
+        root.addView(Ui.ghost(this, "现在结算游戏时长", v -> {
+            int n = GuardState.settleGame(this);
+            GuardState.setGamePkg(this, "");
+            refresh();
+            Toast.makeText(this, n > 0
+                    ? "记入 " + n + " 道待答题"
+                    : "这次没累计到 1 分钟，不用补题", Toast.LENGTH_LONG).show();
+        }));
+
+        // ── 答题记录 ────────────────────────────────────────
+        root.addView(Ui.header(this, "答题记录"));
+        historyInfo = new TextView(this);
+        historyInfo.setTextSize(13);
+        historyInfo.setTextColor(Ui.SUB);
+        historyInfo.setLineSpacing(dp(4), 1f);
+        historyInfo.setPadding(0, dp(6), 0, dp(6));
+        root.addView(historyInfo);
+
+        // ── 题库 ────────────────────────────────────────────
+        root.addView(Ui.header(this, "题库"));
+        quizInfo = new TextView(this);
+        quizInfo.setTextSize(13);
+        quizInfo.setTextColor(Ui.SUB);
+        quizInfo.setLineSpacing(dp(3), 1f);
+        quizInfo.setPadding(0, dp(6), 0, dp(6));
+        root.addView(quizInfo);
+
+        root.addView(Ui.ghost(this, "立即同步题库", v -> {
+            QuestionBank.setRemote(QuizSync.loadCached(this));
+            QuizSync.requestSync(this, true);
+            Toast.makeText(this, "正在同步…", Toast.LENGTH_SHORT).show();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                QuestionBank.setRemote(QuizSync.loadCached(this));
+                refresh();
+                Toast.makeText(this, QuizSync.lastResult(this), Toast.LENGTH_LONG).show();
+            }, 3500);
+        }));
+
+        root.addView(Ui.ghost(this, "重置今日统计", v -> {
+            GuardState.resetToday(this);
+            refresh();
+            Toast.makeText(this, "已重置", Toast.LENGTH_SHORT).show();
+        }));
+        root.addView(Ui.ghost(this, "口令规则说明", v -> new AlertDialog.Builder(this)
+                .setTitle("家长口令怎么算")
+                .setMessage("家长口令规则写在《交付卡》上（装机时一并交付），不在应用内展示。\n"
+                        + "若交付卡遗失，请联系售后重新设置口令。\n\n"
+                        + "口令每分钟变化一次，请家长现场按屏幕上显示的时间计算后输入。")
+                .setPositiveButton("知道了", null)
+                .show()));
+        root.addView(Ui.ghost(this, "检查更新", v ->
+                Updater.check(this, "guard", BuildConfig.VERSION_CODE, false)));
+
+        TextView note = new TextView(this);
+        note.setText("说明\n"
+                + "· 手机亮着就算使用时间（含桌面），到点弹题，答对才放行。\n"
+                + "· 「管控游戏」关掉时不打断游戏，但退出后按每满 1 分钟补 1 道题。\n"
+                + "· 游戏要在「选择哪些应用算游戏」里勾一下才会被识别 —— "
+                + "国内游戏大多没打系统分类标记，自动识别会漏。\n"
+                + "· 要临时不弹题，用「免打扰」。\n"
+                + "· 孩子仍可在系统设置里强行停止本应用；专用机建议配成 Device Owner。");
+        note.setTextSize(13);
+        note.setTextColor(Ui.SUB);
+        note.setLineSpacing(dp(3), 1f);
+        note.setPadding(0, dp(16), 0, dp(20));
+        root.addView(note);
+
+        setContentView(scroll);
+        refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (statusView != null) {
+            refresh();
+        }
+    }
+
+    private void saveRules() {
+        try {
+            GuardState.setWatchMinutes(this,
+                    Integer.parseInt(minutesEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            GuardState.setQuestionsPerRound(this,
+                    Integer.parseInt(questionsEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            GuardState.setRestEveryMinutes(this,
+                    Integer.parseInt(restEveryEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            GuardState.setRestMinutes(this,
+                    Integer.parseInt(restMinutesEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    /** 账号密码用弹窗填，避免键盘挡住页面上的按钮。 */
+    private void showLoginDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("用电视端绑定的那个账号登录，规则会自动同步到两端。");
+        hint.setTextSize(13);
+        hint.setTextColor(Ui.SUB);
+        box.addView(hint);
+
+        final EditText userEd = Ui.edit(this, "账号（手机号 / 邮箱）", ConfigSync.user(this), 0);
+        userEd.setSingleLine(true);
+        box.addView(userEd);
+
+        final EditText pwEd = Ui.edit(this, "密码", null, Ui.INPUT_TEXT_PW);
+        box.addView(pwEd);
+        pwEd.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        pwEd.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                doLogin(userEd.getText().toString().trim(), pwEd.getText().toString().trim());
+                return true;
+            }
+            return false;
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("登录账号")
+                .setView(box)
+                .setPositiveButton("登录", (d, w) -> doLogin(
+                        userEd.getText().toString().trim(),
+                        pwEd.getText().toString().trim()))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doLogin(String u, String p) {
+        if (u.isEmpty() || p.isEmpty()) {
+            Toast.makeText(this, "账号和密码都要填", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "登录中…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String err = ConfigSync.login(this, u, p);
+            if (err == null) {
+                err = ConfigSync.pull(this);
+            }
+            final String e = err;
+            runOnUiThread(() -> {
+                refresh();
+                Toast.makeText(this, e == null ? "登录成功，配置已同步"
+                        : ("失败：" + e), Toast.LENGTH_LONG).show();
+            });
+        }, "cfg-login").start();
+    }
+
+    private void doSyncConfig() {
+        if (!ConfigSync.loggedIn(this)) {
+            Toast.makeText(this, "先登录账号", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String err = ConfigSync.pull(this);
+            final String e = err;
+            runOnUiThread(() -> {
+                refresh();
+                Toast.makeText(this, e == null ? "已同步：" + ConfigSync.lastSync(this)
+                        : ("失败：" + e), Toast.LENGTH_LONG).show();
+            });
+        }, "cfg-pull").start();
+    }
+
+    /** 拉账号下的设备清单并重建卡片。 */
+    private void refreshDevices() {
+        if (!ConfigSync.loggedIn(this)) {
+            if (deviceSummary != null) {
+                deviceSummary.setText("登录账号后，可以在这里看和管理家里所有设备。");
+                deviceSummary.setTextColor(Ui.SUB);
+            }
+            if (deviceBox != null) {
+                deviceBox.removeAllViews();
+            }
+            return;
+        }
+        if (deviceSummary != null) {
+            deviceSummary.setText("正在读取设备…");
+            deviceSummary.setTextColor(Ui.SUB);
+        }
+        new Thread(() -> {
+            final org.json.JSONObject r = RemoteSync.fetchDevices(this);
+            runOnUiThread(() -> renderDevices(r));
+        }, "devices").start();
+    }
+
+    private void renderDevices(org.json.JSONObject r) {
+        if (deviceBox == null || deviceSummary == null) {
+            return;
+        }
+        deviceBox.removeAllViews();
+        if (r == null || !r.optBoolean("ok")) {
+            deviceSummary.setText("读取失败，检查网络或重新登录");
+            deviceSummary.setTextColor(Ui.BAD_TXT);
+            return;
+        }
+        org.json.JSONObject sub = r.optJSONObject("subscription");
+        boolean paid = sub != null && sub.optBoolean("allowed");
+        org.json.JSONArray devs = r.optJSONArray("devices");
+        int tvCount = devs == null ? 0 : devs.length();
+
+        deviceSummary.setText(paid
+                ? "账号下 " + tvCount + " 台电视 · 远程管控可用"
+                : "账号下 " + tvCount + " 台电视 · 远程管控未开通（"
+                + (sub == null ? "" : sub.optString("notice", "")) + "）");
+        deviceSummary.setTextColor(paid ? Ui.GOOD_TXT : Ui.BAD_TXT);
+
+        // 电视卡片
+        for (int i = 0; i < tvCount; i++) {
+            org.json.JSONObject d = devs.optJSONObject(i);
+            if (d == null) {
+                continue;
+            }
+            String id = d.optString("id", "");
+            boolean online = d.optBoolean("online");
+            org.json.JSONObject st = d.optJSONObject("status");
+            org.json.JSONObject gate = st == null ? null : st.optJSONObject("gate");
+            org.json.JSONObject today = st == null ? null : st.optJSONObject("today");
+
+            LinearLayout card = Ui.card(this);
+            // 顶部色条：在线绿、离线灰
+            View bar = new View(this);
+            bar.setBackground(Ui.round(online ? Ui.GREEN : Ui.SUB, 0, this));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+            bar.setLayoutParams(blp);
+            card.addView(bar);
+
+            TextView title = new TextView(this);
+            title.setText((online ? "● " : "○ ") + "电视 " + id.substring(0, Math.min(8, id.length()))
+                    + (online ? "　在线" : "　离线"));
+            title.setTextSize(15);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setTextColor(online ? Ui.GOOD_TXT : Ui.SUB);
+            card.addView(title);
+
+            TextView info = new TextView(this);
+            info.setText("今天 " + (today == null ? 0 : today.optInt("watched_minutes"))
+                    + " 分钟 · 答题 " + (today == null ? 0 : today.optInt("answered")) + " 道"
+                    + "　规则：看满 " + (gate == null ? "-" : gate.optString("watch_minutes"))
+                    + " 分钟答 " + (gate == null ? "-" : gate.optString("questions_per_round")) + " 道");
+            info.setTextSize(13);
+            info.setTextColor(Ui.SUB);
+            info.setPadding(0, dp(4), 0, dp(8));
+            card.addView(info);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.addView(smallBtn("免打扰 1h", () -> sendCmdAsync(id, "pause", 60)));
+            row.addView(smallBtn("放行", () -> sendCmdAsync(id, "release", 0)));
+            row.addView(smallBtn("强制休息", () -> sendCmdAsync(id, "force_rest", 15)));
+            card.addView(row);
+            deviceBox.addView(card);
+        }
+
+        // 本机卡片
+        org.json.JSONObject ph = r.optJSONObject("phone");
+        if (ph != null) {
+            TextView self = new TextView(this);
+            self.setText("手机（本机）　今天 " + ph.optInt("today_minutes") + " 分钟 · 答题 "
+                    + ph.optInt("rounds_today") + " 轮 · 待补 " + ph.optInt("game_debt") + " 道");
+            self.setTextSize(13);
+            self.setTextColor(Ui.SUB);
+            self.setPadding(0, dp(4), 0, dp(8));
+            deviceBox.addView(self);
+        }
+        if (tvCount == 0) {
+            TextView tip = new TextView(this);
+            tip.setText("还没有绑定电视。在电视「家长设置」页顶部拿绑定码，用网页 /bind 绑定。");
+            tip.setTextSize(13);
+            tip.setTextColor(Ui.SUB);
+            deviceBox.addView(tip);
+        }
+    }
+
+    private Button smallBtn(String text, Runnable onClick) {
+        Button b = Ui.chip(this, text, false, null);
+        b.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        lp.rightMargin = dp(6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void sendCmdAsync(String device, String op, int minutes) {
+        new Thread(() -> {
+            org.json.JSONObject args = new org.json.JSONObject();
+            try {
+                if (minutes > 0) {
+                    args.put("minutes", minutes);
+                }
+            } catch (Throwable ignored) {
+            }
+            final String err = RemoteSync.sendCmd(this, device, op, args);
+            runOnUiThread(() -> {
+                Toast.makeText(this, err == null ? "已下发，设备最多 30 秒内执行"
+                        : ("失败：" + err), Toast.LENGTH_LONG).show();
+                refreshDevices();
+            });
+        }, "cmd").start();
+    }
+
+    /** 本地改了规则就推回云端，电视那边随即收到。 */
+    private void pushConfigAsync() {
+        if (!ConfigSync.loggedIn(this)) {
+            return;
+        }
+        new Thread(() -> {
+            String err = ConfigSync.push(this, ConfigSync.localPatch(this));
+            if (err != null) {
+                android.util.Log.w("Guard", "配置回写失败: " + err);
+            }
+        }, "cfg-push").start();
+    }
+
+    private void saveGameRule() {
+        try {
+            GuardState.setGameMinutesPer(this,
+                    Integer.parseInt(gameMinEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            GuardState.setGameQuestionsPer(this,
+                    Integer.parseInt(gameQEdit.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    /** 科目多选：和电视端一致，不选 = 不限。 */
+    private void addSubjectRow(LinearLayout root) {
+        TextView label = new TextView(this);
+        label.setText("出题科目（不选 = 不限）");
+        label.setTextSize(13);
+        label.setTextColor(Ui.SUB);
+        label.setPadding(0, dp(10), 0, dp(4));
+        root.addView(label);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        subjectBtns = new Button[SUBJECTS.length];
+        for (int i = 0; i < SUBJECTS.length; i++) {
+            final String sub = SUBJECTS[i];
+            subjectBtns[i] = Ui.chip(this, sub, false, v -> {
+                java.util.Set<String> cur = GuardState.subjects(this);
+                if (!cur.remove(sub)) {
+                    cur.add(sub);
+                }
+                GuardState.setSubjects(this, cur);
+                QuestionBank.setSubjects(cur);
+                pushConfigAsync();
+                refresh();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            lp.rightMargin = dp(4);
+            subjectBtns[i].setLayoutParams(lp);
+            row.addView(subjectBtns[i]);
+        }
+        root.addView(row);
+    }
+
+    /** 年级选择：和电视端一致，一到六年级。 */
+    private void addGradeRow(LinearLayout root) {
+        TextView label = new TextView(this);
+        label.setText("出题年级");
+        label.setTextSize(13);
+        label.setTextColor(Ui.SUB);
+        label.setPadding(0, dp(8), 0, dp(4));
+        root.addView(label);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        gradeBtns = new Button[GRADES.length];
+        for (int i = 0; i < GRADES.length; i++) {
+            final String g = GRADES[i];
+            gradeBtns[i] = Ui.chip(this, g.replace("年级", ""), false, v -> {
+                GuardState.setGrade(this, g);
+                QuestionBank.setGrade(g);
+                pushConfigAsync();
+                refresh();
+                Toast.makeText(this, "出题年级：" + g, Toast.LENGTH_SHORT).show();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            lp.rightMargin = dp(4);
+            gradeBtns[i].setLayoutParams(lp);
+            row.addView(gradeBtns[i]);
+        }
+        root.addView(row);
+    }
+
+    private void refresh() {
+        boolean on = GuardState.enabled(this);
+        long used = GuardState.usedMs(this);
+        long left = GuardState.leftMs(this);
+        long restLeft = GuardState.restLeftMs(this);
+        statusView.setText(String.format(Locale.US,
+                "%s\n今日已用：%d 分钟　·　今日答题：%d 轮\n"
+                        + "本轮还剩：%d 分 %02d 秒\n"
+                        + "下次休息：%s\n规则：亮屏 %d 分钟弹题 · 答对 %d 道",
+                on ? "● 运行中" : "○ 未开启",
+                GuardState.todayMs(this) / 60000L,
+                GuardState.todayAnswered(this),
+                left / 60000L, (left % 60000L) / 1000L,
+                restLeft < 0 ? "不休息"
+                        : String.format(Locale.US, "%d 分 %02d 秒后",
+                        restLeft / 60000L, (restLeft % 60000L) / 1000L),
+                GuardState.watchMinutes(this),
+                GuardState.questionsPerRound(this)));
+
+        boolean overlay = Settings.canDrawOverlays(this);
+        permView.setText(overlay ? "✓ 悬浮窗权限已允许（能弹答题页）"
+                : "✗ 悬浮窗权限未允许（弹不出答题页，必须开）");
+        permView.setTextColor(overlay ? Ui.GOOD_TXT : Ui.BAD_TXT);
+
+        boolean paused = GuardState.paused(this);
+        pauseBtn.setText(paused
+                ? "免打扰中，还剩 " + GuardState.pausedLeftMinutes(this) + " 分钟（点这里关闭）"
+                : "开启免打扰");
+
+        // 开关按钮：开启态用橙色警示（可关闭），关闭态用蓝色 CTA（可开启）
+        if (toggleBtn != null) {
+            toggleBtn.setBackground(Ui.round(on ? Ui.ORANGE : Ui.PRIMARY, Ui.R, this));
+            toggleBtn.setTextColor(Color.WHITE);
+            toggleBtn.setText(on ? "关闭答题锁" : "开启答题锁");
+        }
+
+        if (gameSwitch != null) {
+            gameSwitch.setText(GuardState.gameControl(this)
+                    ? "管控游戏：开（到点直接拦，答完才能继续玩）"
+                    : "管控游戏：关（不拦，退出后按分钟补题）");
+        }
+        if (gameInfo != null) {
+            boolean canWatch = GameWatcher.hasPermission(this);
+            String g = "本次游戏：" + (GuardState.gameMs(this) / 60000L) + " 分钟\n"
+                    + "换算规则：每 " + GuardState.gameMinutesPer(this) + " 分钟 → 补 "
+                    + GuardState.gameQuestionsPer(this) + " 道题\n"
+                    + "待补答题：" + GuardState.gameDebt(this) + " 道"
+                    + (GuardState.gameDebt(this) > 0 ? "（下次退游戏后继续补）" : "") + "\n"
+                    + "已标记 " + GuardState.gamePkgs(this).size() + " 个应用为游戏\n"
+                    + (canWatch ? "✓ 已授权读取使用情况，能识别游戏"
+                    : "✗ 未授权「使用情况访问」，识别不了游戏（点下面按钮去开）");
+            gameInfo.setText(g);
+            gameInfo.setTextColor(canWatch ? Ui.SUB : Ui.BAD_TXT);
+        }
+        if (subjectBtns != null) {
+            java.util.Set<String> subs = GuardState.subjects(this);
+            for (int i = 0; i < subjectBtns.length && i < SUBJECTS.length; i++) {
+                boolean sel = subs.contains(SUBJECTS[i]);
+                subjectBtns[i].setBackground(Ui.round(sel ? Ui.PRIMARY : Ui.SOFT, 14, this));
+                subjectBtns[i].setTextColor(sel ? Color.WHITE : Ui.PRIMARY_DK);
+            }
+        }
+        if (accountInfo != null && loginBox != null) {
+            boolean in = ConfigSync.loggedIn(this);
+            loginBox.setVisibility(in ? View.GONE : View.VISIBLE);
+            accountInfo.setText(in
+                    ? "已登录：" + ConfigSync.user(this)
+                    + "\n上次同步：" + ConfigSync.lastSync(this)
+                    + "\n电视和手机共用这一份配置，改哪边都一样"
+                    : "未登录。用电视端绑定的账号登录后，规则自动同步到两端。");
+            accountInfo.setTextColor(in ? Ui.GOOD_TXT : Ui.SUB);
+        }
+        if (gradeBtns != null) {
+            String cur = GuardState.grade(this);
+            for (int i = 0; i < gradeBtns.length && i < GRADES.length; i++) {
+                boolean sel = GRADES[i].equals(cur);
+                gradeBtns[i].setBackground(Ui.round(sel ? Ui.PRIMARY : Ui.SOFT, 14, this));
+                gradeBtns[i].setTextColor(sel ? Color.WHITE : Ui.PRIMARY_DK);
+            }
+        }
+        if (pinModeInfo != null) {
+            boolean custom = GuardState.hasParentPin(this);
+            pinModeInfo.setText(custom
+                    ? "当前：自定义口令（已设置，进入家长模式要输这个）"
+                    : "当前：时间动态口令（按屏幕上显示的时间算）");
+            pinModeInfo.setTextColor(custom ? Ui.GOOD_TXT : Ui.SUB);
+        }
+        refreshDevices();
+        if (historyInfo != null) {
+            historyInfo.setText("学习进度：第 " + GuardState.learnedOrder(this) + " 级"
+                    + "（累计答对 " + GuardState.totalCorrect(this) + " 道，每 20 道升一级）\n"
+                    + "\n最近答题：\n" + GuardState.historyText(this, 8));
+        }
+        if (quizInfo != null) {
+            quizInfo.setText((QuestionBank.usingRemote() ? "在线题库：" : "内置题库（尚未同步）：")
+                    + QuestionBank.poolSize() + " 题\n上次同步：" + QuizSync.lastResult(this));
+        }
+    }
+
+    private void showPauseMenu() {
+        if (GuardState.paused(this)) {
+            GuardState.clearPause(this);
+            refresh();
+            return;
+        }
+        String[] items = {"30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
+        new AlertDialog.Builder(this)
+                .setTitle("免打扰多久")
+                .setItems(items, (d, w) -> {
+                    int minutes;
+                    switch (w) {
+                        case 0: minutes = 30; break;
+                        case 1: minutes = 60; break;
+                        case 2: minutes = 180; break;
+                        default:
+                            java.util.Calendar c = java.util.Calendar.getInstance();
+                            int left = 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                                    + c.get(java.util.Calendar.MINUTE));
+                            minutes = Math.max(1, left);
+                    }
+                    GuardState.pauseFor(this, minutes);
+                    refresh();
+                    Toast.makeText(this, "已开启免打扰 " + minutes + " 分钟", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    /** 设置 / 修改自定义家长口令（4~6 位数字）；留空则清除，恢复时间动态口令。 */
+    private void showSetPinDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("设置 4~6 位数字口令，之后进入家长模式要输这个。\n留空并保存 = 清除，恢复成「时间动态口令」。");
+        hint.setTextSize(13);
+        hint.setTextColor(Ui.SUB);
+        hint.setLineSpacing(dp(3), 1f);
+        box.addView(hint);
+
+        final EditText pinEd = Ui.edit(this, "新口令（4~6 位数字）", null, Ui.INPUT_NUMBER_PW);
+        box.addView(pinEd);
+        final EditText confirmEd = Ui.edit(this, "再输一次确认", null, Ui.INPUT_NUMBER_PW);
+        box.addView(confirmEd);
+        confirmEd.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        confirmEd.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveParentPin(pinEd.getText().toString().trim(),
+                        confirmEd.getText().toString().trim());
+                return true;
+            }
+            return false;
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("设置家长口令")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> saveParentPin(
+                        pinEd.getText().toString().trim(),
+                        confirmEd.getText().toString().trim()))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 保存 / 清除自定义家长口令（4~6 位数字）；留空即清除，恢复时间动态口令。 */
+    private void saveParentPin(String p, String c) {
+        if (p.isEmpty()) {
+            GuardState.setParentPin(this, "");
+            refresh();
+            Toast.makeText(this, "已清除，恢复时间动态口令", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!p.matches("\\d{4,6}")) {
+            Toast.makeText(this, "口令需为 4~6 位数字", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!p.equals(c)) {
+            Toast.makeText(this, "两次输入不一致", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        GuardState.setParentPin(this, p);
+        refresh();
+        Toast.makeText(this, "已设置自定义口令", Toast.LENGTH_SHORT).show();
+    }
+
+    private void startServiceCompat() {
+        Intent i = new Intent(this, GuardService.class);
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(i);
+        } else {
+            startService(i);
+        }
+    }
+
+    // ────────────────────────── UI 小工具 ──────────────────────────
+
+    private EditText addEdit(LinearLayout root, String label, int value, int inputType) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(13);
+        t.setTextColor(Ui.SUB);
+        t.setPadding(0, dp(8), 0, 0);
+        root.addView(t);
+        EditText e = Ui.edit(this, "", String.valueOf(value), inputType);
+        root.addView(e);
+        return e;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}

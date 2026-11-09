@@ -1,0 +1,122 @@
+【电视答题锁 · 远程看护服务端 —— 部署任务】
+
+你是一台 Windows 11 电脑上的技术助手。请在这台机器上把一个「电视看护服务端」跑起来，
+并验证它可以从公网访问。下面是你需要的全部信息，不需要再问我背景。
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+一、这是什么东西
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+一个给「电视答题锁」App 用的后台服务。电视端每 30 秒主动来问一次「有没有我的指令」，
+家长在手机网页上看电视状态、改规则、一键停止观看。
+
+技术事实（都验证过，不用怀疑）：
+- 单文件 Python 服务，纯标准库，零第三方依赖，不用 pip install
+- 数据存 SQLite，就在 ./data/tvlock.db
+- 监听 8099 端口
+- 已经打包成 Docker 镜像，用 docker compose 启动
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+二、文件在哪
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+假设已经解压到 C:\tvlock-server，里面有：
+    remote_server.py     服务端主程序（不要改）
+    Dockerfile           镜像定义
+    docker-compose.yml   启动配置
+    .dockerignore
+    README-部署.md       完整手册（遇到问题先查它）
+    部署提示词.txt        就是本文件
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+三、请按顺序做这几件事
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+第 1 步：检查 Docker
+    执行：docker --version 和 docker compose version
+    - 都能打印版本号 → 进第 2 步
+    - 提示找不到命令 → Docker Desktop 没装。告诉我，我会给你安装步骤；
+      或者你直接引导我装 https://www.docker.com/products/docker-desktop/ （勾 WSL 2 后端），
+      装完需要重启电脑。
+    - 命令有但报错连不上引擎 → 打开 Docker Desktop 界面，等左下角鲸鱼变绿再试。
+
+第 2 步：启动服务
+    在 PowerShell 里：
+        cd C:\tvlock-server
+        docker compose up -d --build
+    第一次会下载 python:3.12-slim 镜像（约 50MB），1~3 分钟。
+    如果报「端口被占用」，先告诉我，不要自己改端口。
+
+第 3 步：验证本机
+        docker compose ps                     → STATUS 应为 Up (healthy)
+        curl http://127.0.0.1:8099/health     → 应返回 {"ok": true, "ts": ...}
+    再用浏览器打开 http://127.0.0.1:8099 ，应该看到「第一次使用：创建账号」。
+    如果容器起不来，执行 docker compose logs 把最后 30 行发给我。
+
+第 4 步：验证局域网（可选但建议）
+    用 ipconfig 找到本机内网 IP（形如 192.168.1.10），
+    告诉我这个 IP，我会用同一 WiFi 的手机打开 http://192.168.1.10:8099 验证。
+    如果打不开，检查 Windows 防火墙有没有放行 Docker（专用网络）。
+
+第 5 步：配公网访问（关键）
+    电视在另一个家庭网络，所以必须有公网 HTTPS 地址。请先问我选哪种：
+
+    A) Tailscale Funnel —— 免费、不用域名、地址固定，推荐
+       1. 装 https://tailscale.com/download/windows ，登录（免费个人版）
+       2. 后台 https://login.tailscale.com/admin/dns 打开 MagicDNS 和 HTTPS Certificates
+       3. 管理员 PowerShell 执行：tailscale funnel --bg 8099
+       4. 它会打印 https://xxx.xxx.ts.net —— 这就是公网地址
+
+    B) Cloudflare Tunnel —— 免费，但需要一个域名
+       1. 域名 DNS 托管到 Cloudflare
+       2. 下载 cloudflared-windows-amd64.exe 改名为 cloudflared.exe 放进 C:\tvlock-server
+       3. cloudflared tunnel login
+          cloudflared tunnel create tvlock
+          cloudflared tunnel route dns tvlock tv.你的域名.com
+          cloudflared tunnel run --url http://127.0.0.1:8099 tvlock
+
+    C) 只想先试通（临时地址，重启就变）
+       docker run --rm cloudflare/cloudflared:latest tunnel --url http://host.docker.internal:8099
+
+    配好后用 curl https://你的地址/health 验证，应该同样返回 {"ok": true...}。
+
+第 5.5 步：跑一遍自检脚本
+        cd C:\tvlock-server
+        powershell -ExecutionPolicy Bypass -File .\自检.ps1
+    应该打印「自检通过：4 项」。配好公网地址后再跑一次：
+        powershell -ExecutionPolicy Bypass -File .\自检.ps1 -Url https://你的公网地址
+
+第 6 步：把结果告诉我
+    请汇报这四项：
+    1. docker compose ps 的状态
+    2. 本机内网 IP 和 http://127.0.0.1:8099 是否正常
+    3. 公网地址是什么（https://...）
+    4. 有没有任何报错或警告
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+四、几条约束，请遵守
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. 不要修改 remote_server.py 的任何一行代码。它已经通过 24 项端到端测试。
+2. 不要改 docker-compose.yml 里的端口映射，除非我同意。
+3. 不要删除 data 目录 —— 里面是账号和电视绑定关系，删了就要重新绑定。
+4. 不要把 data/tvlock.db 上传到任何地方，里面有密码哈希。
+5. 每一步做完先验证再往下走，不要一口气跑完再报错。
+6. 遇到看不懂的报错，把完整输出贴给我，不要自己猜着改。
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+五、最后还要做的两件运维设置（别忘了）
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. 关掉睡眠：设置 → 系统 → 电源和电池 → 屏幕和睡眠 → 「使设备进入睡眠状态」设为「从不」。
+   电脑睡着 = 电视连不上 = 家长在手机上按按钮没反应。
+2. 开机自启：Docker Desktop → Settings → General → 勾选
+   「Start Docker Desktop when you sign in」。
+   同时建议把 Windows 设为自动登录（netplwiz），否则重启后没人登录，Docker 不会自己起。
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+六、常见问题速查
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- 容器起来又退出 → docker compose logs 看 python 报错
+- 浏览器打不开 → 容器没起，或防火墙
+- 隧道 /health 能开、但 App 连不上 → 电视配的地址不对，要配公网 https 地址，不是内网 IP
+- 忘记密码 → 没有找回功能（故意的）。删 data/tvlock.db 里对应账号重新注册，再重新绑定电视
+- 想换端口 → 改 docker-compose.yml 的 "8099:8099" 左边数字，然后 up -d
+
+详细说明见同目录 README-部署.md。

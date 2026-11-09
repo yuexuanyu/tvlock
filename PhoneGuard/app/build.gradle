@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 手机端「答题锁」（孩子端）。纯 Java + 系统 API，不依赖 AndroidX / 第三方库。
+def signProps = new Properties()
+def signFile = rootProject.file('signing.properties')
+if (signFile.exists()) {
+    signFile.withInputStream { signProps.load(it) }
+}
+
+android {
+    namespace 'com.gathin.tvlock.guard'
+    compileSdk 34
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(signProps.getProperty('keystore', 'keys/kiosk-release.jks'))
+            storePassword signProps.getProperty('storePassword', '')
+            keyAlias signProps.getProperty('keyAlias', 'kiosk')
+            keyPassword signProps.getProperty('keyPassword', '')
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        applicationId 'com.ts.guard'
+        minSdk 26
+        targetSdk 34
+        versionCode 11
+        versionName '2.2.8'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.7.0'
+}

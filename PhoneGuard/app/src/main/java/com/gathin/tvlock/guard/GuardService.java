@@ -1,0 +1,360 @@
+package com.gathin.tvlock.guard;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+/**
+ * 前台服务：每 5 秒推进一次计时。
+ *
+ * <h3>口径：亮屏即计时</h3>
+ * 只看 {@link PowerManager#isInteractive()}，不再判断前台是哪个 App。
+ * 这样不需要「使用情况访问」权限，孩子也没法靠换 App 绕过。
+ *
+ * <p>三种情况不计时：
+ * <ol>
+ *   <li>屏幕熄灭</li>
+ *   <li>家长开了「免打扰」</li>
+ *   <li>我们自己的答题页/休息页正在前台（否则答题和休息时间也被算进去）</li>
+ * </ol>
+ */
+public class GuardService extends Service {
+
+    private static final long TICK_MS = 5000L;
+    /** 单轮补题上限。玩 2 小时欠 120 道，一次答完不现实，分次补。 */
+    private static final int MAX_QUIZ_PER_ROUND = 20;
+    private static final String CH_ID = "guard";
+    private static final int NOTI_ID = 1001;
+    /** 看门狗间隔：最长 5 分钟无响应就把自己拉起来一次。 */
+    private static final long WATCHDOG_INTERVAL_MS = 5L * 60L * 1000L;
+
+    private Handler handler;
+    private int tickCount;
+    private volatile boolean remoteBusy;
+    private long lastTickAt;
+    private PowerManager pm;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createChannel();
+        startForeground(NOTI_ID, buildNotification("答题锁运行中", "亮屏使用到点会弹题"));
+        pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        handler = new Handler(Looper.getMainLooper());
+        lastTickAt = SystemClock.elapsedRealtime();
+        // 题库：先用本地缓存，再后台拉一次（6 小时限频，失败静默）
+        QuestionBank.setRemote(QuizSync.loadCached(this));
+        QuestionBank.setGrade(GuardState.grade(this));
+        QuestionBank.setSubjects(GuardState.subjects(this));
+        QuestionBank.setMaxOrder(GuardState.learnedOrder(this));
+        // 账号级统一配置：登录过就在后台拉一次，覆盖本地规则（服务端为准）
+        if (ConfigSync.loggedIn(this)) {
+            new Thread(() -> {
+                String err = ConfigSync.pull(this);
+                if (err != null) {
+                    android.util.Log.w("Guard", "配置同步失败: " + err);
+                }
+            }, "cfg-sync").start();
+        }
+        QuizSync.requestSync(this, false);
+        handler.post(ticker);
+        // 看门狗：国产 ROM（小米 MIUI 等）会杀后台服务，杀掉后计时就停了，孩子能一直刷抖音不弹题。
+        // 用 AlarmManager 每 5 分钟把自己拉起来一次；系统杀进程时 onDestroy 不一定跑，
+        // 所以这里只挂不撤（撤的动作放在家长「关闭答题锁」时）。
+        scheduleWatchdog();
+    }
+
+    /**
+     * 看门狗：注册一个周期性闹钟，到点若本服务不在就重新拉起。
+     * 用 {@code getForegroundService} 而不是普通 {@code getService}，否则 Android 8+
+     * 在后台启动会抛异常。闹钟在家长「关闭答题锁」时由 {@link #cancelWatchdog} 撤掉。
+     */
+    private void scheduleWatchdog() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            Intent i = new Intent(this, GuardService.class);
+            PendingIntent pi = PendingIntent.getForegroundService(this, 7, i,
+                    PendingIntent.FLAG_IMMUTABLE);
+            am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 60_000L, WATCHDOG_INTERVAL_MS, pi);
+        } catch (Throwable t) {
+            android.util.Log.w("Guard", "看门狗注册失败", t);
+        }
+    }
+
+    /** 家长「关闭答题锁」时撤掉看门狗，否则会被闹钟反复拉起。 */
+    public static void cancelWatchdog(Context ctx) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            PendingIntent pi = PendingIntent.getForegroundService(ctx, 7,
+                    new Intent(ctx, GuardService.class), PendingIntent.FLAG_IMMUTABLE);
+            am.cancel(pi);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                onTick();
+            } catch (Throwable t) {
+                android.util.Log.w("Guard", "tick failed", t);
+            }
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+
+    private void onTick() {
+        // 2.2.8：分两种时间用，别混。
+        //   now     —— 墙钟口径（游戏起止、结算），必须用可信时钟，改系统时间不算数；
+        //   tickAt  —— 单调时钟（两次 tick 的间隔），用 elapsedRealtime，改时间也不会算出离谱的 delta。
+        long now = GuardState.now();
+        long tickAt = SystemClock.elapsedRealtime();
+        long delta = Math.min(tickAt - lastTickAt, TICK_MS * 3);
+        lastTickAt = tickAt;
+
+        // P0-2：未获监护人同意前，不处理儿童个人信息（不计时、不识别游戏、不弹题）。
+        if (ConsentSync.needsConsent(this)) {
+            return;
+        }
+
+        if (!GuardState.enabled(this)) {
+            return;
+        }
+        // 每 30 秒（6 个 tick）跟服务端对一次：报状态 + 取远程命令。
+        // 放在「免打扰」判断之前 —— 被暂停时家长更需要能远程恢复。
+        if (++tickCount % 6 == 0 && !remoteBusy && ConfigSync.loggedIn(this)) {
+            remoteBusy = true;
+            new Thread(() -> {
+                try {
+                    RemoteSync.poll(GuardService.this);
+                } catch (Throwable ignored) {
+                } finally {
+                    remoteBusy = false;
+                }
+            }, "remote-poll").start();
+        }
+
+        if (GuardState.paused(this)) {
+            return;                       // 免打扰
+        }
+        if (pm != null && !pm.isInteractive()) {
+            return;                       // 屏幕熄灭
+        }
+        if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
+            return;                       // 答题/休息中，不计时
+        }
+
+        // 豁免应用（如网课）：前台是豁免 App 时，不计时、不弹题、不弹休息。
+        // 需要「使用情况访问」权限才能识别前台；没授权时 foreground 返回 null，等于不豁免。
+        GameWatcher.Info fgNow = GameWatcher.foreground(this);
+        if (fgNow != null && !GameWatcher.isIgnorable(fgNow.pkg)
+                && GuardState.isExempt(this, fgNow.pkg)) {
+            return;
+        }
+
+        // ── 2.2.5 游戏分支 ──────────────────────────────────
+        // 两种模式：
+        //   管控开 → 和普通使用一样拦，到点弹题，并尽量把游戏顶掉
+        //   管控关 → 不拦，只记游戏时长；退出游戏时按「每满 1 分钟 = 1 题」结算
+        GameWatcher.Info fg = GameWatcher.foreground(this);
+        boolean inGame = fg != null && fg.isGame && !GameWatcher.isIgnorable(fg.pkg);
+        boolean caughtUp = false;   // 开模式退出时已补记过时长，别再重复加
+
+        if (inGame) {
+            GuardState.setGamePkg(this, fg.pkg);
+            // 记「进入游戏」的时刻。MIUI 游戏加速会把本服务冻住，游戏期间 tick 不跑，
+            // 所以时长一律用墙钟差算，不靠累加。
+            if (GuardState.gameStartMs(this) == 0L) {
+                GuardState.setGameStartMs(this, now);
+            }
+            GuardState.setGameMs(this, now - GuardState.gameStartMs(this));
+            if (!GuardState.gameControl(this)) {
+                GuardState.addUsedMs(this, delta);
+                return;                   // 关模式：不拦，退出时结算欠题
+            }
+            // 开模式：继续往下走正常计时/弹题。服务没被冻时能中途拦下来；
+            // 被冻住了下面退出时还有兜底（补记使用时长）。
+        } else {
+            String lastPkg = GuardState.gamePkg(this);
+            long gameStart = GuardState.gameStartMs(this);
+            if (!lastPkg.isEmpty() && gameStart > 0L) {
+                long played = Math.max(0L, now - gameStart);
+                GuardState.setGamePkg(this, "");
+                GuardState.setGameStartMs(this, 0L);
+                GuardState.resetGameMs(this);
+                if (GuardState.gameControl(this)) {
+                    // 开模式的兜底：MIUI 把服务冻住时中途拦不住，退出时把这段时间
+                    // 一次性补进使用时长，让下面的「到点弹题」立刻触发。
+                    // 这样「管控开」最差也等价于「退出时结算」，不会白玩。
+                    GuardState.addUsedMs(this, played);
+                    caughtUp = true;
+                } else {
+                    // 关模式：按家长配的比例换算欠题（默认 1 分钟 1 道）
+                    int owed = GuardState.gameMinutesToQuestions(this, played);
+                    if (owed > 0) {
+                        GuardState.addGameDebt(this, owed);
+                    }
+                }
+            }
+            String debtPkg = GuardState.gamePkg(this);
+            if (debtPkg.isEmpty() && !GuardState.gameControl(this) && GuardState.gameDebt(this) > 0) {
+                int added = GuardState.gameDebt(this);
+                if (added > 0) {
+                    // 一次答 100 多道不现实，按每轮最多 20 道分次补，剩下的继续挂着。
+                    // 注意顺序：先弹浮层，弹成功了才扣欠题。否则浮层权限没了的时候
+                    // 欠题会被白白清零，孩子一次都不用答。
+                    int total = GuardState.gameDebt(this);
+                    int round = Math.min(total, MAX_QUIZ_PER_ROUND);
+                    if (QuizOverlay.show(this, round)) {
+                        GuardState.setGameDebt(this, total - round);
+                    } else {
+                        notifyQuizDebt(round);   // 弹不出来就留着，等下次
+                    }
+                    return;
+                }
+            }
+        }
+
+        if (!caughtUp) {
+            GuardState.addUsedMs(this, delta);
+        }
+
+        // 到点弹题（3 秒防抖，避免连续弹）
+        if (GuardState.leftMs(this) <= 0L) {
+            if (now - GuardState.lastQuizMs(this) > 3000L) {
+                GuardState.markQuiz(this);
+                if (inGame) {
+                    forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
+                }
+                if (!QuizOverlay.show(this)) {
+                    notifyQuiz();
+                }
+            }
+            return;
+        }
+        // 到点强制休息
+        long restLeft = GuardState.restLeftMs(this);
+        if (restLeft == 0L) {
+            if (!RestOverlay.show(this)) {
+                notifyRest();
+            }
+        }
+    }
+
+    private void notifyQuiz() {
+        Intent i = new Intent(this, QuizActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 2, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        post(NOTI_ID + 1, "该答题啦", "答对才能继续使用", pi);
+    }
+
+    /** 游戏结算后的欠题提醒。 */
+    private void notifyQuizDebt(int n) {
+        Intent i = new Intent(this, QuizActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 3, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        post(NOTI_ID + 3, "该补题了", "玩游戏的时长要补回来，先答 " + n + " 道", pi);
+    }
+
+    /**
+     * 尽量把游戏顶掉。
+     *
+     * <p>先回桌面 —— 游戏退到后台后，{@code killBackgroundProcesses} 才杀得掉它；
+     * 前台应用这个方法杀不动。没有 KILL_BACKGROUND_PROCESSES 权限或系统拒绝时静默失败，
+     * 至少悬浮答题页还盖在上面。
+     */
+    private void forceStopGame(String pkg) {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null && pkg != null && !pkg.isEmpty()) {
+                am.killBackgroundProcesses(pkg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void notifyRest() {
+        post(NOTI_ID + 2, "休息一下", "连续用得有点久了", null);
+    }
+
+    private void post(int id, String title, String text, PendingIntent pi) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        Notification.Builder b = new Notification.Builder(this, CH_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH);
+        if (pi != null) {
+            b.setContentIntent(pi);
+        }
+        nm.notify(id, b.build());
+    }
+
+    private void createChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        NotificationChannel ch = new NotificationChannel(
+                CH_ID, "答题锁", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("亮屏使用到点提醒答题；常驻通知用于保活");
+        nm.createNotificationChannel(ch);
+    }
+
+    private Notification buildNotification(String title, String text) {
+        return new Notification.Builder(this, CH_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setOngoing(true)
+                .build();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (handler != null) {
+            handler.removeCallbacks(ticker);
+        }
+        super.onDestroy();
+    }
+}

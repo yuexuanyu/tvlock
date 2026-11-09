@@ -1,0 +1,10 @@
+# 构建镜像时不要带进去的东西
+data/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+e2e_test.py
+README-部署.md
+部署提示词.txt

@@ -1,0 +1,709 @@
+package com.gathin.tvlock.guard;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * 手机答题锁的状态与配置。
+ *
+ * <h3>计时口径：亮屏即计时</h3>
+ * 不再判断「前台是哪个 App」。理由：
+ * <ul>
+ *   <li>家长的心智是「手机亮着就是在用」，而不是「开了某个包名才算」</li>
+ *   <li>不需要 PACKAGE_USAGE_STATS 权限，装机少一步授权</li>
+ *   <li>孩子换个 App 就绕过的问题不存在了</li>
+ * </ul>
+ * 排除两种情况：① 屏幕熄灭 ② 我们自己的答题页/休息页在前台（否则答题时间也被计时）。
+ *
+ * <h3>不需要配包名</h3>
+ * 默认全管控。真要豁免某个 App（比如网课），走「豁免应用」高级项，
+ * 从已安装列表里勾选，用户看不到包名。
+ */
+public final class GuardState {
+
+    private GuardState() {
+    }
+
+    private static final String PREFS = "guard";
+    private static final String K_ENABLED = "enabled";
+    private static final String K_MINUTES = "watch_minutes";
+    private static final String K_QUESTIONS = "questions_per_round";
+    private static final String K_REST_EVERY = "rest_every_minutes";
+    private static final String K_REST_MINUTES = "rest_minutes";
+    private static final String K_USED_MS = "used_ms";
+    private static final String K_REST_MS = "rest_acc_ms";
+    private static final String K_TODAY_MS = "today_ms";
+    private static final String K_TODAY_QA = "today_qa";
+    private static final String K_DAY = "day";
+    private static final String K_LAST_QUIZ_MS = "last_quiz_ms";
+    private static final String K_PIN = "parent_pin";
+    private static final String K_PAUSED_UNTIL = "paused_until";
+    private static final String K_EXEMPT = "exempt";
+    // 2.2.5 游戏管控
+    private static final String K_GAME_CTRL = "game_control";
+    private static final String K_GAME_MS = "game_ms";
+    private static final String K_GAME_DEBT = "game_debt";
+    private static final String K_GAME_PKG = "game_pkg";
+    private static final String K_GAME_LAST_MS = "game_last_ms";
+    private static final String K_GAME_PKGS = "game_pkgs";
+    private static final String K_GAME_START = "game_start_ms";
+    private static final String K_GAME_PER_MIN = "game_minutes_per";
+    private static final String K_GAME_PER_Q = "game_questions_per";
+    private static final String K_GRADE = "quiz_grade";
+    private static final String K_SUBJECTS = "quiz_subjects";
+    private static final String K_HISTORY = "quiz_history";
+
+    /** 服务端根地址（账号配置、题库都挂在它下面）。 */
+    public static final String DEFAULT_SERVER =
+            "https://erazer-msfv41qq.tail77240e.ts.net";
+
+    /** 默认题库地址。家长可在设置里改（{@code quiz_url}）。 */
+    public static final String DEFAULT_QUIZ_URL = DEFAULT_SERVER + "/api/v1/questions";
+
+    public static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    // ── 开关 ──────────────────────────────────────────────
+    public static boolean enabled(Context ctx) {
+        return prefs(ctx).getBoolean(K_ENABLED, false);
+    }
+
+    public static void setEnabled(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_ENABLED, on).apply();
+    }
+
+    // ── 规则（默认值与电视端一致）────────────────────────
+    public static int watchMinutes(Context ctx) {
+        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 15));
+    }
+
+    public static void setWatchMinutes(Context ctx, int m) {
+        prefs(ctx).edit().putInt(K_MINUTES, Math.max(1, Math.min(600, m))).apply();
+    }
+
+    public static int questionsPerRound(Context ctx) {
+        return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, 3));
+    }
+
+    public static void setQuestionsPerRound(Context ctx, int n) {
+        prefs(ctx).edit().putInt(K_QUESTIONS, Math.max(1, Math.min(10, n))).apply();
+    }
+
+    public static int restEveryMinutes(Context ctx) {
+        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 45));
+    }
+
+    public static void setRestEveryMinutes(Context ctx, int m) {
+        prefs(ctx).edit().putInt(K_REST_EVERY, Math.max(0, Math.min(600, m))).apply();
+    }
+
+    public static int restMinutes(Context ctx) {
+        return Math.max(1, prefs(ctx).getInt(K_REST_MINUTES, 10));
+    }
+
+    public static void setRestMinutes(Context ctx, int m) {
+        prefs(ctx).edit().putInt(K_REST_MINUTES, Math.max(1, Math.min(120, m))).apply();
+    }
+
+    // ── 家长口令 ──────────────────────────────────────────
+    public static String parentPin(Context ctx) {
+        return prefs(ctx).getString(K_PIN, "");
+    }
+
+    /** 是否已设置「自定义家长口令」（非空即启用，覆盖时间动态口令）。 */
+    public static boolean hasParentPin(Context ctx) {
+        return !parentPin(ctx).isEmpty();
+    }
+
+    /** 设置 / 清除自定义家长口令；传空字符串即恢复为时间动态口令。 */
+    public static void setParentPin(Context ctx, String pin) {
+        prefs(ctx).edit().putString(K_PIN, pin == null ? "" : pin.trim()).apply();
+    }
+
+    /**
+     * 家长口令校验：
+     * <ul>
+     *   <li>若家长设置了自定义口令 —— 直接比对（支持多位数字）；</li>
+     *   <li>否则回退到与电视端同一套「时间动态口令」—— 24 小时制「小时+分钟」之和的个位，
+     *       给 ±1 分钟容差。</li>
+     * </ul>
+     */
+    public static boolean checkPin(Context ctx, String input) {
+        String custom = parentPin(ctx);
+        if (!custom.isEmpty()) {
+            return custom.equals(input == null ? "" : input.trim());
+        }
+        int d = parseDigit(input);
+        if (d < 0) {
+            return false;
+        }
+        // 2.2.8：基准时间取可信时钟。读系统墙钟的话，孩子把手机时间调成
+        // 和电视/屏上一致就能凑出口令。
+        long base = now();
+        for (long delta : new long[]{-60_000L, 0L, 60_000L}) {
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(base + delta);
+            int v = (c.get(java.util.Calendar.HOUR_OF_DAY)
+                    + c.get(java.util.Calendar.MINUTE)) % 10;
+            if (v == d) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 口令屏上显示的时间（24 小时制 HH:mm）。
+     *
+     * <p>2.2.8：改走 {@link TrustedClock}。之前用系统墙钟，孩子把手机时间拨一下
+     * 就能让屏上数字和口令对上 —— 校过时后墙钟被改也不影响。
+     */
+    public static String pinClock() {
+        return TrustedClock.hhmm24();
+    }
+
+    /**
+     * 可信的「现在」。
+     *
+     * <p>2.2.8：所有限速、冷却、免打扰、换日判断都必须走这里，不能直接读
+     * {@code System.currentTimeMillis()} —— 否则每一项都能靠改系统时间绕过。
+     */
+    public static long now() {
+        return TrustedClock.now();
+    }
+
+    /**
+     * 口令输错后的锁定时长 = 观看阈值分钟数，下限 10 分钟。
+     *
+     * <p>与电视端 {@code GateState.pinLockMs()} 同一口径。2.2.7 里硬编码成 30 秒，
+     * 而动态口令只有 1 位数字（10 种可能），30 秒的锁根本拦不住穷举。
+     */
+    public static long pinLockMs(Context ctx) {
+        return Math.max(10, watchMinutes(ctx)) * 60_000L;
+    }
+
+    /** 口令锁还剩多少毫秒；0 = 没锁。 */
+    public static long pinLockLeftMs(Context ctx) {
+        return Math.max(0L, pinLockUntil(ctx) - now());
+    }
+
+    /** 只接受单个数字字符。 */
+    private static int parseDigit(String s) {
+        if (s == null) {
+            return -1;
+        }
+        s = s.trim();
+        if (s.length() != 1) {
+            return -1;
+        }
+        char c = s.charAt(0);
+        return (c >= '0' && c <= '9') ? (c - '0') : -1;
+    }
+
+    // ── 输错限速：单数字只有 10 种可能，不能让人无限试 ──
+    public static int pinFails(Context ctx) {
+        return prefs(ctx).getInt("pin_fails", 0);
+    }
+
+    public static long pinLockUntil(Context ctx) {
+        return prefs(ctx).getLong("pin_lock_until", 0L);
+    }
+
+    /**
+     * 记一次口令输错。
+     *
+     * <p>2.2.8 修正（对齐电视端 {@code PIN_FAIL_CAP=1}）：
+     * <ul>
+     *   <li>试错机会 = <b>1 次</b>，输错立即锁定（原来是「连错 3 次才锁」）；</li>
+     *   <li>锁定时长 = {@link #pinLockMs(Context)}（观看阈值，下限 10 分钟），
+     *       原来是硬编码 30 秒 —— 1 位数字只有 10 种可能，30 秒挡不住穷举。</li>
+     * </ul>
+     */
+    public static void notePinFail(Context ctx) {
+        int n = pinFails(ctx) + 1;
+        SharedPreferences.Editor ed = prefs(ctx).edit().putInt("pin_fails", n);
+        if (n >= PIN_FAIL_CAP) {
+            ed.putLong("pin_lock_until", now() + pinLockMs(ctx));
+            ed.putInt("pin_fails", 0);
+        }
+        ed.apply();
+    }
+
+    /** 输错几次即锁定。与电视端一致：只有 1 次机会。 */
+    public static final int PIN_FAIL_CAP = 1;
+
+    // ── 进家长模式的冷却：1 分钟内不能进第二次 ──
+    //
+    // 为什么需要：原来「5 分钟内重开免输口令」是为了方便，但等于家长刚设完
+    // 规则离开、孩子马上重开就进去了。现在改成：进过一次就要等 60 秒，
+    // 且不再有免输窗口 —— 每次进来都要重新按口令。
+    private static final long ENTER_COOLDOWN_MS = 60_000L;
+
+    public static long lastEnterAt(Context ctx) {
+        return prefs(ctx).getLong("last_enter_at", 0L);
+    }
+
+    public static void markEntered(Context ctx) {
+        prefs(ctx).edit().putLong("last_enter_at", now()).apply();
+    }
+
+    /** 还要等多少毫秒才能再次进入；0 = 可以进。 */
+    public static long enterCooldownLeft(Context ctx) {
+        long last = lastEnterAt(ctx);
+        if (last <= 0L) {
+            return 0L;
+        }
+        long left = last + ENTER_COOLDOWN_MS - now();
+        return Math.max(0L, left);
+    }
+
+    public static void clearPinFails(Context ctx) {
+        prefs(ctx).edit().putInt("pin_fails", 0).putLong("pin_lock_until", 0L).apply();
+    }
+
+    // ── 免打扰 ────────────────────────────────────────────
+    public static long pausedUntil(Context ctx) {
+        return prefs(ctx).getLong(K_PAUSED_UNTIL, 0L);
+    }
+
+    public static void pauseFor(Context ctx, int minutes) {
+        prefs(ctx).edit()
+                .putLong(K_PAUSED_UNTIL, now() + minutes * 60_000L)
+                .apply();
+    }
+
+    public static void clearPause(Context ctx) {
+        prefs(ctx).edit().putLong(K_PAUSED_UNTIL, 0L).apply();
+    }
+
+    public static boolean paused(Context ctx) {
+        return pausedUntil(ctx) > now();
+    }
+
+    public static int pausedLeftMinutes(Context ctx) {
+        long left = pausedUntil(ctx) - now();
+        return left <= 0 ? 0 : (int) ((left + 59_999) / 60_000);
+    }
+
+    // ── 豁免应用（高级，默认空 = 全管控）──────────────────
+    public static String exemptRaw(Context ctx) {
+        return prefs(ctx).getString(K_EXEMPT, "");
+    }
+
+    public static void setExemptRaw(Context ctx, String s) {
+        prefs(ctx).edit().putString(K_EXEMPT, s == null ? "" : s.trim()).apply();
+    }
+
+    public static boolean isExempt(Context ctx, String pkg) {
+        String raw = exemptRaw(ctx);
+        if (raw.isEmpty() || pkg == null) {
+            return false;
+        }
+        for (String p : raw.split(",")) {
+            String t = p.trim();
+            if (!t.isEmpty() && (pkg.equals(t) || pkg.startsWith(t))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 豁免应用包名集合（不管控这些 App）。 */
+    public static java.util.Set<String> exemptPkgs(Context ctx) {
+        String raw = exemptRaw(ctx);
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                if (!s.trim().isEmpty()) {
+                    out.add(s.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    public static void setExemptPkgs(Context ctx, java.util.Collection<String> pkgs) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : pkgs) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(p);
+        }
+        setExemptRaw(ctx, sb.toString());
+    }
+
+    // ── 今日统计 ──────────────────────────────────────────
+    private static String today() {
+        // 2.2.8：换日也走可信时钟，改系统时间刷「今日统计」无效
+        return TrustedClock.dayCompact();
+    }
+
+    private static void rollDay(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String d = today();
+        if (!d.equals(p.getString(K_DAY, ""))) {
+            p.edit().putString(K_DAY, d)
+                    .putLong(K_TODAY_MS, 0L)
+                    .putLong(K_USED_MS, 0L)
+                    .putLong(K_REST_MS, 0L)
+                    .putInt(K_TODAY_QA, 0)
+                    .apply();
+        }
+    }
+
+    public static long todayMs(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getLong(K_TODAY_MS, 0L);
+    }
+
+    public static long usedMs(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getLong(K_USED_MS, 0L);
+    }
+
+    public static long restAccMs(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getLong(K_REST_MS, 0L);
+    }
+
+    public static int todayAnswered(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getInt(K_TODAY_QA, 0);
+    }
+
+    /** 计时：同时累加「本轮」「今日」「距离下次休息」。 */
+    public static void addUsedMs(Context ctx, long delta) {
+        if (delta <= 0) {
+            return;
+        }
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        p.edit()
+                .putLong(K_USED_MS, p.getLong(K_USED_MS, 0L) + delta)
+                .putLong(K_TODAY_MS, p.getLong(K_TODAY_MS, 0L) + delta)
+                .putLong(K_REST_MS, p.getLong(K_REST_MS, 0L) + delta)
+                .apply();
+    }
+
+    /** 答对一轮：本轮清零、休息计时清零、今日答题 +1（这里记的是轮次，统计用）。 */
+    public static void completeRound(Context ctx) {
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        p.edit()
+                .putLong(K_USED_MS, 0L)
+                .putLong(K_REST_MS, 0L)
+                .putInt(K_TODAY_QA, p.getInt(K_TODAY_QA, 0) + 1)
+                .apply();
+    }
+
+    public static void resetRest(Context ctx) {
+        prefs(ctx).edit().putLong(K_REST_MS, 0L).apply();
+    }
+
+    /** 临时放行一轮：只清本轮累计和休息累计，不动今日统计。 */
+    public static void releaseRound(Context ctx) {
+        prefs(ctx).edit()
+                .putLong(K_USED_MS, 0L)
+                .putLong(K_REST_MS, 0L)
+                .apply();
+    }
+
+    public static void resetToday(Context ctx) {
+        prefs(ctx).edit()
+                .putLong(K_USED_MS, 0L)
+                .putLong(K_TODAY_MS, 0L)
+                .putLong(K_REST_MS, 0L)
+                .putInt(K_TODAY_QA, 0)
+                .putString(K_DAY, today())
+                .apply();
+    }
+
+    /** 距离下一次弹题还剩多少毫秒。 */
+    public static long leftMs(Context ctx) {
+        long total = watchMinutes(ctx) * 60_000L;
+        return Math.max(0L, total - usedMs(ctx));
+    }
+
+    /** 距离下一次强制休息还剩多少毫秒；未开启休息返回 -1。 */
+    public static long restLeftMs(Context ctx) {
+        int every = restEveryMinutes(ctx);
+        if (every <= 0) {
+            return -1L;
+        }
+        return Math.max(0L, every * 60_000L - restAccMs(ctx));
+    }
+
+    public static long lastQuizMs(Context ctx) {
+        return prefs(ctx).getLong(K_LAST_QUIZ_MS, 0L);
+    }
+
+    public static void markQuiz(Context ctx) {
+        prefs(ctx).edit().putLong(K_LAST_QUIZ_MS, now()).apply();
+    }
+
+    // ── 2.2.6 年级（与电视端一致）─────────────────────────
+    /** 出题年级。空 = 不限年级。 */
+    public static String grade(Context ctx) {
+        return prefs(ctx).getString(K_GRADE, "二年级");
+    }
+
+    public static void setGrade(Context ctx, String g) {
+        prefs(ctx).edit().putString(K_GRADE, g == null ? "" : g).apply();
+    }
+
+    /** 出题科目，逗号分隔；空 = 不限（与电视端一致）。 */
+    public static java.util.Set<String> subjects(Context ctx) {
+        String raw = prefs(ctx).getString(K_SUBJECTS, "");
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                if (!s.trim().isEmpty()) {
+                    out.add(s.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    public static void setSubjects(Context ctx, java.util.Collection<String> subs) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : subs) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(x);
+        }
+        prefs(ctx).edit().putString(K_SUBJECTS, sb.toString()).apply();
+    }
+
+    // ── 2.2.9 答题记录与学习进度 ──────────────────────────
+    /** 记一轮答题。最多留 50 条，够看趋势也不占地方。 */
+    public static void addHistory(Context ctx, int correct, int need) {
+        try {
+            String raw = prefs(ctx).getString(K_HISTORY, "[]");
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("ts", now());
+            o.put("c", correct);
+            o.put("n", need);
+            arr.put(o);
+            org.json.JSONArray out = new org.json.JSONArray();
+            for (int i = Math.max(0, arr.length() - 50); i < arr.length(); i++) {
+                out.put(arr.get(i));
+            }
+            prefs(ctx).edit().putString(K_HISTORY, out.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static org.json.JSONArray history(Context ctx) {
+        try {
+            return new org.json.JSONArray(prefs(ctx).getString(K_HISTORY, "[]"));
+        } catch (Throwable e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    /** 最近几轮的文字记录，新的在前。 */
+    public static String historyText(Context ctx, int max) {
+        org.json.JSONArray arr = history(ctx);
+        StringBuilder sb = new StringBuilder();
+        java.text.SimpleDateFormat f =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA);
+        int n = 0;
+        for (int i = arr.length() - 1; i >= 0 && n < max; i--, n++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            sb.append(f.format(new java.util.Date(o.optLong("ts"))))
+                    .append("　答对 ").append(o.optInt("c"))
+                    .append("/").append(o.optInt("n")).append(" 道\n");
+        }
+        return sb.length() == 0 ? "还没有答题记录" : sb.toString();
+    }
+
+    /** 累计答对题数（用于学习进度）。 */
+    public static int totalCorrect(Context ctx) {
+        org.json.JSONArray arr = history(ctx);
+        int sum = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o != null) {
+                sum += o.optInt("c");
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * 学习进度：每累计答对 20 道升一级，1~6 级。
+     * 出题时只取「单元序号 ≤ 当前等级」的题，答得越稳放得越宽。
+     * 这是电视端 learned_order 的简化版（电视按日历周推，手机按正确量推）。
+     */
+    public static int learnedOrder(Context ctx) {
+        return Math.max(1, Math.min(6, 1 + totalCorrect(ctx) / 20));
+    }
+
+    // ── 2.2.5 游戏管控 ───────────────────────────────────
+    //
+    // 两种模式：
+    //   开：游戏中到点直接弹答题页，答完才能继续玩（和普通使用一样拦）
+    //   关：不拦游戏，但记时长；退出游戏后按「每满 1 分钟 = 1 道题」补答
+
+    /** 是否管控游戏。关掉时走「事后补题」。 */
+    public static boolean gameControl(Context ctx) {
+        return prefs(ctx).getBoolean(K_GAME_CTRL, false);
+    }
+
+    public static void setGameControl(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_GAME_CTRL, on).apply();
+    }
+
+    /** 本次游戏已玩毫秒（退出游戏后结算，结算完清零）。 */
+    public static long gameMs(Context ctx) {
+        return prefs(ctx).getLong(K_GAME_MS, 0L);
+    }
+
+    public static void addGameMs(Context ctx, long delta) {
+        long v = gameMs(ctx) + Math.max(0L, delta);
+        prefs(ctx).edit().putLong(K_GAME_MS, v).apply();
+    }
+
+    public static void setGameMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong(K_GAME_MS, Math.max(0L, ms)).apply();
+    }
+
+    public static void resetGameMs(Context ctx) {
+        prefs(ctx).edit().putLong(K_GAME_MS, 0L).apply();
+    }
+
+    /** 欠下的题数（玩 15 分钟 = 15 道）。 */
+    public static int gameDebt(Context ctx) {
+        return Math.max(0, prefs(ctx).getInt(K_GAME_DEBT, 0));
+    }
+
+    public static void setGameDebt(Context ctx, int n) {
+        prefs(ctx).edit().putInt(K_GAME_DEBT, Math.max(0, n)).apply();
+    }
+
+    public static void addGameDebt(Context ctx, int n) {
+        setGameDebt(ctx, gameDebt(ctx) + Math.max(0, n));
+    }
+
+    /** 上次看到的游戏包名，用于判断「还在同一个游戏里」还是「已经退出」。 */
+    public static String gamePkg(Context ctx) {
+        return prefs(ctx).getString(K_GAME_PKG, "");
+    }
+
+    public static void setGamePkg(Context ctx, String pkg) {
+        prefs(ctx).edit().putString(K_GAME_PKG, pkg == null ? "" : pkg).apply();
+    }
+
+    /**
+     * 家长手工勾选的「游戏应用」包名集合。
+     *
+     * <p>为什么不能靠自动识别：Android 的 {@code ApplicationInfo.category} 只有
+     * 应用市场收录的 App 才会被打上 GAME，国内游戏基本都不打（王者荣耀就没有）。
+     * 所以让家长在列表里勾一下，最准。
+     */
+    public static java.util.Set<String> gamePkgs(Context ctx) {
+        String raw = prefs(ctx).getString(K_GAME_PKGS, "");
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                if (!s.trim().isEmpty()) {
+                    out.add(s.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    public static void setGamePkgs(Context ctx, java.util.Collection<String> pkgs) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : pkgs) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(p);
+        }
+        prefs(ctx).edit().putString(K_GAME_PKGS, sb.toString()).apply();
+    }
+
+    /** 游戏每「多少分钟」换算一次。 */
+    public static int gameMinutesPer(Context ctx) {
+        return Math.max(1, prefs(ctx).getInt(K_GAME_PER_MIN, 1));
+    }
+
+    public static void setGameMinutesPer(Context ctx, int n) {
+        prefs(ctx).edit().putInt(K_GAME_PER_MIN, Math.max(1, Math.min(120, n))).apply();
+    }
+
+    /** 每换算一次补「多少道题」。 */
+    public static int gameQuestionsPer(Context ctx) {
+        return Math.max(1, prefs(ctx).getInt(K_GAME_PER_Q, 1));
+    }
+
+    public static void setGameQuestionsPer(Context ctx, int n) {
+        prefs(ctx).edit().putInt(K_GAME_PER_Q, Math.max(1, Math.min(50, n))).apply();
+    }
+
+    /**
+     * 把游戏时长按家长配的比例换算成题数。
+     *
+     * <p>规则：{@code 题数 = 分钟数 × 每次题数 ÷ 每次分钟数}。
+     * 默认 1 分钟 1 道，玩 15 分钟就是 15 道；
+     * 配成「每 5 分钟 2 道」，玩 15 分钟就是 6 道。
+     */
+    public static int gameMinutesToQuestions(Context ctx, long playedMs) {
+        int mins = (int) (playedMs / 60_000L);
+        if (mins <= 0) {
+            return 0;
+        }
+        int per = gameMinutesPer(ctx);
+        int q = gameQuestionsPer(ctx);
+        return (int) ((long) mins * q / per);
+    }
+
+    public static long gameLastTickMs(Context ctx) {
+        return prefs(ctx).getLong(K_GAME_LAST_MS, 0L);
+    }
+
+    public static void setGameLastTickMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong(K_GAME_LAST_MS, ms).apply();
+    }
+
+    /** 本次进入游戏的时刻（wall clock）。0 表示当前不在游戏里。 */
+    public static long gameStartMs(Context ctx) {
+        return prefs(ctx).getLong(K_GAME_START, 0L);
+    }
+
+    public static void setGameStartMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong(K_GAME_START, ms).apply();
+    }
+
+    /**
+     * 退出游戏时结算：把本次游戏时长换算成待答题目数。
+     * 每满 1 分钟记 1 道，不足 1 分钟的零头丢弃（避免玩 10 秒也要答题）。
+     *
+     * @return 本次新增的题数
+     */
+    public static int settleGame(Context ctx) {
+        // 用「进入时刻 → 现在」的墙钟差，而不是逐 tick 累加。
+        // 原因：MIUI 的游戏加速会把我们的后台服务冻住，游戏期间一次 tick 都跑不了，
+        // 累加式计时会永远得 0。墙钟差不受冻结影响。
+        long start = gameStartMs(ctx);
+        long ms = start > 0 ? Math.max(0L, now() - start) : gameMs(ctx);
+        setGameStartMs(ctx, 0L);
+        int mins = (int) (ms / 60_000L);
+        resetGameMs(ctx);
+        if (mins <= 0) {
+            return 0;
+        }
+        addGameDebt(ctx, mins);
+        return mins;
+    }
+}

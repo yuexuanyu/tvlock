@@ -1,0 +1,1412 @@
+package com.gathin.tvhome;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * QuizActivity —— 全屏答题页（遥控器方向键选、确认键提交）。
+ *
+ * 规则来自家长设定（g32 起代码、注释、UI、文档统一为同一条规则）：
+ *   一轮要答对 questions_per_round 道题才放行；答错不计数，先看讲解（tip），
+ *   确认后优先出同知识点的下一题，追加同类型题超过 extra_cap 就换一道常规题。
+ *   家长输入口令可免答题放行。
+ *
+ * pass_percent 是历史保留字段，不参与放行判定（旧注释写「答对比例达 pass_percent
+ * 才放行」与实现不符，已在 g32 统一）。
+ *
+ * 返回键被吞掉：孩子不能靠返回键绕过题目，也不能从讲解/结算页退回已答过的题目重复计分。
+ */
+public class QuizActivity extends Activity {
+
+    // 2.0.0：颜色统一走 Design 令牌（值与原 Color.rgb 完全一致，零视觉变更）。
+    private static final int BG = Design.BG;
+    /** 出题页是否活着。闸门靠它决定要不要重新拉起——否则每 5 秒重开一次，题目和进度全被重置。 */
+    public static volatile boolean alive;
+    private static final int CARD = Design.SURFACE;
+    private static final int FOCUS = Design.FOCUS;
+    private static final int RIGHT = Design.SUCCESS;
+    private static final int WRONG = Design.DANGER;
+    private static final int TEXT = Design.TEXT;
+    private static final int SELECTED = Design.SELECTED;
+
+    private static final int MODE_QUESTION = 0;
+    private static final int MODE_EXPLAIN = 1;
+    private static final int MODE_RESULT = 2;
+    private static final int MODE_PIN = 3;
+    private static final int MODE_ADMIN = 4;
+    /** 题库彻底取不到题时画明确的错误页，绝不停在上一帧/空白帧。 */
+    private static final int MODE_EMPTY = 5;
+    /** 2.1.3：判分后的全屏大字反馈页，停留片刻自动跳「下一题 / 讲解页」。 */
+    private static final int MODE_FEEDBACK = 6;
+    /** g42/g46：一题出现后至少这么久才认第一次提交。g46 起按题干长度自适应。 */
+    private static final long MIN_ANSWER_MS = 1_200L;
+    /** 2.1.3：反馈页停留时长。够看清大字、也够 TTS 念完「答对了」，又不至于拖沓。 */
+    private static final long FEEDBACK_MS = 900L;
+
+    /** g46：读题时间 = 1.2 秒 + 每字 130ms，上限 8 秒（题干越长留的时间越多）。 */
+    private long minAnswerMs() {
+        int len = (current == null || current.stem == null) ? 0 : current.stem.length();
+        long ms = MIN_ANSWER_MS + len * 130L;
+        return Math.min(8_000L, Math.max(MIN_ANSWER_MS, ms));
+    }
+
+    private GateState gate;
+    private LinearLayout root;
+    private int mode = MODE_QUESTION;
+    /** 要答对的题数（不是"做几道"）：答错就往后追加，直到答够这个数。 */
+    private int target = 5;
+    private int correct;
+    private int asked;
+    private int wrongStreak;
+    /** g2.0：连续答对几道（满 3 道给一张免答券）。 */
+    private int rightStreak;
+    private Questions.Q current;
+    private final List<Questions.Q> used = new ArrayList<>();
+    /** 两步提交：当前选中但还没交的选项下标。 */
+    private int selected = -1;
+    private final List<TextView> optionViews = new ArrayList<>();
+    private LinearLayout currentRow;
+    private TextView confirm;
+    private int confirmId;
+    private final StringBuilder pinInput = new StringBuilder();
+    /** 十格口令：已选中的数字，-1 表示还没选。 */
+    private int pinPick = -1;
+    private final List<TextView> pinViews = new ArrayList<>();
+    /** g42：本题的选项显示顺序（displayOrder[i] = 原始选项下标），每题重排。 */
+    private int[] displayOrder = new int[0];
+    /** 正确答案在「显示顺序」里的下标。 */
+    private int displayAnswer = 0;
+    /** 本题出现的时刻（elapsedRealtime），用于「点太快不算」的判定。 */
+    private long shownAt;
+    /** 本题是否已经做过一次「点太快」的判定，避免一直连点永远过不了。 */
+    private boolean speedChecked;
+    /** g39：口令页失败提示（连错剩余次数），每次重画读它；判锁定走 renderPin 的锁定分支。 */
+    private String pinError = "";
+    /**
+     * g39：口令校验成功后的去向。false（默认）= 直接放行回原应用；true = 进家长管理页
+     * （手机管理地址 / 二维码）。只有家长主动点「家长管理」按钮才置 true；短按菜单键进来的
+     * 放行页永远是 false，所以单选数字绝不误入管理页。
+     */
+    private boolean pinForAdmin;
+    private String lastKnowledge;
+    private boolean lastAnswerRight;
+    /** 2.1.3：本题是不是走了「我不会 / 没学过」；非 null 时不算答错、不进讲错文案。 */
+    private String lastSkipKind;
+    /** 2.1.3：听觉反馈（TTS + 提示音）。onDestroy 里释放。 */
+    private AnswerFeedback feedback;
+    /** 2.1.3：反馈页的自动跳转 Runnable，换页时先摘掉，防止旧计时器把新题冲掉。 */
+    private Runnable feedbackAdvance;
+    /** 2.1.3：每页两个「逃生口」按钮的引用，供 dispatchKeyEvent 判断焦点。 */
+    private TextView skipUnknown;
+    private TextView skipNotLearned;
+    /** 已调过 gate.release()：finish() 触发的 onPause 不能再挂"未答完"标志。 */
+    private boolean released;
+    /** 进口令页之前的画面，BACK 从口令页原样退回。 */
+    private int modeBeforePin = MODE_QUESTION;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        android.util.Log.i("GateDiag", "QUIZ create");
+        alive = true;
+        gate = GateState.get(this);
+        // 2.1.3：听觉反馈（中文 TTS 异步初始化；没引擎时自动降级成系统提示音）。
+        feedback = new AnswerFeedback(this);
+        // g32：进程刚重建时服务还没 tick 过，先自己读一次配置，否则 target/口令会拿默认值。
+        gate.refresh();
+        gate.setQuizing(true);
+        Questions.all(this);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        // 2.2.2：48 → 32。1080p 电视上 48dp 上下边距 + 选项行距会把底部
+        // 「我不会 / 没学过」挤出屏幕（实测只露出上半截，孩子点不到）。
+        int pad = dp(24);
+        root.setPadding(pad, pad, pad, pad);
+        setContentView(root);
+        // g40：半透明窗口下不再改系统 insets（HIDE_NAVIGATION/IMMERSIVE 会触发底层仍可见窗口
+        // 的 SurfaceView 重建，反而把播放器重初始化）；主题的 windowFullscreen 已隐藏状态栏。
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        restoreState(saved);
+        if (current == null) {
+            nextQuestion();
+        } else {
+            render();
+        }
+    }
+
+    /** 配置变化 / 进程重建后恢复进度，绝不让孩子白答的题清零。 */
+    private void restoreState(Bundle saved) {
+        if (saved == null) {
+            return;
+        }
+        target = Math.max(1, saved.getInt("q_target", 5));
+        correct = Math.max(0, saved.getInt("q_correct", 0));
+        asked = Math.max(0, saved.getInt("q_asked", 0));
+        wrongStreak = Math.max(0, saved.getInt("q_wrong_streak", 0));
+        rightStreak = Math.max(0, saved.getInt("q_right_streak", 0));
+        mode = saved.getInt("q_mode", MODE_QUESTION);
+        lastSkipKind = saved.getString("q_last_skip", null);
+        // g39：管理页显示带长期 token 的手机管理地址 + 二维码，绝不能靠 savedInstanceState
+        // 直接恢复出来（那是绕过口令的口子，本次「进管理页要过口令」会被架空）。口令页
+        // 也不跨进程保留，避免 pinForAdmin 之类的瞬时态残留。重建后一律回落到答题页，
+        // 家长要再看地址就重新走「家长管理」入口输一次口令。correct/asked/target 照常恢复，
+        // 不让孩子白答的题清零。
+        if (mode == MODE_ADMIN || mode == MODE_PIN) {
+            mode = MODE_QUESTION;
+            modeBeforePin = MODE_QUESTION;
+        } else if (mode == MODE_FEEDBACK) {
+            // 2.1.3：反馈页是瞬时态，进程重建后定时器已经没了，绝不能停在它上面。
+            // 落到讲解页：既不重复答同一题计分，也保留「看讲解」这一步。
+            mode = MODE_EXPLAIN;
+        }
+        pinForAdmin = false;
+        pinError = "";
+        lastAnswerRight = saved.getBoolean("q_last_right", false);
+        released = saved.getBoolean("q_released", false);
+        lastKnowledge = saved.getString("q_last_knowledge", null);
+        String curId = saved.getString("q_current", "");
+        if (!curId.isEmpty()) {
+            current = Questions.findById(this, curId);
+        }
+        String[] ids = saved.getStringArray("q_used");
+        if (ids != null) {
+            for (String id : ids) {
+                Questions.Q q = Questions.findById(this, id);
+                if (q != null) used.add(q);
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("q_target", target);
+        out.putInt("q_correct", correct);
+        out.putInt("q_asked", asked);
+        out.putInt("q_wrong_streak", wrongStreak);
+        out.putInt("q_right_streak", rightStreak);
+        // 2.1.3：反馈页不跨进程恢复，落成它本来要去的讲解页
+        out.putInt("q_mode", mode == MODE_FEEDBACK ? MODE_EXPLAIN : mode);
+        out.putString("q_last_skip", lastSkipKind);
+        out.putBoolean("q_last_right", lastAnswerRight);
+        out.putBoolean("q_released", released);
+        out.putString("q_last_knowledge", lastKnowledge);
+        out.putString("q_current", current == null ? "" : current.id);
+        String[] ids = new String[used.size()];
+        for (int i = 0; i < used.size(); i++) {
+            ids[i] = used.get(i).id;
+        }
+        out.putStringArray("q_used", ids);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // singleTop：被心跳重新拉到前台时复用本实例，进度不丢；没题时补画错误页，不留白屏。
+        alive = true;
+        if (current == null) {
+            nextQuestion();
+        }
+    }
+
+    /** 取下一题；题库非空时 Questions.pick 保证不返回 null，空池也有兜底。 */
+    private void nextQuestion() {
+        mode = MODE_QUESTION;
+        selected = -1;
+        target = Math.max(1, gate.questionsPerRound());
+        current = Questions.pick(this, gate, used, lastKnowledge);
+        if (current == null) {
+            // 题库真的空了：画明确的诊断页 + 家长放行入口，绝不 return 留空白帧死锁。
+            android.util.Log.e("GateDiag", "QUIZ bank empty -> 画错误页，保持锁定等家长处理");
+            mode = MODE_EMPTY;
+            render();
+            return;
+        }
+        used.add(current);
+        asked++;
+        android.util.Log.i("GateDiag", "Q " + current.id + " subject=" + current.subject
+                + " answer=" + current.answer + " of " + current.options.size()
+                + " (已答对 " + correct + "/" + target + ", 第 " + asked + " 题)");
+        render();
+    }
+
+    private void render() {
+        // 2.1.3：换页先撤销上一页的自动跳转计时器。否则反馈页的 900ms 定时器
+        // 会在孩子已经进入下一题后突然再跳一次，把新题冲掉（QA 点名的头号回归风险）。
+        if (feedbackAdvance != null) {
+            root.removeCallbacks(feedbackAdvance);
+            feedbackAdvance = null;
+        }
+        // g32：每次重画先清掉上一题的控件引用。旧版 optionViews 从不 clear，
+        // 第二题起焦点链指向已 detach 的旧 View，遥控器方向键选不动，还可能越界。
+        optionViews.clear();
+        confirm = null;
+        skipUnknown = null;
+        skipNotLearned = null;
+        root.removeAllViews();
+        // g35：入口先验题。设备实测 FATAL「IndexOutOfBoundsException: Index: 1, Size: 1」
+        // 是在 render 里按 current.options 建控件时抛的；坏题（选项 < 2、answer 越界）
+        // 会让答题页每弹必崩 → 孩子点任何应用都崩一次退一次，观感就是「打开应用就退」。
+        // 这里先把它降级成题库异常页：页面明确、能求助、不崩。
+        if (mode == MODE_QUESTION || mode == MODE_EXPLAIN) {
+            if (current == null || current.options == null || current.options.size() < 2
+                    || current.answer < 0 || current.answer >= current.options.size()) {
+                android.util.Log.e("GateDiag", "QUIZ bad question id="
+                        + (current == null ? "null" : current.id)
+                        + " opts=" + (current == null || current.options == null
+                                ? -1 : current.options.size())
+                        + " ans=" + (current == null ? -1 : current.answer)
+                        + " mode=" + mode);
+                mode = MODE_EMPTY;   // 走题库异常页，页面明确、能求助，不崩
+            }
+        }
+        // g35：低频取证 —— 下次 diag 一眼看出画的是哪个分支、选项几个、答案第几个。
+        android.util.Log.i("GateDiag", "QUIZ render mode=" + mode + " opts="
+                + (current == null || current.options == null ? -1 : current.options.size()) + " ans="
+                + (current == null ? -1 : current.answer));
+        try {
+            switch (mode) {
+                case MODE_QUESTION: renderQuestion(); break;
+                case MODE_FEEDBACK: renderFeedback(); break;
+                case MODE_EXPLAIN: renderExplain(); break;
+                case MODE_RESULT: renderResult(); break;
+                case MODE_ADMIN: renderAdmin(); break;
+                case MODE_EMPTY: renderEmpty(); break;
+                default: renderPin(); break;
+            }
+        } catch (Throwable t) {
+            // g35 兜底：任何一页画崩都不能让 FATAL 冒到系统 —— 一旦 FATAL，系统杀进程，
+            // 心跳把桌面临时拉不起来，孩子看到的就是「点了应用就退」。
+            android.util.Log.e("GateDiag", "QUIZ render 崩了，转错误页", t);
+            AppCrash.record(this, "QuizActivity.render", t);
+            mode = MODE_EMPTY;
+            try {
+                root.removeAllViews();
+                renderEmpty();
+            } catch (Throwable fatal) {
+                // renderEmpty 自己也炸（资源系统已坏等）：只剩一条路——收摊关页并放掉锁定标志。
+                android.util.Log.e("GateDiag", "QUIZ renderEmpty 也崩了，finish", fatal);
+                try {
+                    gate.setQuizing(false);
+                } catch (Throwable ignored) {
+                    // 收尾路径，不能再抛
+                }
+                finish();
+            }
+        }
+    }
+
+    /** 口令过了才给看手机管理地址（地址里带口令，不能摆在首页）。 */
+    private void renderAdmin() {
+        addHeader("家长管理");
+
+        // g37：地址 + 提示 + 版本 在左列，二维码在右列；横向排布，二维码编不出就只留文字（不崩）。
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = dp(36);
+        row.setLayoutParams(rp);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView url = new TextView(this);
+        url.setText(gate.adminUrl());
+        url.setTextColor(TEXT);
+        url.setTextSize(34);
+        url.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        up.topMargin = dp(12);
+        url.setLayoutParams(up);
+        left.addView(url);
+        TextView tip = new TextView(this);
+        tip.setText("手机连同一个 WiFi，浏览器打开上面这个地址就能改规则、导题库、看记录");
+        tip.setTextColor(Design.TEXT_DIM);
+        tip.setTextSize(22);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = dp(16);
+        tip.setLayoutParams(tp);
+        left.addView(tip);
+
+        TextView ver = new TextView(this);
+        ver.setText("版本 " + BuildConfig.VERSION_NAME);
+        ver.setTextColor(Design.TEXT_DIM);
+        ver.setTextSize(20);
+        ver.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vp.topMargin = dp(10);
+        ver.setLayoutParams(vp);
+        left.addView(ver);
+
+        row.addView(left);
+
+        Bitmap qr = QrBitmap.encode(gate.adminUrl(), 360);
+        if (qr != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(qr);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setAdjustViewBounds(true);
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                    dp(360), ViewGroup.LayoutParams.WRAP_CONTENT);
+            ip.leftMargin = dp(24);
+            iv.setLayoutParams(ip);
+            row.addView(iv);
+        }
+        root.addView(row);
+
+        TextView go = option("确认键：免答题，回去看电视");
+        go.setOnClickListener(v -> {
+            released = true;
+            gate.release();
+            finish();
+        });
+        root.addView(go);
+        root.post(go::requestFocus);
+    }
+
+    /** 题库异常页：看得懂、能求助、能退出，但退出不放行（心跳会立刻补弹）。 */
+    private void renderEmpty() {
+        addHeader("题库暂时取不到题");
+        TextView big = new TextView(this);
+        big.setText("题库 " + Questions.COUNT + " 题，但按当前设置一道都抽不到\n"
+                + "请家长在「家长设置」或手机管理页把「已学到第几单元」调到 1 以上");
+        big.setTextColor(WRONG);
+        big.setTextSize(34);
+        big.setLineSpacing(dp(10), 1f);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(10);
+        big.setLayoutParams(bp);
+        root.addView(big);
+        TextView parent = option("确认键：家长口令放行");
+        parent.setOnClickListener(v -> {
+            modeBeforePin = MODE_EMPTY;
+            mode = MODE_PIN;
+            pinPick = -1;
+            pinForAdmin = false;   // g39：题库异常页进的也是「放行」口令页
+            pinError = "";
+            render();
+        });
+        root.addView(parent);
+        TextView retry = option("确认键：重新抽题");
+        retry.setOnClickListener(v -> nextQuestion());
+        root.addView(retry);
+        root.post(parent::requestFocus);
+    }
+
+    private void renderQuestion() {
+        optionViews.clear();
+        selected = -1;
+        shownAt = android.os.SystemClock.elapsedRealtime();
+        speedChecked = false;
+        // g42：选项每次打乱顺序。旧版顺序固定且默认选中第一格，孩子连点「A」就能碰对。
+        int n = current.options.size();
+        displayOrder = new int[n];
+        for (int i = 0; i < n; i++) {
+            displayOrder[i] = i;
+        }
+        java.util.Random rnd = new java.util.Random();
+        for (int i = n - 1; i > 0; i--) {
+            int j = rnd.nextInt(i + 1);
+            int t = displayOrder[i];
+            displayOrder[i] = displayOrder[j];
+            displayOrder[j] = t;
+        }
+        displayAnswer = 0;
+        for (int i = 0; i < n; i++) {
+            if (displayOrder[i] == current.answer) {
+                displayAnswer = i;
+            }
+        }
+        // g2.0：把「还差几道」和星星摆在最显眼处——1.0 只写「已答对 0/1」，孩子不知道还要多久。
+        int left = Math.max(0, target - correct);
+        addHeader("还差 " + left + " 道就能继续看　★ " + gate.stars()
+                + "　第 " + asked + " 题 · " + current.subject
+                + "　今天已看 " + gate.todayWatchedMinutes() + " 分钟");
+        // 2.2.0：加一条进度条。只写「还差 3 道」是数字，进度条是「看得见在往前走」——
+        // 对孩子来说后者才是激励，前者只是倒计时。
+        addProgress();
+        addStem(current.stem);
+
+        // g2.0：有免答券就给一个显式入口——连续答对 3 道攒下来的，孩子能自己用掉。
+        if (gate.freePasses() > 0) {
+            TextView usePass = option("用免答券直接看（剩 " + gate.freePasses() + " 张）");
+            usePass.setTextSize(22);
+            usePass.setOnClickListener(v -> {
+                if (gate.useFreePass()) {
+                    android.util.Log.i("GateDiag", "FREEPASS used -> release");
+                    released = true;
+                    gate.release();
+                    finish();
+                }
+            });
+            root.addView(usePass);
+        }
+
+        // 自适应：选项都很短就两列排，有一个长的就一行一个（遥控器在电视上看不下挤成一团的字）
+        int widest = 0;
+        for (String o : current.options) {
+            widest = Math.max(widest, o.length());
+        }
+        boolean twoColumns = widest <= 10 && current.options.size() % 2 == 0;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(10);
+        box.setLayoutParams(blp);
+        root.addView(box);
+
+        int perRow = twoColumns ? 2 : 1;
+        // g35：这里原先是 List<Integer> rowIds + 每行开头 rowIds.clear()，两列四选项时
+        //   i=2 → clear() 后只 add 了自己那一个 id → rowIds.size()==1 → rowIds.get(1)
+        //   → IndexOutOfBoundsException: Index: 1, Size: 1（设备 diag 日志逐字一致）。
+        // 答题页因此在 onCreate→nextQuestion→render 里必崩，孩子点任何应用都弹一次崩一次。
+        // 改成循环外维护"上一个兄弟 id"，永不查列表，也就不可能越界。
+        int prevId = -1;
+        for (int i = 0; i < current.options.size(); i++) {
+            if (i % perRow == 0) {
+                prevId = -1;
+                currentRow = new LinearLayout(this);
+                currentRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.topMargin = dp(6);
+                currentRow.setLayoutParams(rp);
+                box.addView(currentRow);
+            }
+            TextView t = option((char) ('A' + i) + ". " + current.options.get(displayOrder[i]));
+            if (twoColumns) {
+                LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                kp.leftMargin = dp(5);
+                kp.rightMargin = dp(5);
+                t.setLayoutParams(kp);
+            }
+            int id = View.generateViewId();
+            t.setId(id);
+            optionViews.add(t);
+            final int choice = i;
+            // 焦点即所选：方向键走到哪格，确认键就交哪格。
+            t.setOnClickListener(v -> answer(choice));
+            t.setOnFocusChangeListener((v, focused) -> {
+                v.setBackground(paint(focused ? FOCUS : CARD));
+                if (focused) {
+                    selected = choice;
+                }
+            });
+            if (prevId != -1) {
+                t.setNextFocusLeftId(prevId);
+            }
+            prevId = id;
+            currentRow.addView(t);
+        }
+        // 两列时上下左右全布好：A↔B、C↔D，A↓C、B↓D
+        if (twoColumns && optionViews.size() == 4) {
+            optionViews.get(0).setNextFocusRightId(optionViews.get(1).getId());
+            optionViews.get(1).setNextFocusLeftId(optionViews.get(0).getId());
+            optionViews.get(2).setNextFocusRightId(optionViews.get(3).getId());
+            optionViews.get(3).setNextFocusLeftId(optionViews.get(2).getId());
+            optionViews.get(0).setNextFocusDownId(optionViews.get(2).getId());
+            optionViews.get(1).setNextFocusDownId(optionViews.get(3).getId());
+            optionViews.get(2).setNextFocusUpId(optionViews.get(0).getId());
+            optionViews.get(3).setNextFocusUpId(optionViews.get(1).getId());
+        } else {
+            for (int i = 1; i < optionViews.size(); i++) {
+                optionViews.get(i).setNextFocusUpId(optionViews.get(i - 1).getId());
+                optionViews.get(i - 1).setNextFocusDownId(optionViews.get(i).getId());
+            }
+        }
+        // 2.1.3：每道题都给两个「逃生口」——孩子确实不会 / 还没学到，不该被迫瞎猜。
+        // 刻意**不**放进 optionViews / displayOrder：那两个是 A/B/C/D 的乱序与计分链，
+        // 混进去会打乱 displayAnswer、paintOptions 的下标，直接把判分改坏（QA 点名风险 3）。
+        LinearLayout skipRow = new LinearLayout(this);
+        skipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(14);
+        skipRow.setLayoutParams(slp);
+        skipUnknown = skipOption("我不会");
+        skipNotLearned = skipOption("没学过");
+        int uid = View.generateViewId();
+        int nid = View.generateViewId();
+        skipUnknown.setId(uid);
+        skipNotLearned.setId(nid);
+        skipUnknown.setOnClickListener(v -> skipAnswer(StatsStore.SKIP_UNKNOWN));
+        skipNotLearned.setOnClickListener(v -> skipAnswer(StatsStore.SKIP_NOT_LEARNED));
+        skipUnknown.setNextFocusRightId(nid);
+        skipNotLearned.setNextFocusLeftId(uid);
+        if (!optionViews.isEmpty()) {
+            TextView last = optionViews.get(optionViews.size() - 1);
+            int lastId = last.getId();
+            skipUnknown.setNextFocusUpId(lastId);
+            skipNotLearned.setNextFocusUpId(lastId);
+            last.setNextFocusDownId(uid);
+        }
+        skipRow.addView(skipUnknown);
+        skipRow.addView(skipNotLearned);
+        root.addView(skipRow);
+
+        TextView foot = small("不会就选下面两个　·　长按菜单键可家长放行");
+        root.addView(foot);
+        root.post(() -> {
+            if (!optionViews.isEmpty()) {
+                optionViews.get(0).requestFocus();
+                selected = 0;
+            }
+        });
+    }
+
+    /** 第一步：只选中，不提交。 */
+    private void select(int choice) {
+        if (current == null) return;
+        selected = choice;
+        paintOptions();
+    }
+
+    /** 第二步：在"确定"上按下去才真正交卷。 */
+    private void submit() {
+        if (selected < 0) {
+            if (confirm != null) {
+                confirm.setText("先用方向键选中一个选项");
+            }
+            return;
+        }
+        answer(selected);
+    }
+
+    private void paintOptions() {
+        if (current == null) return;
+        for (int i = 0; i < optionViews.size() && i < current.options.size(); i++) {
+            TextView t = optionViews.get(i);
+            String raw = current.options.get(i);
+            t.setText((char) ('A' + i) + ". " + raw);
+            t.setSelected(i == selected);
+            if (i == selected) {
+                t.setBackground(paint(SELECTED));
+            } else if (t.isFocused()) {
+                t.setBackground(paint(FOCUS));
+            } else {
+                t.setBackground(paint(CARD));
+            }
+        }
+        if (confirm != null) {
+            confirm.setText(selected < 0 ? "用方向键选中一个，再移到这里按确定"
+                    : "确定提交：" + (char) ('A' + selected));
+        }
+    }
+
+    /**
+     * 2.1.3：判分后的全屏反馈页。
+     *
+     * <p>三层反馈一起上，解决「正确和错误反馈不明显」：
+     * ① 64sp 超大字 + 整块配色底（3 米外一眼可见）；② 语音念「答对了 / 答错了」；
+     * ③ 系统提示音（没装中文 TTS 的电视也一定响）。
+     *
+     * <p>停留 {@link #FEEDBACK_MS} 后**自动前进**，孩子不用再按一次确认键：
+     * 答对 → 下一题（答够则结算页）；答错 / 我不会 / 没学过 → 讲解页。
+     */
+    private void renderFeedback() {
+        final boolean right = lastAnswerRight && lastSkipKind == null;
+        final boolean skip = lastSkipKind != null;
+        String title;
+        String sub;
+        int bg;
+        if (right) {
+            title = "✓ 答对了！";
+            sub = encourageOnRight();
+            bg = Design.SELECTED;
+        } else if (skip) {
+            title = StatsStore.SKIP_NOT_LEARNED.equals(lastSkipKind)
+                    ? "这题还没学过" : "不会也没关系";
+            sub = "先看一遍讲解，等学到了再答";
+            bg = Design.AMBER_BG;
+        } else {
+            title = "✗ 答错了";
+            sub = "别急，看一遍讲解就会了";
+            bg = Design.DANGER;
+        }
+        TextView big = new TextView(this);
+        big.setText(title);
+        big.setTextColor(TEXT);
+        big.setTextSize(64);
+        big.setTypeface(Typeface.DEFAULT_BOLD);
+        big.setGravity(Gravity.CENTER);
+        big.setPadding(dp(36), dp(60), dp(36), dp(60));
+        big.setBackground(Design.round(this, bg, Design.R_LG));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(60);
+        big.setLayoutParams(bp);
+        root.addView(big);
+
+        TextView line = new TextView(this);
+        line.setText(sub);
+        line.setTextColor(right ? Design.SUCCESS : Design.TEXT_DIM);
+        line.setTextSize(30);
+        line.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(28);
+        line.setLayoutParams(sp);
+        root.addView(line);
+
+        TextView left = new TextView(this);
+        left.setText("还差 " + Math.max(0, target - correct) + " 道就能继续看");
+        left.setTextColor(Design.TEXT_FAINT);
+        left.setTextSize(24);
+        left.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = dp(18);
+        left.setLayoutParams(lp2);
+        root.addView(left);
+
+        feedbackAdvance = () -> {
+            feedbackAdvance = null;
+            // 进程已结束、或期间已被别处改了画面：绝不覆盖新题
+            if (isFinishing() || mode != MODE_FEEDBACK) {
+                return;
+            }
+            if (right && correct >= target) {
+                mode = MODE_RESULT;
+                render();
+            } else if (right) {
+                // nextQuestion() 内部会 renderQuestion()，那里重置 shownAt / speedChecked，
+                // 所以下一题的「点太快」闸门会重新生效，不会被上一题的状态带过去。
+                nextQuestion();
+            } else {
+                mode = MODE_EXPLAIN;
+                render();
+            }
+        };
+        root.postDelayed(feedbackAdvance, FEEDBACK_MS);
+    }
+
+    private void renderExplain() {
+        boolean right = lastAnswerRight;
+        // 2.1.3：走「我不会 / 没学过」进来的，不能说「答错了」——它不是错。
+        String head;
+        if (lastSkipKind != null) {
+            head = StatsStore.SKIP_NOT_LEARNED.equals(lastSkipKind)
+                    ? "这题还没学到，先看一遍讲解" : "不会也没关系，看一遍讲解";
+        } else {
+            head = right ? encourageOnRight() : "答错了，看一遍讲解";
+        }
+        // 2.2.0：答对给正反馈（连对越多话越热），答错先接住情绪再讲题。
+        addHeader(head);
+        if (current != null) {
+            addStem(current.stem);
+            TextView ans = new TextView(this);
+            ans.setText("正确答案：" + current.options.get(current.answer));
+            ans.setTextColor(current.options.size() == 2 ? TEXT : RIGHT);
+            ans.setTextSize(30);
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ap.topMargin = dp(28);
+            ans.setLayoutParams(ap);
+            root.addView(ans);
+            if (!right) {
+                TextView cheer = new TextView(this);
+                cheer.setText(lastSkipKind != null
+                        ? "没学过不是错，看懂这一点就够本了。" : encourageOnWrong());
+                cheer.setTextColor(Design.SUCCESS);
+                cheer.setTextSize(26);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cp.topMargin = dp(16);
+                cheer.setLayoutParams(cp);
+                root.addView(cheer);
+            }
+            if (!nvl(current.tip).isEmpty()) {
+                TextView tip = new TextView(this);
+                tip.setText("讲解：" + current.tip);
+                tip.setTextColor(TEXT);
+                tip.setTextSize(28);
+                tip.setLineSpacing(dp(10), 1f);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tp.topMargin = dp(20);
+                tip.setLayoutParams(tp);
+                root.addView(tip);
+            }
+        }
+        String goText = right ? "确认键：下一题"
+                : (lastSkipKind != null ? "确认键：看完了，换一道" : "确认键：弄懂了，再做一道同类型的");
+        TextView go = option(goText);
+        go.setOnClickListener(v -> {
+            if (correct >= target) {
+                mode = MODE_RESULT;
+                render();
+            } else {
+                nextQuestion();
+            }
+        });
+        root.addView(go);
+        root.post(go::requestFocus);
+    }
+
+    private void renderResult() {
+        boolean ok = correct >= target;
+        addHeader("一共做了 " + asked + " 题，答对 " + correct + " 题（要求答对 " + target + " 题）");
+        TextView big = new TextView(this);
+        big.setText(ok ? "答够了，可以继续看" : "还差 " + (target - correct) + " 题");
+        if (!ok) {
+            // 2.2.0：差几道的时候不要只剩一个冷数字，给一句「就快到了」。
+            TextView soon = new TextView(this);
+            soon.setText(correct > 0 ? "已经对了 " + correct + " 道，就差一点。" : "先弄懂一道，就开张了。");
+            soon.setTextColor(Design.TEXT_DIM);
+            soon.setTextSize(26);
+            soon.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sp2.topMargin = dp(14);
+            soon.setLayoutParams(sp2);
+            root.addView(soon);
+        }
+        big.setTextColor(ok ? RIGHT : WRONG);
+        big.setTextSize(44);
+        big.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(40);
+        big.setLayoutParams(bp);
+        root.addView(big);
+        TextView go = option(ok ? "确认键：回去看电视" : "确认键：接着答");
+        go.setOnClickListener(v -> {
+            if (ok) {
+                android.util.Log.i("GateDiag", "QUIZ passed " + correct + "/" + target
+                        + " after " + asked + " questions -> release");
+                released = true;
+                gate.release();
+                finish();
+            } else {
+                nextQuestion();
+            }
+        });
+        root.addView(go);
+        root.post(go::requestFocus);
+    }
+
+    private void renderPin() {
+        addHeader(pinForAdmin ? "家长管理 · 请输入口令" : "家长放行");
+        // 2.1.4：只显示当前时间（24 小时制），不显示算法、算式、例题或答案。
+        // 规则在装机交付卡里给家长；孩子站在电视前只看到一行时间。
+        TextView clock = new TextView(this);
+        clock.setTextColor(TEXT);
+        clock.setTextSize(34);
+        clock.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(18);
+        clock.setLayoutParams(clp);
+        root.addView(clock);
+        PinClock.attach(clock);
+        if (gate.pinLocked()) {
+            TextView lock = new TextView(this);
+            lock.setText("输错太多，已锁定，" + gate.pinLockSecondsLeft() + " 秒后再试");
+            lock.setTextColor(WRONG);
+            lock.setTextSize(30);
+            lock.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(30);
+            lock.setLayoutParams(lp);
+            root.addView(lock);
+            TextView back = option("返回");
+            back.setOnClickListener(v -> {
+                pinForAdmin = false;
+                pinError = "";
+                mode = modeBeforePin;
+                render();
+            });
+            root.addView(back);
+            root.post(back::requestFocus);
+            return;
+        }
+
+        // g39：屏上失败提示（剩余次数）。口令一步化之后每次点错都要有反馈，否则家长
+        // 不知道是没反应还是输错了。文案口径与 RestActivity.submitPin() 一致。
+        if (!pinError.isEmpty()) {
+            TextView err = new TextView(this);
+            err.setText(pinError);
+            err.setTextColor(WRONG);
+            err.setTextSize(26);
+            err.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ep.topMargin = dp(18);
+            err.setLayoutParams(ep);
+            root.addView(err);
+        }
+
+        // g37：九宫格（3×3）+ 第四行居中 0，与 RestActivity.askParentPin 布局一致。
+        // 旧版是「两行五个」（g36 QA 指出的最后一处遗留），用户明确不喜欢。
+        String[][] digitRows = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}};
+        pinViews.clear();
+        List<List<TextView>> built = new ArrayList<>();
+        for (int r = 0; r < digitRows.length; r++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(12);
+            line.setLayoutParams(lp);
+            List<TextView> rowList = new ArrayList<>();
+            for (String k : digitRows[r]) {
+                TextView t = option(k);
+                LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                kp.leftMargin = dp(5);
+                kp.rightMargin = dp(5);
+                t.setLayoutParams(kp);
+                t.setGravity(Gravity.CENTER);
+                t.setId(View.generateViewId());
+                final int digit = Integer.parseInt(k);
+                // g39：点一个数字 = 一次校验放行，不再有「选数字 → 再按确定」两步。
+                t.setOnClickListener(v -> submitPin(digit));
+                line.addView(t);
+                pinViews.add(t);
+                rowList.add(t);
+            }
+            built.add(rowList);
+            root.addView(line);
+        }
+
+        // 第四行：0 居中（左右各一个权重 1 占位 View）
+        LinearLayout zeroRow = new LinearLayout(this);
+        zeroRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams zp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        zp.topMargin = dp(12);
+        zeroRow.setLayoutParams(zp);
+        zeroRow.addView(new View(this),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView zero = option("0");
+        // g38：旧版漏了 setId，zero.getId() 返回 View.NO_ID(-1)，
+        // 于是「7/8/9 → 0 → 确定」整段焦点链失效，遥控器按「下」走不到确定。
+        zero.setId(View.generateViewId());
+        final int zeroDigit = 0;
+        // g39：与 1-9 一致，点一下即校验。
+        zero.setOnClickListener(v -> submitPin(zeroDigit));
+        zeroRow.addView(zero,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // g38：0 也纳入 pinViews，paintPin() 才能高亮它。
+        pinViews.add(zero);
+        zeroRow.addView(new View(this),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(zeroRow);
+
+        // g39：这里原来是「确定提交」按钮——家长选完数字还得再按一次确定，成功后进的是
+        // 管理页而不是放行，正是真机反馈「选了退不出来」的根因。现在数字格点一下即校验
+        // 放行（submitPin），此位置改为「家长管理」独立入口：仍要先输对口令才显示带 token
+        // 的地址/二维码，不绕过鉴权。复用 confirm/confirmId，焦点链 0 → 本按钮 → 返回
+        // 保持 g38 的 F3 修复不变。pinForAdmin 已置位时本按钮反向切回放行态，防止卡住。
+        confirm = option(pinForAdmin ? "返回：点数字即放行" : "家长管理（地址 / 二维码，需口令）");
+        confirmId = View.generateViewId();
+        confirm.setId(confirmId);
+        confirm.setOnClickListener(v -> {
+            pinForAdmin = !pinForAdmin;
+            pinPick = -1;
+            pinError = "";
+            render();
+        });
+        root.addView(confirm);
+
+        TextView back = option("返回答题");
+        int backId = View.generateViewId();
+        back.setId(backId);
+        back.setOnClickListener(v -> {
+            pinForAdmin = false;
+            pinError = "";
+            mode = modeBeforePin;
+            render();
+        });
+        root.addView(back);
+
+        // g32/g37：方向键必须走全所有格。九宫格三行 + 居中 0，逐行左右接、行间上下接，
+        // 最底行（0）向下接「家长管理」入口按钮，入口/返回互相接。
+        for (int r = 0; r < built.size(); r++) {
+            List<TextView> row = built.get(r);
+            for (int i = 0; i < row.size(); i++) {
+                if (i > 0) {
+                    row.get(i).setNextFocusLeftId(row.get(i - 1).getId());
+                    row.get(i - 1).setNextFocusRightId(row.get(i).getId());
+                }
+                TextView below = (r < built.size() - 1) ? built.get(r + 1).get(i) : zero;
+                row.get(i).setNextFocusDownId(below.getId());
+            }
+            if (r > 0) {
+                List<TextView> above = built.get(r - 1);
+                for (int i = 0; i < above.size(); i++) {
+                    above.get(i).setNextFocusDownId(row.get(i).getId());
+                }
+            }
+        }
+        // 0 向上接中间格（8），向下接「家长管理」入口按钮
+        zero.setNextFocusUpId(built.get(2).get(1).getId());
+        zero.setNextFocusDownId(confirmId);
+        confirm.setNextFocusUpId(zero.getId());
+        confirm.setNextFocusDownId(backId);
+        back.setNextFocusUpId(confirmId);
+        root.post(() -> {
+            if (!pinViews.isEmpty()) {
+                pinViews.get(0).requestFocus();
+            }
+        });
+        paintPin();
+    }
+
+    /**
+     * g39：九宫格点一个数字 = 一次校验（与 RestActivity.onPinKey / ParentSettingsActivity
+     * 口令屏一致），不再有第二步屏幕「确定」。
+     *
+     * <p>pinForAdmin=false（默认，从菜单键 / 题库异常页进口令页）：口令对 →
+     * clearPinFails + release + released=true + finish()，直接放行回原应用，
+     * 绝不进 MODE_ADMIN —— 这是「家长放行选了退不出来」的根治点。
+     *
+     * <p>pinForAdmin=true（家长先点了「家长管理」入口）：口令对才进 MODE_ADMIN 看
+     * 地址 / 二维码，仍要过口令，不把带长期 token 的地址暴露给「点一个数字」。
+     *
+     * <p>失败一律 notePinFail() + 屏上剩余次数，复用 GateState 的 5 次锁定限流。
+     */
+    private void submitPin(int digit) {
+        if (gate.pinLocked()) {
+            // 命中锁定：render() 会走 renderPin 的锁定分支（带倒计时），不再往下校验。
+            render();
+            return;
+        }
+        boolean matched;
+        try {
+            matched = gate.pinMatches(String.valueOf(digit));
+        } catch (RuntimeException e) {
+            AppCrash.record(this, "QuizActivity.submitPin", e);
+            matched = false;
+        }
+        if (matched) {
+            gate.clearPinFails();
+            pinError = "";
+            if (pinForAdmin) {
+                android.util.Log.i("GateDiag", "QUIZ pin ok -> 家长管理页（地址/二维码）");
+                pinForAdmin = false;
+                gate.refreshAdminUrl();
+                mode = MODE_ADMIN;
+                render();
+            } else {
+                android.util.Log.i("GateDiag", "QUIZ pin ok -> 家长放行，选免打扰");
+                // released 必须先于 finish()：onPause 靠它决定要不要挂 quizScreenClosed
+                // 补弹标志；漏了会在 2 秒内被心跳重新弹回题目，家长以为「没放行」。
+                released = true;
+                gate.release();
+                // g44：放行前先让家长选免打扰时长（选完才 finish）。
+                PauseChooser.show(this, root, gate, this::finish);
+            }
+            return;
+        }
+        gate.notePinFail();
+        pinPick = -1;
+        int left = gate.pinFailsLeft();
+        android.util.Log.i("GateDiag", "QUIZ pin reject digit=" + digit + " left=" + left);
+        // 2.1.4：真实规则是 PIN_FAIL_CAP=1、锁定 = watchMinutes 分钟。
+        // 旧文案「连错 5 次，已锁定，请稍后再试」次数和时长都是错的，家长被锁后看着假提示更懵。
+        pinError = gate.pinLocked()
+                ? ("口令不对，已锁定 " + gate.pinLockMinutes() + " 分钟")
+                : "口令不对，还能再试 " + left + " 次";
+        render();
+    }
+
+    /** g38 F3 修复保留：按格子上「真实数字」比较，0 已纳入 pinViews。
+     *  一步校验后 pinPick 恒为 -1（不再有选中态），这里只负责把焦点 / 卡片底色刷对，
+     *  不再改 confirm 按钮的文案（那个按钮已是「家长管理」入口）。 */
+    private void paintPin() {
+        for (TextView t : pinViews) {
+            int digit = -1;
+            try {
+                digit = Integer.parseInt(t.getText().toString().trim());
+            } catch (NumberFormatException ignored) {
+            }
+            boolean picked = (digit == pinPick);
+            t.setSelected(picked);
+            t.setBackground(paint(picked ? SELECTED : (t.isFocused() ? FOCUS : CARD)));
+        }
+    }
+
+    private void answer(int choice) {
+        // g32：防重复提交。旧版一次确认可能同时走 dispatchKeyEvent 和 OnClick，
+        // 而且从讲解页 BACK 回上一题还能再答一次，correct 会被灌水。
+        if (mode != MODE_QUESTION || current == null) {
+            return;
+        }
+        // g42：防「快速连点试错」——每题第一次提交若离出现不到 1.2 秒，直接忽略（不判对错），
+        // 让孩子必须真的看一眼。只判一次：之后正常提交，避免一直连点反而卡死。
+        if (!speedChecked) {
+            speedChecked = true;
+            long elapsed = android.os.SystemClock.elapsedRealtime() - shownAt;
+            if (elapsed < minAnswerMs()) {
+                android.util.Log.i("GateDiag", "QUIZ too fast " + elapsed + "ms < "
+                        + minAnswerMs() + "ms, ignored");
+                selected = -1;
+                return;
+            }
+        }
+        lastAnswerRight = choice == displayAnswer;
+        lastSkipKind = null;
+        gate.noteAnswer(current.knowledge, current.subject, lastAnswerRight);
+        if (lastAnswerRight) {
+            correct++;
+            wrongStreak = 0;
+            rightStreak++;
+            if (rightStreak % 3 == 0) {
+                gate.addFreePass();   // g2.0：连续答对 3 道，奖励一张免答券（口径不变）
+            }
+            lastKnowledge = null;
+        } else {
+            // 答错不放过：讲一遍，然后追加一道同知识点的题，直到答够 target 道。
+            wrongStreak++;
+            rightStreak = 0;
+            // g32：extraCap 原来只是个没人用的字段，同知识点只有一道题时会无限重复。
+            // 超过上限就清掉知识点回常规池，保证永远有下一题、永远能往下走。
+            int cap = gate.extraCap();
+            lastKnowledge = (cap > 0 && wrongStreak > cap) ? null : current.knowledge;
+        }
+        // 2.1.3：先给「全屏大字 + 语音/提示音」反馈，再由反馈页自动决定去向：
+        //   答对 -> 直接下一题（答够则结算页），答错 -> 讲解页。
+        // 不再让答对也停在讲解页等第二次确认——用户要的就是「答对了，直接到下一题」。
+        if (feedback != null) {
+            feedback.play(lastAnswerRight, lastAnswerRight ? "答对了" : "答错了");
+        }
+        android.util.Log.i("GateDiag", "QUIZ answer right=" + lastAnswerRight
+                + " skip=none -> feedback");
+        mode = MODE_FEEDBACK;
+        render();
+    }
+
+    /**
+     * 2.1.3：「我不会 / 没学过」单独记一本账，不算答错、不改连对连错、不写薄弱点。
+     *
+     * <p>为什么不复用 {@code gate.noteAnswer(..., false)}：那是二值的「答错」入口，
+     * 一旦复用就会把「这题还没学」记成「孩子做错了」，正确率被拉低、薄弱点被凭空造出来、
+     * 周报跟着一起错（QA 点名风险 2）。这两个按钮的意义恰恰是**区分**于答错。
+     * 它也不给 correct 计数，所以点它不能当作绕过答题的捷径：仍要答够 target 道才放行。
+     */
+    private void skipAnswer(String kind) {
+        if (mode != MODE_QUESTION || current == null) {
+            return;
+        }
+        // 与普通作答共用同一道「点太快」闸门：防止孩子连点把题全跳过去
+        if (!speedChecked) {
+            speedChecked = true;
+            long elapsed = android.os.SystemClock.elapsedRealtime() - shownAt;
+            if (elapsed < minAnswerMs()) {
+                android.util.Log.i("GateDiag", "QUIZ skip too fast " + elapsed + "ms, ignored");
+                selected = -1;
+                return;
+            }
+        }
+        StatsStore.noteSkip(this, kind);
+        lastAnswerRight = false;
+        lastSkipKind = kind;
+        // 「没学过 / 不会」之后别再追加同知识点的题：孩子已经说了这块没学到，
+        // 继续抽同类题只会原地卡住。回常规池换一道，讲解页那句「换一道」才名副其实。
+        lastKnowledge = null;
+        if (feedback != null) {
+            feedback.skip();   // 轻提示一声，不念「答错了」——它不是错
+        }
+        android.util.Log.i("GateDiag", "QUIZ answer right=false skip=" + kind + " -> feedback");
+        mode = MODE_FEEDBACK;
+        render();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean confirmKey = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER;
+        if (event.getAction() == KeyEvent.ACTION_UP && confirmKey) {
+            if (mode == MODE_FEEDBACK) {
+                // 反馈页自动跳转期间吞掉确认键：防止连点把刚出的下一题也顺手交出去。
+                return true;
+            }
+            // 出题页上，确认键 = 交当前焦点所在的选项（焦点即所选，遥控器最省事）
+            if (mode == MODE_QUESTION) {
+                View f = getCurrentFocus();
+                // 2.1.3：焦点在「我不会 / 没学过」上时**绝不拦截**，让它们的 OnClick 生效。
+                // 否则这里先吃掉确认键走 answer(selected)，孩子点「我不会」却提交了
+                // 当前选中的 A/B/C/D —— 两个新选项会变成陷阱（QA 点名风险 3）。
+                boolean onSkip = f != null && (f == skipUnknown || f == skipNotLearned);
+                if (!onSkip && selected >= 0) {
+                    answer(selected);
+                    return true;
+                }
+            }
+        }
+        if (key == KeyEvent.KEYCODE_BACK) {
+            // g32：讲解/结算页一律吞掉 BACK，防止退回已答过的同一题重复计分。
+            // g39：口令页与家长管理页必须能退——用户真机反馈的「家长放行选了退不出来」
+            // 就是卡在家长页；MODE_ADMIN 的返回键原先被吞，这里一并放通，退回进入前的画面。
+            // 管理页想直接放行仍走页内「确认键：免答题，回去看电视」。
+            if (event.getAction() == KeyEvent.ACTION_UP
+                    && (mode == MODE_PIN || mode == MODE_ADMIN)) {
+                pinForAdmin = false;
+                pinError = "";
+                mode = modeBeforePin;
+                render();
+            }
+            return true;
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && event.getAction() == KeyEvent.ACTION_UP) {
+            if (mode != MODE_PIN) {
+                modeBeforePin = mode;
+                mode = MODE_PIN;
+                pinPick = -1;
+                // g39：菜单键进的是「放行」口令页，必须清掉上一次可能残留的管理态，
+                // 否则单选数字会被 pinForAdmin=true 带进管理页，违背「点数字=放行」。
+                pinForAdmin = false;
+                pinError = "";
+                render();
+            }
+            return true;
+        }
+        // g44：只吞「媒体键」。g41 曾无条件 return true，导致 ViewRootImpl 认为已处理、
+        // 不再做焦点搜索，答题页/口令页方向键完全走不动（用户实测「禁按键把答题界面也禁止了」）。
+        // 方向键在窗口内由视图树消费，本来就不会透给下面那个 App；会漏出去的是 MediaSession 媒体键。
+        if (isMediaKey(event.getKeyCode())) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** g44：媒体键会被 MediaSession 送给下面的播放器（快进/暂停），必须吞掉；
+     *  方向键/确认键不能吞，否则 ViewRootImpl 跳过焦点搜索，页面就「点不动」了。 */
+    private static boolean isMediaKey(int k) {
+        return k == KeyEvent.KEYCODE_MEDIA_PLAY
+                || k == KeyEvent.KEYCODE_MEDIA_PAUSE
+                || k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || k == KeyEvent.KEYCODE_MEDIA_STOP
+                || k == KeyEvent.KEYCODE_MEDIA_NEXT
+                || k == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                || k == KeyEvent.KEYCODE_MEDIA_REWIND
+                || k == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+                || k == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD;
+    }
+
+
+    @Override
+    protected void onDestroy() {
+        // 2.1.3：反馈页的自动跳转不能跨 Activity 销毁继续跑（会 render 到已死的 View 树）。
+        if (feedbackAdvance != null && root != null) {
+            root.removeCallbacks(feedbackAdvance);
+            feedbackAdvance = null;
+        }
+        if (feedback != null) {
+            feedback.release();   // shutdown TTS / ToneGenerator
+            feedback = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        alive = false;   // 不在前台就允许闸门重新拉起，否则自愈锁会失效
+        gate.setQuizing(false);
+        if (!released) {
+            gate.quizScreenClosed();   // 挂"未答完"标志，心跳 2 秒内补弹
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        alive = true;
+        gate.setQuizing(true);
+    }
+
+    @Override
+    public void finish() {
+        // g37：答题结束（答对 / 家长免答 / 题库异常）后回到孩子刚才看的应用，
+        // 而不是退回我们的桌面。所有 finish() 调用（renderEmpty 崩溃兜底、管理页、结算页）统一走这里。
+        try {
+            GateState.get(this).resumePreviousApp(this);
+        } catch (Throwable ignored) {
+            // 回访失败也不能阻断关页流程
+        }
+        super.finish();
+    }
+
+    private TextView option(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(TEXT);
+        t.setTextSize(30);
+        t.setPadding(dp(20), dp(16), dp(20), dp(16));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackground(paint(CARD));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(10);
+        t.setLayoutParams(p);
+        t.setOnFocusChangeListener((v, focused) -> {
+            boolean picked = v.isSelected();
+            int color = picked ? SELECTED : (focused ? FOCUS : CARD);
+            v.setBackground(paint(color));
+        });
+        return t;
+    }
+
+    /**
+     * 2.1.3：「我不会 / 没学过」按钮。刻意比 A/B/C/D 低调（小字号、次级底色），
+     * 但同样是遥控器可聚焦的控件；不进 optionViews，也就不参与乱序与判分。
+     */
+    private TextView skipOption(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Design.TEXT_DIM);
+        t.setTextSize(24);
+        t.setPadding(dp(20), dp(12), dp(20), dp(12));
+        t.setGravity(Gravity.CENTER);
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackground(paint(Design.SURFACE_2));
+        t.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(paint(focused ? FOCUS : Design.SURFACE_2)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p.leftMargin = dp(6);
+        p.rightMargin = dp(6);
+        t.setLayoutParams(p);
+        return t;
+    }
+
+    /**
+     * 2.2.0：答题进度条（已答对 / 要求答对）。
+     * 用两个 weight 块拼，不用 ProgressBar——系统 ProgressBar 在 TV 上会被主题染成灰色细线，
+     * 还不如自己画一条。
+     */
+    private void addProgress() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackground(Design.round(this, Design.SURFACE_2, 5));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        lp.topMargin = dp(10);
+        bar.setLayoutParams(lp);
+        int done = Math.max(0, Math.min(correct, target));
+        if (done > 0) {
+            View filled = new View(this);
+            filled.setBackground(Design.round(this, Design.SUCCESS, 5));
+            bar.addView(filled, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, done));
+        }
+        if (target - done > 0) {
+            View rest = new View(this);
+            bar.addView(rest, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, target - done));
+        }
+        root.addView(bar);
+    }
+
+    /**
+     * 2.2.0：答错时的一句话。用户要求「答错加一句鼓励，从让孩子怕改成让孩子愿意答」。
+     *
+     * <p>三条纪律：
+     * <ol>
+     *   <li>不评价孩子（「你怎么又错了」），只描述题目（「这道是易错题」）；</li>
+     *   <li>不承诺虚假的容易（「很简单」），否则答不出会更挫败；</li>
+     *   <li>按答错次数轮换，同一句话连出三次就成了嘲讽。</li>
+     * </ol>
+     */
+    private String encourageOnWrong() {
+        String[] lines = {
+                "错一次不要紧，弄懂了就是赚到。",
+                "这道本来就容易错，记住它就不亏。",
+                "看一遍讲解，下一道同类型的你就能拿下。",
+                "错题是最好的复习题，慢慢来。",
+        };
+        return lines[Math.abs(wrongStreak) % lines.length];
+    }
+
+    /** 答对时的表扬：连对越多，话越热。 */
+    private String encourageOnRight() {
+        if (rightStreak >= 3) {
+            return "连对 " + rightStreak + " 道，稳。";
+        }
+        if (rightStreak == 2) {
+            return "又对了，状态不错。";
+        }
+        return "答对了。";
+    }
+
+    private void addHeader(String text) {
+        TextView h = new TextView(this);
+        h.setText(text);
+        h.setTextColor(Design.TEXT_DIM);
+        h.setTextSize(24);
+        root.addView(h);
+    }
+
+    private void addStem(String text) {
+        TextView s = new TextView(this);
+        s.setText(text);
+        s.setTextColor(TEXT);
+        s.setTextSize(46);
+        s.setTypeface(Typeface.DEFAULT_BOLD);
+        s.setLineSpacing(dp(10), 1f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(20);
+        s.setLayoutParams(p);
+        root.addView(s);
+    }
+
+    private TextView small(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Design.TEXT_FAINT);
+        t.setTextSize(20);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(18);
+        t.setLayoutParams(p);
+        return t;
+    }
+
+    private GradientDrawable paint(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(14));
+        return d;
+    }
+
+    private static String nvl(String s) {
+        return s == null ? "" : s;
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}
