@@ -1,0 +1,4 @@
+# 动手前就已是停用状态，不是我们关的 —— 还原时千万不要 pm enable
+# 来源：outputs/小米电视S55-Phase0执行与还原单.md 第四节
+com.duokan.airkan.tvbox
+com.xiaomi.mitv.remotecontroller.service

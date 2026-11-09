@@ -1,0 +1,24 @@
+{
+  "created": "2026-11-04T09:11:54+0800",
+  "home": "com.mitv.tvhome/.MainActivityUserMode",
+  "host": "192.168.1.185",
+  "list": "/Users/yxy/Documents/QwenWorkCN/2026-11-03/mw0o23fdj0sl840d/ref2/cleanyourtv-main/work/mftr0/batch1.txt",
+  "packages": {
+    "com.duokan.videodaily": "enabled",
+    "com.mitv.shoplugin": "enabled",
+    "com.mitv.tvhome": "enabled",
+    "com.miui.hybrid.tv": "enabled",
+    "com.miui.tv.analytics": "enabled",
+    "com.xiaomi.gamecenter.sdk.service.mibox": "enabled",
+    "com.xiaomi.mitv.shop": "enabled",
+    "com.xiaomi.mitv.tvpush.tvpushservice": "enabled",
+    "com.xiaomi.tvqs": "enabled",
+    "com.xm.webcontent": "enabled"
+  },
+  "settings": {
+    "animator_duration_scale": "0.5",
+    "transition_animation_scale": "1.0",
+    "window_animation_scale": "1.0"
+  },
+  "version": 1
+}

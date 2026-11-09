@@ -1,0 +1,23 @@
+{
+  "created": "2026-11-04T09:12:44+0800",
+  "home": "com.mitv.tvhome/.MainActivityUserMode",
+  "host": "192.168.1.185",
+  "list": "/Users/yxy/Documents/QwenWorkCN/2026-11-03/mw0o23fdj0sl840d/ref2/cleanyourtv-main/work/mftr0/batch2.txt",
+  "packages": {
+    "com.mitv.gallery": "enabled",
+    "com.mitv.tvhome": "enabled",
+    "com.xiaomi.mitv.calendar": "enabled",
+    "com.xiaomi.mitv.health": "enabled",
+    "com.xiaomi.mitv.healthdiagnosis": "enabled",
+    "com.xiaomi.mitv.karaoke.service": "enabled",
+    "com.xiaomi.screenrecorder": "enabled",
+    "com.xiaomi.tv.gallery": "enabled",
+    "com.xiaomi.tweather": "enabled"
+  },
+  "settings": {
+    "animator_duration_scale": "0.5",
+    "transition_animation_scale": "1.0",
+    "window_animation_scale": "1.0"
+  },
+  "version": 1
+}

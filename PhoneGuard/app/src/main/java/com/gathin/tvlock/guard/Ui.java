@@ -1,0 +1,221 @@
+package com.gathin.tvlock.guard;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * 卡通风格设计系统（集中配色与圆角控件）。
+ *
+ * <p>设计取向：浅色、明亮、圆润、友好 —— 给孩子看也不刺眼，给家长看也清楚。
+ * 之前主界面是商务蓝灰、悬浮/答题页是深色，三套风格割裂、零圆角、字号杂乱；
+ * 这里把所有颜色与圆角收口到一套 token，所有界面统一调用，避免再出现「每个框都不一样」。</p>
+ */
+public final class Ui {
+
+    // ── 卡通柔和配色（浅色明亮）──
+    public static final int BG        = Color.parseColor("#EAF3FF"); // 浅天蓝背景
+    public static final int CARD      = Color.parseColor("#FFFFFF"); // 卡片白
+    public static final int INK       = Color.parseColor("#3A4A66"); // 主文字 柔墨蓝
+    public static final int SUB       = Color.parseColor("#8C9AB5"); // 次文字
+    public static final int PRIMARY   = Color.parseColor("#54A0FF"); // 主色 卡通蓝
+    public static final int PRIMARY_DK= Color.parseColor("#3B86E0"); // 主色按下/深蓝字
+    public static final int SOFT      = Color.parseColor("#E8F1FF"); // 浅蓝底（未选中）
+    public static final int SOFT_LINE = Color.parseColor("#D9E6FB"); // 浅蓝描边
+    public static final int GREEN     = Color.parseColor("#4FD1A0"); // 答对 柔绿
+    public static final int RED       = Color.parseColor("#FF8F9C"); // 答错 柔红
+    public static final int YELLOW    = Color.parseColor("#FFD66B"); // 高亮黄
+    public static final int ORANGE    = Color.parseColor("#FFB15C"); // 橙
+    public static final int GOOD_TXT  = Color.parseColor("#2E9E78"); // 状态成功文字
+    public static final int BAD_TXT   = Color.parseColor("#E26A78"); // 状态警示文字
+
+    /** 默认圆角（dp）。 */
+    public static final int R = 18;
+
+    private Ui() {
+    }
+
+    public static int dp(Context ctx, int v) {
+        return (int) (v * ctx.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** 圆角纯色背景。 */
+    public static GradientDrawable round(int fill, int radiusDp, Context ctx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(ctx, radiusDp));
+        return g;
+    }
+
+    /** 圆角 + 描边背景。 */
+    public static GradientDrawable roundStroke(int fill, int stroke, int wDp, int radiusDp,
+                                              Context ctx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(ctx, radiusDp));
+        g.setStroke(dp(ctx, wDp), stroke);
+        return g;
+    }
+
+    /** 竖直渐变背景（卡通天空感），用于悬浮/全屏页。 */
+    public static GradientDrawable sky(Context ctx) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#EAF3FF"), Color.parseColor("#D3E6FF")});
+        return g;
+    }
+
+    /** 白底圆角卡片，带浅描边 + 轻投影（仅普通窗口生效），默认下边距 14dp。 */
+    public static LinearLayout card(Context ctx) {
+        LinearLayout c = new LinearLayout(ctx);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackgroundColor(CARD);
+        c.setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14));
+        c.setBackground(roundStroke(CARD, SOFT_LINE, 1, R, ctx));
+        try {
+            c.setElevation(dp(ctx, 3));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(ctx, 14);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    /** 主按钮：实心卡通蓝、白字、大圆角、足够高。 */
+    public static Button primary(Context ctx, String text, View.OnClickListener l) {
+        Button b = new Button(ctx);
+        b.setText(text);
+        b.setTextSize(16);
+        b.setAllCaps(false);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.WHITE);
+        b.setBackground(round(PRIMARY, R, ctx));
+        b.setMinHeight(dp(ctx, 52));
+        b.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 10);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** 次按钮：浅蓝底、蓝字。 */
+    public static Button ghost(Context ctx, String text, View.OnClickListener l) {
+        Button b = new Button(ctx);
+        b.setText(text);
+        b.setTextSize(15);
+        b.setAllCaps(false);
+        b.setTextColor(PRIMARY_DK);
+        b.setBackground(round(SOFT, R, ctx));
+        b.setMinHeight(dp(ctx, 48));
+        b.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 10);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** 分组小标题（胶囊蓝字）。 */
+    public static TextView header(Context ctx, String s) {
+        TextView t = new TextView(ctx);
+        t.setText(s);
+        t.setTextSize(15);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(PRIMARY_DK);
+        t.setPadding(0, dp(ctx, 6), 0, dp(ctx, 8));
+        return t;
+    }
+
+    /** 大标题。 */
+    public static TextView title(Context ctx, String s) {
+        TextView t = new TextView(ctx);
+        t.setText(s);
+        t.setTextSize(24);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(INK);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        return t;
+    }
+
+    /** 说明 / 次要文字。 */
+    public static TextView note(Context ctx, String s) {
+        TextView t = new TextView(ctx);
+        t.setText(s);
+        t.setTextSize(13);
+        t.setTextColor(SUB);
+        t.setLineSpacing(dp(ctx, 3), 1f);
+        return t;
+    }
+
+    /** 圆角输入框。 */
+    public static EditText edit(Context ctx, String hint, String val, int inputType) {
+        EditText e = new EditText(ctx);
+        e.setHint(hint);
+        if (val != null) {
+            e.setText(val);
+        }
+        e.setTextSize(16);
+        e.setTextColor(INK);
+        e.setSingleLine(true);
+        if (inputType != 0) {
+            e.setInputType(inputType);
+        }
+        e.setBackground(roundStroke(SOFT, SOFT_LINE, 1, 14, ctx));
+        e.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 6);
+        e.setLayoutParams(lp);
+        return e;
+    }
+
+    /** 选中 / 未选中胶囊（科目、年级、设备按钮共用）。 */
+    public static Button chip(Context ctx, String text, boolean selected, View.OnClickListener l) {
+        Button b = new Button(ctx);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setTextColor(selected ? Color.WHITE : PRIMARY_DK);
+        b.setBackground(round(selected ? PRIMARY : SOFT, 14, ctx));
+        b.setPadding(dp(ctx, 4), 0, dp(ctx, 4), 0);
+        b.setMinHeight(dp(ctx, 42));
+        if (l != null) {
+            b.setOnClickListener(l);
+        }
+        return b;
+    }
+
+    /** 答题选项大按钮（白底圆角，文字深色；颜色可被调用方动态改）。 */
+    public static Button option(Context ctx, String text, View.OnClickListener l) {
+        Button b = new Button(ctx);
+        b.setText(text);
+        b.setTextSize(20);
+        b.setAllCaps(false);
+        b.setTextColor(INK);
+        b.setBackground(round(CARD, 16, ctx));
+        b.setMinHeight(dp(ctx, 0));
+        b.setPadding(dp(ctx, 12), dp(ctx, 14), dp(ctx, 12), dp(ctx, 14));
+        if (l != null) {
+            b.setOnClickListener(l);
+        }
+        return b;
+    }
+
+    public static final int INPUT_NUMBER = InputType.TYPE_CLASS_NUMBER;
+    public static final int INPUT_NUMBER_PW =
+            InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    public static final int INPUT_TEXT_PW =
+            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+}

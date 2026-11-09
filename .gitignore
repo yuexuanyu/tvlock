@@ -1,0 +1,20 @@
+# ── 构建产物 ──
+**/build/
+**/.gradle/
+**/.idea/
+*.iml
+local.properties
+**/__pycache__/
+*.pyc
+*.class
+
+# ── 运行日志与临时 ──
+logs/
+restore/state/
+*.log
+
+# ── 中间 APK（成品交付包在 _delivery/，已入库）──
+apk/
+
+# ── macOS ──
+.DS_Store

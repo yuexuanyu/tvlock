@@ -1,0 +1,283 @@
+package com.gathin.tvlock.guard;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.Charset;
+
+/**
+ * 账号级统一配置同步。
+ *
+ * <h2>为什么要这个</h2>
+ * 家长在电视、手机网页、手机 App 上改规则，应该是一份配置、处处生效。
+ * 服务端 `account_config` 表存的就是这份配置，电视通过命令队列拿，
+ * 手机通过 {@code /api/v1/config} 直接读写。
+ *
+ * <h2>认证</h2>
+ * 手机端没有 Cookie，用登录返回的会话 token 放在 {@code X-Account-Token} 头里。
+ *
+ * <h2>同步方向</h2>
+ * <ul>
+ *   <li>启动时 {@link #pull}：把服务端配置拉下来覆盖本地（服务端为准）</li>
+ *   <li>家长保存规则时 {@link #push}：本地改动写回服务端，服务端再推给电视</li>
+ * </ul>
+ */
+public final class ConfigSync {
+
+    private static final String TAG = "ConfigSync";
+    private static final String PREFS = "guard";
+    private static final String KEY_TOKEN = "account_token";
+    private static final String KEY_USER = "account_user";
+    private static final String KEY_LAST = "config_last_sync";
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static final int TIMEOUT = 12000;
+
+    private ConfigSync() {
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static String token(Context ctx) {
+        return prefs(ctx).getString(KEY_TOKEN, "");
+    }
+
+    public static String user(Context ctx) {
+        return prefs(ctx).getString(KEY_USER, "");
+    }
+
+    public static boolean loggedIn(Context ctx) {
+        return token(ctx).length() > 0;
+    }
+
+    public static String lastSync(Context ctx) {
+        return prefs(ctx).getString(KEY_LAST, "尚未同步");
+    }
+
+    public static void logout(Context ctx) {
+        prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER).apply();
+    }
+
+    static String serverBase(Context ctx) {
+        return base(ctx);
+    }
+
+    private static String base(Context ctx) {
+        String u = prefs(ctx).getString("server_url", "");
+        if (u == null || u.trim().isEmpty()) {
+            u = GuardState.DEFAULT_SERVER;
+        }
+        return u.trim().endsWith("/") ? u.trim().substring(0, u.trim().length() - 1) : u.trim();
+    }
+
+    /** 登录并保存会话 token。返回错误文案，成功返回 null。 */
+    public static String login(Context ctx, String user, String pw) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("username", user);
+            req.put("password", pw);
+            String body = post(base(ctx) + "/api/v1/login", req.toString(), null);
+            JSONObject r = new JSONObject(body);
+            String tok = r.optString("token", "");
+            if (tok.isEmpty()) {
+                return r.optString("error", "登录失败");
+            }
+            prefs(ctx).edit()
+                    .putString(KEY_TOKEN, tok)
+                    .putString(KEY_USER, r.optString("account", user))
+                    .apply();
+            return null;
+        } catch (Throwable e) {
+            return shortReason(e);
+        }
+    }
+
+    /** 拉服务端配置并覆盖本地。返回错误文案，成功返回 null。 */
+    public static String pull(Context ctx) {
+        String tok = token(ctx);
+        if (tok.isEmpty()) {
+            return "未登录";
+        }
+        try {
+            String body = get(base(ctx) + "/api/v1/config", tok);
+            JSONObject r = new JSONObject(body);
+            if (!r.optBoolean("ok")) {
+                return r.optString("error", "拉取失败");
+            }
+            JSONObject cfg = r.optJSONObject("config");
+            if (cfg != null) {
+                apply(ctx, cfg);
+            }
+            int devs = r.optJSONArray("devices") == null ? 0 : r.optJSONArray("devices").length();
+            prefs(ctx).edit().putString(KEY_LAST,
+                    stamp() + " 已同步（账号下 " + devs + " 台电视）").apply();
+            return null;
+        } catch (Throwable e) {
+            return shortReason(e);
+        }
+    }
+
+    /** 把本地改动写回服务端。patch 只带要改的字段。 */
+    public static String push(Context ctx, JSONObject patch) {
+        String tok = token(ctx);
+        if (tok.isEmpty()) {
+            return "未登录";
+        }
+        try {
+            String body = post(base(ctx) + "/api/v1/config", patch.toString(), tok);
+            JSONObject r = new JSONObject(body);
+            if (!r.optBoolean("ok")) {
+                return r.optString("error", "保存失败");
+            }
+            prefs(ctx).edit().putString(KEY_LAST, stamp() + " 已同步到云端").apply();
+            return null;
+        } catch (Throwable e) {
+            return shortReason(e);
+        }
+    }
+
+    /** 把服务端配置套到本地状态上。字段名与服务端 account_config 一致。 */
+    public static void apply(Context ctx, JSONObject cfg) {
+        try {
+            String g = cfg.optString("grade", "");
+            if (!g.isEmpty()) {
+                GuardState.setGrade(ctx, g);
+                QuestionBank.setGrade(g);
+            }
+            org.json.JSONArray subs = cfg.optJSONArray("subjects");
+            if (subs != null) {
+                java.util.Set<String> set = new java.util.HashSet<>();
+                for (int i = 0; i < subs.length(); i++) {
+                    String x = subs.optString(i, "");
+                    if (!x.isEmpty()) {
+                        set.add(x);
+                    }
+                }
+                GuardState.setSubjects(ctx, set);
+                QuestionBank.setSubjects(set);
+            }
+            if (cfg.has("watch_minutes")) {
+                GuardState.setWatchMinutes(ctx, cfg.optInt("watch_minutes"));
+            }
+            if (cfg.has("questions_per_round")) {
+                GuardState.setQuestionsPerRound(ctx, cfg.optInt("questions_per_round"));
+            }
+            if (cfg.has("rest_every_minutes")) {
+                GuardState.setRestEveryMinutes(ctx, cfg.optInt("rest_every_minutes"));
+            }
+            if (cfg.has("rest_minutes")) {
+                GuardState.setRestMinutes(ctx, cfg.optInt("rest_minutes"));
+            }
+            if (cfg.has("game_minutes_per")) {
+                GuardState.setGameMinutesPer(ctx, cfg.optInt("game_minutes_per"));
+            }
+            if (cfg.has("game_questions_per")) {
+                GuardState.setGameQuestionsPer(ctx, cfg.optInt("game_questions_per"));
+            }
+            if (cfg.has("game_control")) {
+                GuardState.setGameControl(ctx, cfg.optBoolean("game_control"));
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "apply 失败", e);
+        }
+    }
+
+    /** 把本地当前规则打包成 patch。 */
+    public static JSONObject localPatch(Context ctx) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("grade", GuardState.grade(ctx));
+            org.json.JSONArray subs = new org.json.JSONArray();
+            for (String x : GuardState.subjects(ctx)) {
+                subs.put(x);
+            }
+            o.put("subjects", subs);
+            o.put("watch_minutes", GuardState.watchMinutes(ctx));
+            o.put("questions_per_round", GuardState.questionsPerRound(ctx));
+            o.put("rest_every_minutes", GuardState.restEveryMinutes(ctx));
+            o.put("rest_minutes", GuardState.restMinutes(ctx));
+            o.put("game_minutes_per", GuardState.gameMinutesPer(ctx));
+            o.put("game_questions_per", GuardState.gameQuestionsPer(ctx));
+            o.put("game_control", GuardState.gameControl(ctx));
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
+    // ---------------------------------------------------------------- 网络
+
+    private static String get(String url, String tok) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(TIMEOUT);
+            c.setReadTimeout(TIMEOUT);
+            c.setRequestProperty("X-Account-Token", tok);
+            return readAll(c);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String post(String url, String json, String tok) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(TIMEOUT);
+            c.setReadTimeout(TIMEOUT);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (tok != null) {
+                c.setRequestProperty("X-Account-Token", tok);
+            }
+            OutputStream os = c.getOutputStream();
+            try {
+                os.write(json.getBytes(UTF8));
+            } finally {
+                os.close();
+            }
+            return readAll(c);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String readAll(HttpURLConnection c) throws Exception {
+        InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
+        if (in == null) {
+            return "";
+        }
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), UTF8);
+        } finally {
+            in.close();
+        }
+    }
+
+    private static String stamp() {
+        return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+                .format(new java.util.Date());
+    }
+
+    private static String shortReason(Throwable e) {
+        String m = e.getMessage();
+        if (m == null) {
+            m = e.getClass().getSimpleName();
+        }
+        return m.length() > 60 ? m.substring(0, 60) : m;
+    }
+}

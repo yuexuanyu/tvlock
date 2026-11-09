@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.1.8：只把「私有目录里那个下载好的 update.apk」暴露给系统安装器，
+     不暴露整个 files 目录。name 随便起，path="." 表示 filesDir 根。 -->
+<paths>
+    <files-path name="update" path="." />
+</paths>

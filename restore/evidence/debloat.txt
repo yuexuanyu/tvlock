@@ -1,0 +1,54 @@
+# ============================================================
+# 本机定制去广告清单 — MiTV-MFTR0 (freeguy), Android 11 / SDK 30
+# 固件 V816.0.32.0.RFTMBTV   生成时间 2026-11-04
+# 底稿：examples/xiaomi-mitv-mftr0/debloat.txt（作者 2026-10-22 在同型号实测）
+#
+# 本机差异（按 pm list packages 逐条核实，不是照抄）：
+#   - com.emotn.browser            本机没有 -> 已从清单删除
+#   - com.xiaomi.mitv.hyper.screensaver 本机没有 -> 删除，改用本机的载体
+#   - com.mitv.screensaver         本机存在，才是这台固件的待机广告载体 -> 新增
+#
+# 家长 2026-11-04 明确要保留（注释掉 = 不碰）：
+#   com.xiaomi.mitv.tvmanager  电视管家/设备信息页
+#   com.xiaomi.smarthome.tv    小爱语音 + 米家联动
+#   com.xiaomi.tweather 未勾保留，但它是屏保的数据源，与屏保同批处理
+#
+# 家人看片客户端一律不动：com.gitvdemo.video / com.ktcp.video / com.cibn.tv /
+#   com.hunantv.license / com.hpplay.happyplay.aw / com.mitv.alarmcenter
+#
+# 原厂桌面 com.mitv.tvhome 保持注释：等第三方 Home 确认接管后由
+#   launcher/build-and-install.sh 的 Home guard 处理，不在这里手停。
+#
+# Apply: TV_HOST=<tv ip> tools/disable.sh <本文件>
+# Undo:  TV_HOST=<tv ip> tools/restore.sh <本文件>
+# ============================================================
+
+# [BATCH1] Xiaomi telemetry / ads / push
+com.miui.tv.analytics                    # TV 使用统计
+com.xiaomi.tvqs                          # 质量/性能上报
+com.xiaomi.mitv.tvpush.tvpushservice     # 推送广告/通知
+com.miui.hybrid.tv                       # 快应用容器
+com.xm.webcontent                        # 促销 webview 容器
+com.mitv.shoplugin                       # 电视淘宝插件
+com.xiaomi.mitv.shop                     # 小米商城
+com.duokan.videodaily                    # 短视频推广，内含小米广告 SDK
+com.xiaomi.gamecenter.sdk.service.mibox  # 游戏中心 SDK
+
+# [BATCH2] Preloaded apps
+com.xiaomi.mitv.calendar                 # 日历
+com.xiaomi.mitv.health                   # 电视健康检查
+com.xiaomi.mitv.healthdiagnosis          # 健康诊断
+com.xiaomi.mitv.karaoke.service          # K 歌服务
+com.xiaomi.screenrecorder                # 录屏
+com.xiaomi.tweather                      # 天气（也喂屏保内容）
+com.mitv.gallery                         # 相册
+com.xiaomi.tv.gallery                    # 「画报」壁纸应用
+
+# [BATCH3] Cleaner + standby ads
+com.mitv.toolhouse                       # 工具箱/清理
+com.mitv.screensaver                     # 本机待机/屏保广告载体
+
+# [KEPT] 以下按家长选择保留，只写注释不参与执行
+#com.xiaomi.mitv.tvmanager
+#com.xiaomi.smarthome.tv
+#com.mitv.tvhome

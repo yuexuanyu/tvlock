@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>答题锁 · 家长管理</title>
+<style>
+:root{--bg:#0f1420;--card:#1a2233;--line:#2a3448;--ink:#eef2f8;--dim:#93a3bd;--ok:#2ea36b;--bad:#c8474c;--acc:#2f7fd1}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding-bottom:70px}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;z-index:5}
+h1{margin:0;font-size:16px;font-weight:600}
+.sub{color:var(--dim);font-size:12px;margin-top:2px}
+main{padding:12px 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 2px;font-size:15px;font-weight:600}
+.hint{color:var(--dim);font-size:12px;margin:0 0 10px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row label{font-size:14px}
+.stepper{display:flex;align-items:center;gap:8px}
+.stepper button{width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:#222c40;color:var(--ink);font-size:18px}
+.stepper b{min-width:34px;text-align:center;font-size:17px}
+.kv{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid var(--line)}
+.kv:first-child{border-top:0}
+.kv span{color:var(--dim)}
+textarea{width:100%;min-height:110px;background:#121a28;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.55 ui-monospace,Menlo,monospace}
+.btn{display:block;width:100%;padding:12px;border:0;border-radius:11px;background:var(--acc);color:#fff;font-size:15px;font-weight:600;margin-top:10px}
+.btn.g{background:#222c40;color:var(--ink);border:1px solid var(--line)}
+.tag{display:inline-block;padding:3px 9px;border-radius:8px;background:#3a2530;color:#e88b8f;font-size:12px;margin:0 6px 6px 0}
+.note{background:#141d2b;border-left:3px solid #e0803a;padding:9px 11px;border-radius:8px;font-size:12.5px;color:var(--dim);white-space:pre-wrap}
+.ok{color:#6fd39b}.bad{color:#e88b8f}
+footer{position:fixed;left:0;right:0;bottom:0;display:flex;background:#141b28;border-top:1px solid var(--line)}
+footer a{flex:1;text-align:center;padding:12px 0;font-size:13px;color:var(--dim)}
+footer a.on{color:#fff;font-weight:600}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>答题锁 · 家长管理</h1><div class="sub" id="dev">连接中…</div></header>
+<main>
+<section id="p-rule">
+  <div class="card">
+    <h2>看多久，答几道</h2><p class="hint">改完点保存，电视 5 秒内生效</p>
+    <div class="row"><label>每看多少分钟出题</label><div class="stepper"><button data-k="watch_minutes" data-d="-1">−</button><b id="v-watch_minutes">10</b><span>分钟</span><button data-k="watch_minutes" data-d="1">+</button></div></div>
+    <div class="row"><label>要答对几道题</label><div class="stepper"><button data-k="questions_per_round" data-d="-1">−</button><b id="v-questions_per_round">5</b><span>道</span><button data-k="questions_per_round" data-d="1">+</button></div></div>
+    <p class="hint">答错不算数：必须答够这个数，答错会往后追加同知识点的题。</p>
+  </div>
+  <div class="card">
+    <h2>用眼休息提醒</h2><p class="hint">不叫护眼，不承诺防近视</p>
+    <div class="row"><label>每看多久休息</label><div class="stepper"><button data-k="rest_every_minutes" data-d="-5">−</button><b id="v-rest_every_minutes">30</b><span>分钟</span><button data-k="rest_every_minutes" data-d="5">+</button></div></div>
+    <div class="row"><label>休息多久</label><div class="stepper"><button data-k="rest_minutes" data-d="-1">−</button><b id="v-rest_minutes">10</b><span>分钟</span><button data-k="rest_minutes" data-d="1">+</button></div></div>
+  </div>
+  <div class="card">
+    <h2>学习进度（绝不考没学的）</h2><p class="hint">数字是"学到第几单元"，学校进度比推算慢就往下调</p>
+    <div class="row"><label>已学到第几单元</label><div class="stepper"><button data-k="learned_order" data-d="-1">−</button><b id="v-learned_order">2</b><button data-k="learned_order" data-d="1">+</button></div></div>
+    <div class="row"><label>年级</label><b id="v-grade">二年级</b></div>
+    <div class="row"><label>学期</label><b id="v-term">上册</b></div>
+  </div>
+  <div class="card">
+    <h2>家长口令</h2><p class="hint">规则见装机交付卡；本页与电视屏都不显示算法、算式或答案</p>
+    <div class="kv"><span>电视当前时间（24 小时制）</span><b id="v-clock">—</b></div>
+    <p class="hint">电视上只给 0–9 十个数字，只点 1 个数字即提交；只有 1 次机会，输错会锁定。口令每分钟变化，请以电视屏上的时间为准。</p>
+  </div>
+  <button class="btn" id="save">保存到电视</button>
+  <div class="note hide" id="saveout"></div>
+</section>
+
+<section id="p-bank" class="hide">
+  <div class="card"><h2>现有题库</h2>
+    <div class="kv"><span>题目总数</span><b id="v-bank">—</b></div>
+    <div class="kv"><span>今天看了</span><b id="v-today">—</b></div>
+  </div>
+  <div class="card"><h2>① 复制这段提示词给 AI</h2>
+    <textarea id="prompt" readonly>请给我家孩子出练习题，只输出 JSON 数组，不要任何解释文字。
+
+年级：二年级　学期：上册　科目：数学
+单元范围：表内乘法（六、七、八、九的口诀）、100以内进位加法和退位减法、厘米和米、角的初步认识
+共 20 题，每题 4 个选项
+
+硬性要求：
+1. 你必须自己把每道计算题重算一遍，保证答案正确
+2. 正确答案的位置要随机分布，不要都放在第一个
+3. 每个知识点出 4-5 题，方便答错后出同类型的题
+4. explanation 用二年级能看懂的大白话写清怎么算的，不超过 60 字
+
+格式（字段名一字不差）：
+[{"subject":"数学","grade":"二年级","term":"上册","order":3,"knowledge_point":"表内乘法（八、九的口诀）","stem":"8 × 9 = ?","options":["64","72","81","71"],"answer":1,"explanation":"口诀：八九七十二。"}]
+
+order 是该知识点在本册书的第几单元，用来控制"没学的不考"；answer 是正确选项在 options 里的位置，从 0 开始数。</textarea>
+    <button class="btn g" id="copy">复制提示词</button></div>
+  <div class="card"><h2>② 粘贴 AI 产出的题目</h2>
+    <textarea id="paste" placeholder="把 AI 输出的 JSON 数组整段粘进来"></textarea>
+    <button class="btn" id="imp">校验并导入电视</button>
+    <div class="note hide" id="impout"></div></div>
+</section>
+
+<section id="p-log" class="hide">
+  <div class="card"><h2>今天</h2>
+    <div class="kv"><span>观看时长</span><b id="v-today2">—</b></div>
+    <div class="kv"><span>当前累计（离下次出题）</span><b id="v-acc">—</b></div>
+  </div>
+  <div class="card"><h2>薄弱知识点</h2><p class="hint">答错 2 次以上进清单并优先出题，连对 2 次自动摘掉</p>
+    <div id="weak">—</div></div>
+</section>
+</main>
+<footer><a class="on" data-p="rule">规则</a><a data-p="bank">题库</a><a data-p="log">记录</a></footer>
+<script>
+var TOK=(location.search.match(/[?&]t=(\d+)/)||[0,''])[1];
+var S={};
+function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'t='+TOK,Object.assign({headers:{'Content-Type':'application/json'}},opt||{})).then(function(r){return r.json().then(function(j){return {code:r.status,body:j};});});}
+function load(){api('/api/state').then(function(x){if(x.code===401){document.getElementById('dev').textContent='口令不对，请重新扫电视上的码';return;}S=x.body;render();});}
+// 2.1.4：手机页只显示「电视当前时间（24 小时制）」，绝不显示算法/算式/答案。
+// 时间基准由 /api/state 的 clock_ms 下发（与电视端口令校验同源的 TrustedClock），
+// 前端只按本地经过的毫秒往前推，避免每秒轮询；再拉一次 state 会重新对齐。
+// 基准用电视下发的 clock_hhmm（电视时区、24 小时制），手机只累加经过的分钟数。
+// 刻意不用 new Date(clock_ms).getHours()：家长手机可能在别的时区，那样会显示错误时间。
+var clockBaseMin=-1, clockAt=0;
+function pad2(n){return (n<10?'0':'')+n;}
+function tickClock(){
+  var e=document.getElementById('v-clock');
+  if(!e||clockBaseMin<0)return;
+  var elapsed=Math.floor((Date.now()-clockAt)/60000);
+  var m=(clockBaseMin+elapsed)%1440;
+  e.textContent=pad2(Math.floor(m/60))+':'+pad2(m%60);
+}
+setInterval(tickClock,1000);
+function render(){
+  if(S.clock_ms&&S.clock_hhmm){
+    var p=String(S.clock_hhmm).split(':');
+    clockBaseMin=parseInt(p[0],10)*60+parseInt(p[1],10);
+    clockAt=Date.now();
+    tickClock();
+  }
+  document.getElementById('dev').textContent=(S.ip||'')+'　'+(S.grade||'')+(S.term||'')+'　题库 '+(S.bank||0)+' 题';
+  ['watch_minutes','questions_per_round','rest_every_minutes','rest_minutes','learned_order'].forEach(function(k){var e=document.getElementById('v-'+k);if(e)e.textContent=S[k];});
+  document.getElementById('v-grade').textContent=S.grade||'—';
+  document.getElementById('v-term').textContent=S.term||'—';
+  document.getElementById('v-bank').textContent=(S.bank||0)+' 题';
+  document.getElementById('v-today').textContent=(S.today_minutes||0)+' 分钟';
+  document.getElementById('v-today2').textContent=(S.today_minutes||0)+' 分钟';
+  document.getElementById('v-acc').textContent=Math.round((S.accumulated_ms||0)/1000)+' 秒';
+  var w=document.getElementById('weak');w.innerHTML='';
+  (S.weak||[]).forEach(function(o){var s=document.createElement('span');s.className='tag';s.textContent=o.knowledge+' · 错'+o.wrong;w.appendChild(s);});
+  if(!(S.weak||[]).length){w.innerHTML='<span class="hint">暂时没有反复出错的知识点</span>';}
+}
+// g32：减号原来能一路按到 0。questions_per_round=0 会被服务端 clamp 成 1
+// （答对一道就放行），learned_order=0 会让题库被全部过滤掉（答题页白屏）。
+// 上下限与 GateState / 电视端 stepper 保持一致。
+var LIM={watch_minutes:[1,600],questions_per_round:[1,20],rest_every_minutes:[0,600],rest_minutes:[0,240],learned_order:[1,40]};
+document.querySelectorAll('.stepper button').forEach(function(b){b.onclick=function(){
+  var k=b.dataset.k, e=document.getElementById('v-'+k), lim=LIM[k]||[0,9999];
+  var n=(parseInt(e.textContent,10)||0)+(parseInt(b.dataset.d,10)||1);
+  e.textContent=Math.min(lim[1],Math.max(lim[0],n));
+};});
+document.querySelectorAll('footer a').forEach(function(a){a.onclick=function(){document.querySelectorAll('footer a').forEach(function(x){x.className='';});a.className='on';['rule','bank','log'].forEach(function(k){document.getElementById('p-'+k).className=k===a.dataset.p?'':'hide';});};});
+document.getElementById('save').onclick=function(){
+  var patch={}, KEYS=['watch_minutes','questions_per_round','rest_every_minutes','rest_minutes','learned_order'];
+  KEYS.forEach(function(k){
+    var lim=LIM[k], n=parseInt(document.getElementById('v-'+k).textContent,10);
+    patch[k]=Math.min(lim[1],Math.max(lim[0],isNaN(n)?lim[0]:n));
+  });
+  var out=document.getElementById('saveout');out.className='note';out.textContent='保存中…';
+  api('/api/config',{method:'POST',body:JSON.stringify(patch)}).then(function(x){
+    if(x.code!==200){out.textContent=x.code===401?'口令不对，请重新扫电视上的码':'保存失败：'+(x.body.error||x.code);return;}
+    var s=x.body;
+    out.textContent='已保存到电视：每 '+s.watch_minutes+' 分钟答对 '+s.questions_per_round
+      +' 道，休息 '+s.rest_every_minutes+'/'+s.rest_minutes+' 分钟，学到第 '+s.learned_order+' 单元';
+    load();
+  });
+};
+document.getElementById('copy').onclick=function(){var t=document.getElementById('prompt');t.select();t.setSelectionRange(0,99999);try{document.execCommand('copy');this.textContent='已复制';}catch(e){this.textContent='长按输入框全选复制';}};
+document.getElementById('imp').onclick=function(){
+  var out=document.getElementById('impout');out.className='note';
+  var raw=document.getElementById('paste').value.trim();
+  if(!raw){out.textContent='先粘贴内容';return;}
+  var arr;try{arr=JSON.parse(raw);}catch(e){out.textContent='JSON 解析失败：'+e.message+'　（常见原因：AI 多写了一句话，或用了中文引号）';return;}
+  if(!Array.isArray(arr)){out.textContent='必须是 JSON 数组';return;}
+  // g46：只卡「真的会出不了题」的三项（stem / options / answer），其余自动补。
+  // 之前要求 order 必须是 number、knowledge_point 与 explanation 必填，
+  // AI 生成的 JSON 常把 order 写成 "3" 或漏 explanation，于是整批被拒（用户实测「导入校验过不去」）。
+  var bad=[];arr.forEach(function(q,i){
+    var e=[];
+    if(!q.stem)e.push('缺 stem');
+    if(!q.options||q.options.length<2)e.push('选项少于2');
+    if(!(q.answer>=0&&q.answer<(q.options||[]).length))e.push('answer 越界');
+    if(e.length){bad.push('第'+(i+1)+'题：'+e.join('、'));return;}
+    var n=Number(q.order); q.order=(isFinite(n)&&n>0)?Math.floor(n):1;
+    if(!q.knowledge_point) q.knowledge_point=q.subject||'综合';
+    if(!q.explanation) q.explanation='正确答案：'+q.options[q.answer];
+    if(!q.subject) q.subject='数学';
+  });
+  if(bad.length){out.textContent='有 '+bad.length+' 题格式不对，先让 AI 补齐：\n'+bad.slice(0,6).join('\n');return;}
+  out.textContent='格式全部通过，正在写入电视…';
+  api('/api/questions',{method:'POST',body:JSON.stringify(arr)}).then(function(x){out.className='note';out.textContent=x.code===401?'口令不对':('导入成功：新增 '+(x.body.added||0)+' 题，跳过重复，题库共 '+(x.body.total||0)+' 题');load();});
+};
+load();
+</script>
+</body>
+</html>

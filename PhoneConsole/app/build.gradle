@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 手机端运维助手。刻意不依赖 AndroidX / 任何第三方库：
+// 纯 Java + 系统 API，离线可编、APK 很小、老手机也能装。
+def signProps = new Properties()
+def signFile = rootProject.file('signing.properties')
+if (signFile.exists()) {
+    signFile.withInputStream { signProps.load(it) }
+}
+
+android {
+    namespace 'com.gathin.tvlock.console'
+    compileSdk 34
+
+    signingConfigs {
+        release {
+            // 与电视端共用同一把交付钥匙（包名不同互不冲突，但便于统一保管）
+            storeFile rootProject.file(signProps.getProperty('keystore', 'keys/kiosk-release.jks'))
+            storePassword signProps.getProperty('storePassword', '')
+            keyAlias signProps.getProperty('keyAlias', 'kiosk')
+            keyPassword signProps.getProperty('keyPassword', '')
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        applicationId 'com.ts.console'
+        minSdk 26
+        targetSdk 34
+        versionCode 3
+        versionName '2.2.4'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    // 内置的电视 APK 不能被压缩，否则 PackageManager 读不到版本号
+    androidResources {
+        noCompress 'apk'
+    }
+
+    packagingOptions {
+        resources.excludes += ['META-INF/*']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.7.0'
+    // 相册二维码识别（客户发来的是照片）。本地 jar，离线可编。
+    implementation files('libs/core-3.5.3.jar')
+}

@@ -1,0 +1,29 @@
+# 由本产品停用的包（只 disable-user，未卸载）—— 完整还原时逐个 pm enable
+# 来源：work/mftr0/debloat.txt + ~/.cleanyourtv/recovery-*.json（三份存证均记录原始状态为 enabled）
+# 机型：小米电视 S55 / MiTV-MFTR0 / 固件 V816.0.32.0.RFTMBTV
+# 注意：换机型/固件时不要照抄，先按 deploy.sh 生成的 state/ 快照核对。
+
+# BATCH1 遥测 / 广告推送（9）
+com.miui.tv.analytics
+com.xiaomi.tvqs
+com.xiaomi.mitv.tvpush.tvpushservice
+com.miui.hybrid.tv
+com.xm.webcontent
+com.mitv.shoplugin
+com.xiaomi.mitv.shop
+com.duokan.videodaily
+com.xiaomi.gamecenter.sdk.service.mibox
+
+# BATCH2 预装应用（8）
+com.xiaomi.mitv.calendar
+com.xiaomi.mitv.health
+com.xiaomi.mitv.healthdiagnosis
+com.xiaomi.mitv.karaoke.service
+com.xiaomi.screenrecorder
+com.xiaomi.tweather
+com.mitv.gallery
+com.xiaomi.tv.gallery
+
+# BATCH3 清理工具箱 + 待机/屏保广告载体（2）
+com.mitv.toolhouse
+com.mitv.screensaver

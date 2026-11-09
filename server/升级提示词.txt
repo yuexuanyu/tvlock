@@ -1,0 +1,143 @@
+【任务】把已在运行的「电视答题锁远程服务端」升级到 2.1.6。
+只换代码，绝对不动数据。全程不要跳过「先备份」。
+
+======================================================================
+一、这台机器的现状（先确认）
+======================================================================
+- 服务端用 Docker Compose 跑，容器名 tvlock-remote，监听 8099。
+- 数据文件：data/tvlock.db（SQLite）。里面是所有家长账号、电视绑定关系、命令队列。
+  这个文件丢了 = 所有客户账号和绑定全丢，且老电视会继续轮询导致被第一个注册的人认领。
+- 服务端目录：找 docker-compose.yml 所在的那一层（通常是 C:\tvlock-server）。
+
+先执行，确认位置对了：
+    cd C:\tvlock-server
+    dir docker-compose.yml remote_server.py data
+
+======================================================================
+二、先备份（必须，30 秒）
+======================================================================
+    docker compose stop
+    xcopy data data-backup-20261107 /E /I /H /Y
+
+PowerShell 用：
+    Copy-Item data data-backup-20261107 -Recurse -Force
+
+确认 data-backup-20261107\tvlock.db 存在、大小和 data\tvlock.db 一样，再往下走。
+
+======================================================================
+三、升级
+======================================================================
+1) 用新包里的 remote_server.py 覆盖同名文件。
+2) 用新包里的 docker-compose.yml 覆盖同名文件（镜像标签已改成 2.1.6）。
+3) 新包里的 tools 目录（publish_resource.py / publish_apk.py）一并放到服务端目录下，
+   以后发 OTA 更新要用；不放也不影响服务启动。
+4) 构建并启动：
+    docker compose up -d --build
+
+======================================================================
+四、验证（逐条做，把结果贴回来）
+======================================================================
+1) docker compose ps
+   期望：State = running (healthy)
+
+2) curl http://127.0.0.1:8099/health
+   期望：HTTP 200，内容含 {"ok": true}
+
+3) 浏览器打开 http://127.0.0.1:8099/
+   期望：看到「登录」页。
+   ⚠️ 如果看到「创建账号」页，说明数据库没挂上 —— 立刻停手，不要再操作，
+      把 docker-compose.yml 里 volumes 那几行发给我。
+
+4) docker compose logs --tail 50
+   期望：没有 Traceback / Error。
+
+5) 数据没丢（可选但建议）：
+    docker compose exec tvlock python3 -c "import sqlite3;c=sqlite3.connect('/data/tvlock.db');print('accounts',c.execute('select count(*) from accounts').fetchone()[0]);print('devices',c.execute('select count(*) from devices').fetchone()[0])"
+   期望：账号数、设备数和升级前一致。
+
+======================================================================
+五、绝对不要做的事
+======================================================================
+- 不要 docker compose down -v（-v 会删数据卷，账号和绑定全没）
+- 不要删除、重命名、移动 data 目录
+- 不要用 sqlite 工具手改 tvlock.db
+- 不要改 .env 里的 PY_IMAGE（除非构建时报镜像拉不下来）
+
+======================================================================
+六、如果构建失败
+======================================================================
+- 报 "failed to resolve source metadata ... context deadline exceeded"
+  → 镜像拉不下来。在 .env 里把 PY_IMAGE 改成：
+      PY_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+    再 docker compose up -d --build
+- 报端口占用
+  → netstat -ano | findstr :8099 找到进程，停掉再起。
+
+======================================================================
+七、升级成功后：以后怎么发「不用上门」的更新
+======================================================================
+（这一步在**开发机**上做，不用再登录服务器拷文件）
+
+先在那台服务器上设一个发布口令（只需一次）：
+  1) 打开 server\.env，找到最后一行 TVLOCK_ADMIN_TOKEN=
+  2) 生成一个随机串：python -c "import secrets;print(secrets.token_urlsafe(32))"
+  3) 填进去：TVLOCK_ADMIN_TOKEN=<那串>
+  4) docker compose up -d      （重启生效，数据不受影响）
+  5) 日志里应出现「OTA 发布接口：已开启」
+
+之后在开发机直接一条命令推送：
+
+A. 改规则/阈值/年级/题库源（最常用）
+   python3 tools/publish_resource.py --payload cfg.json --version 2 \
+     --upload https://<你的Funnel域名> --admin-token <口令>
+
+B. 发新版 APK（只有改了代码才用）
+   python3 tools/publish_apk.py --apk apk/KioskLauncher-2.1.7.apk \
+     --url https://<你的Funnel域名>/dl/KioskLauncher-2.1.7.apk \
+     --upload https://<你的Funnel域名> --admin-token <口令> \
+     --aapt <SDK>/build-tools/34.0.0/aapt
+
+   ⚠️ --url 里的 /dl/ 路径是固定的：服务端会把上传的 APK 存进 data/dl/，
+      电视就是从这个路径下载。文件名要和 --apk 的文件名一致。
+
+电视 30 秒内收到，家长设置里出现「发现新版本」，点一下安装。
+（口令没设时上传接口是关的，返回 403，这是有意的。）
+
+======================================================================
+八、以后改服务端代码：不用再传文件了（2.1.10 起）
+======================================================================
+这次升级把容器入口换成了 supervisor.py。它会守护 remote_server.py：
+推新代码后自动重启；新代码起不来会自动回滚到旧版本，服务不会挂。
+
+所以以后在**开发机**上一条命令就能更新服务端：
+
+   python3 tools/push_server.py \
+     --upload https://<你的Funnel域名> --admin-token <TVLOCK_ADMIN_TOKEN>
+
+它会：语法校验 → 备份旧文件 → 写入 → 重启 → 等 /health 恢复 → 报结果。
+
+⚠️ 三个注意：
+- **这次升级（到 2.1.10）仍然要传一次文件**，因为 supervisor.py 和 Dockerfile 是新的。
+  传完这一次，以后就真的不用再传了。
+- 只有 `remote_server.py` 的代码变化能这样推。如果改了
+  `docker-compose.yml` / `.env` / `Dockerfile`（环境变量、端口、基础镜像），
+  还是要传文件 + `docker compose up -d --build`。
+- `data/` 目录不受影响，账号和绑定关系不会动。
+
+验证是否生效：
+   curl https://<你的Funnel域名>/health
+   → 返回里的 version 应该是 tvlock-remote/2.1.10（或更新的版本）
+
+如果 push 后服务起不来（脚本会报「没等到 /health 恢复」）：
+   docker compose logs --tail 50
+   → 会看到 [supervisor] 连续 2 次快速失败 / 回滚到备份
+   服务已自动恢复到旧版本，把报错贴回来即可。
+
+======================================================================
+九、升级完请回报
+======================================================================
+把下面四项贴回来：
+1) docker compose ps 的输出
+2) curl /health 的输出
+3) 打开首页看到的是「登录」还是「创建账号」
+4) 账号数 / 设备数（第五节第 5 条）
