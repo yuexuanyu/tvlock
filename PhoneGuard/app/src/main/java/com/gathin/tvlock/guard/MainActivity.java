@@ -955,9 +955,15 @@ public class MainActivity extends Activity {
                 GuardState.questionsPerRound(this)));
 
         boolean overlay = Settings.canDrawOverlays(this);
-        permView.setText(overlay ? "✓ 悬浮窗权限已允许（能弹答题页）"
-                : "✗ 悬浮窗权限未允许（弹不出答题页，必须开）");
-        permView.setTextColor(overlay ? Ui.GOOD_TXT : Ui.BAD_TXT);
+        boolean usage = GameWatcher.hasPermission(this);
+        // 2.2.10：两项一起显示。原来只报悬浮窗，家长看到「✓」就以为装好了，
+        // 实际没有「使用情况访问」时根本无法统计时长/判断在看什么——等于白装。
+        permView.setText((overlay ? "✓ 悬浮窗权限已允许（能弹答题页）"
+                        : "✗ 悬浮窗权限未允许（弹不出答题页，必须开）")
+                + "\n"
+                + (usage ? "✓ 使用情况访问已允许（能判断孩子在看什么、累计多久）"
+                        : "✗ 使用情况访问未允许（统计不到时长，等于没管控，必须开）"));
+        permView.setTextColor(overlay && usage ? Ui.GOOD_TXT : Ui.BAD_TXT);
 
         boolean paused = GuardState.paused(this);
         pauseBtn.setText(paused
