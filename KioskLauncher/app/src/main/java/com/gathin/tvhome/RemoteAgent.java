@@ -79,7 +79,7 @@ public final class RemoteAgent {
      * 出厂即开启远程通道——家长只需在服务器网页上用电视显示的绑定码配对，不必在电视上手动填地址。
      * <b>要换服务器，只改这一行重新打包即可。</b>
      */
-    private static final String DEFAULT_REMOTE_SERVER = "https://erazer-msfv41qq.tail77240e.ts.net";
+    private static final String DEFAULT_REMOTE_SERVER = ServerAddr.get();
     /** 用户主动关闭远程通道后写入；下次启动 start() 会据此跳过，不会被内置默认地址「复活」。 */
     private static final String K_USER_DISABLED = "user_disabled";
 
@@ -105,6 +105,10 @@ public final class RemoteAgent {
     }
 
     public static String serverUrl(Context ctx) {
+        if (!ServerAddr.ALLOW_OVERRIDE) {
+            // 交付版地址固定：历史 prefs 里可能残留旧域名，一律忽略，防止被改写指向别处。
+            return DEFAULT_REMOTE_SERVER;
+        }
         String s = prefs(ctx).getString(K_SERVER, "");
         return s.isEmpty() ? DEFAULT_REMOTE_SERVER : s;
     }
@@ -213,6 +217,9 @@ public final class RemoteAgent {
         String url = serverUrl == null ? "" : serverUrl.trim();
         while (url.endsWith("/")) {
             url = url.substring(0, url.length() - 1);
+        }
+        if (!ServerAddr.ALLOW_OVERRIDE && !DEFAULT_REMOTE_SERVER.equals(url)) {
+            return "服务器地址已固定，不能修改";
         }
         if (!isAcceptableUrl(url)) {
             return "服务器地址必须是 https://（内网可用 http://192.168.x.x）";
