@@ -72,7 +72,8 @@ public final class ConfigSync {
     }
 
     private static String base(Context ctx) {
-        String u = prefs(ctx).getString("server_url", "");
+        String u = ServerAddr.ALLOW_OVERRIDE
+                ? prefs(ctx).getString("server_url", "") : "";
         if (u == null || u.trim().isEmpty()) {
             u = GuardState.DEFAULT_SERVER;
         }

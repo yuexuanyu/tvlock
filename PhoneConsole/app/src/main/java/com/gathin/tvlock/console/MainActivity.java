@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "console";
     private static final String K_SERVER = "server";
     private static final String K_TOKEN = "token";
-    private static final String DEFAULT_SERVER = "https://erazer-msfv41qq.tail77240e.ts.net";
+    private static final String DEFAULT_SERVER = ServerAddr.get();
     private static final int REQ_APK = 1001;
 
     private EditText serverEdit;

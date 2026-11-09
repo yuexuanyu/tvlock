@@ -44,7 +44,7 @@ import java.util.Set;
 public final class Updater {
 
     /** 服务端地址：与电视端、运维助手保持同一个。 */
-    private static final String SERVER = "https://erazer-msfv41qq.tail77240e.ts.net";
+    private static final String SERVER = ServerAddr.get();
 
     private Updater() {
     }

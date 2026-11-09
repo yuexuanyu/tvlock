@@ -55,7 +55,7 @@ public final class GuardState {
 
     /** 服务端根地址（账号配置、题库都挂在它下面）。 */
     public static final String DEFAULT_SERVER =
-            "https://erazer-msfv41qq.tail77240e.ts.net";
+            ServerAddr.get();
 
     /** 默认题库地址。家长可在设置里改（{@code quiz_url}）。 */
     public static final String DEFAULT_QUIZ_URL = DEFAULT_SERVER + "/api/v1/questions";
