@@ -2,29 +2,39 @@ package com.gathin.tvlock.guard;
 
 import android.content.Context;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.List;
 
 /**
- * 用**悬浮窗**画的全屏答题页（卡通浅色风格）。
+ * 答题页（悬浮窗）。
  *
- * <h3>为什么不用 Activity</h3>
- * 实测（小米 Android 16 / MIUI）：从后台 {@code startActivity(QuizActivity)} 不抛异常，
- * 日志也打了 "quiz shown"，但**界面根本不出现** —— MIUI 的
- * {@code checkDeviceGuardStartActivityPermission} 把后台启动拦掉了。改用
- * {@code TYPE_APPLICATION_OVERLAY} 直接 addView：悬浮窗本来就能盖在任何 App 上，
- * 不经过 Activity 启动流程，也就绕开了 BAL 限制。
+ * <p>2.2.11 视觉重做：原来是「一句进度 + 大字题 + 四个各占 1/4 屏的大白块」，
+ * 在 6.7 寸手机上每个选项 350px 高，像四块砖，还顶出一大块空白。
+ * 现在改成：
+ * <ul>
+ *   <li>顶部「答题锁」品牌行 + 右侧剩余题数，下面是进度圆点（答对几道一眼看到）；</li>
+ *   <li>题目放进白卡居中，上下用弹性留白把视线压到题目本身；</li>
+ *   <li>四个选项排成 2×2 网格，单手可及，不再占满整屏；</li>
+ *   <li>答对：选项转绿并自动进下一题；答错：错的转红、正确项转绿，底部直接写
+ *       「正确答案是 X，再想想」，不再用一闪而过的 Toast（孩子根本看不清）；</li>
+ *   <li>家长出口从大按钮降级为文字链接，孩子不会当它是「继续玩」。</li>
+ * </ul>
+ *
+ * <p>行为不变：答对 {@code need} 道才放行；答错不计入，继续出新题；
+ * 家长免答题走 {@link PinGate}，过则 {@link GuardState#releaseRound(Context)}。
  */
 public final class QuizOverlay {
 
@@ -38,6 +48,13 @@ public final class QuizOverlay {
     private static int correct;
     private static int need;
     private static final Handler UI = new Handler(Looper.getMainLooper());
+
+    // 视图引用，render() 与 onPick() 共用
+    private static TextView progressTxt;
+    private static TextView questionTxt;
+    private static TextView hintTxt;
+    private static View[] dots;
+    private static Button[] opts;
 
     public static boolean isShowing() {
         return root != null;
@@ -68,75 +85,152 @@ public final class QuizOverlay {
             idx = 0;
             correct = 0;
 
-            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            DisplayMetrics dm = new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(dm);
             boolean land = dm.widthPixels > dm.heightPixels;
-            int padH = Ui.dp(app, 24);
-            int qSize = land ? 24 : 30;
-            int btnText = land ? 18 : 22;
-            int btnGap = Ui.dp(app, 10);
+            int padH = Ui.dp(app, land ? 24 : 22);
 
             LinearLayout box = new LinearLayout(app);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setBackground(Ui.sky(app));
-            box.setPadding(padH, Ui.dp(app, land ? 14 : 56), padH, Ui.dp(app, 18));
             box.setGravity(Gravity.CENTER);
+            box.setPadding(padH, Ui.dp(app, land ? 12 : 24), padH, Ui.dp(app, land ? 10 : 18));
             box.setLayoutParams(new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            TextView progress = new TextView(app);
-            progress.setTextColor(Ui.SUB);
-            progress.setTextSize(16);
-            progress.setGravity(Gravity.CENTER);
-            box.addView(progress, matchWrap());
+            // ── 顶部：品牌 + 剩余题数 ──
+            LinearLayout topRow = new LinearLayout(app);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView question = new TextView(app);
-            question.setTextColor(Ui.INK);
-            question.setTextSize(qSize);
-            question.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            question.setMaxLines(3);
-            question.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            question.setGravity(Gravity.CENTER);
-            question.setPadding(0, Ui.dp(app, land ? 10 : 28), 0, Ui.dp(app, land ? 12 : 32));
-            box.addView(question, matchWrap());
+            TextView brand = new TextView(app);
+            brand.setText("答题锁");
+            brand.setTextSize(12);
+            brand.setTypeface(Typeface.DEFAULT_BOLD);
+            brand.setTextColor(Ui.PRIMARY);
+            brand.setLetterSpacing(0.12f);
+            topRow.addView(brand, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            // 选项区吃掉剩余高度，4 个按钮各占 1/4，屏幕再矮也压得进去
-            LinearLayout optsBox = new LinearLayout(app);
-            optsBox.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams optsLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            optsBox.setLayoutParams(optsLp);
-            box.addView(optsBox);
+            progressTxt = new TextView(app);
+            progressTxt.setTextSize(13);
+            progressTxt.setTextColor(Ui.SUB);
+            topRow.addView(progressTxt, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            box.addView(topRow, matchWrap());
 
-            Button[] opts = new Button[4];
-            for (int i = 0; i < 4; i++) {
-                Button b = Ui.option(app, "", null);
-                b.setTextSize(btnText);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-                lp.bottomMargin = btnGap;
-                b.setLayoutParams(lp);
-                final int which = i;
-                b.setOnClickListener(v -> onPick(app, which, opts, question, progress));
-                opts[i] = b;
-                optsBox.addView(b);
+            // ── 进度点：答对一道填一格 ──
+            LinearLayout dotsBox = new LinearLayout(app);
+            dotsBox.setOrientation(LinearLayout.HORIZONTAL);
+            dotsBox.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams dotsLp = matchWrap();
+            dotsLp.topMargin = Ui.dp(app, 12);
+            box.addView(dotsBox, dotsLp);
+
+            int shown = Math.min(Math.max(need, 1), 8);
+            dots = new View[shown];
+            int dot = Ui.dp(app, 8);
+            for (int i = 0; i < shown; i++) {
+                View d = new View(app);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dot, dot);
+                dlp.rightMargin = i == shown - 1 ? 0 : Ui.dp(app, 7);
+                d.setLayoutParams(dlp);
+                d.setBackground(Ui.round(Ui.CARD, 4, app));
+                dots[i] = d;
+                dotsBox.addView(d);
+            }
+            if (need > shown) {
+                TextView more = new TextView(app);
+                more.setText("+" + (need - shown));
+                more.setTextSize(11);
+                more.setTextColor(Ui.SUB);
+                more.setPadding(Ui.dp(app, 2), 0, 0, 0);
+                dotsBox.addView(more);
             }
 
-            TextView hint = new TextView(app);
-            hint.setText("答对 " + need + " 道才能继续使用手机");
-            hint.setTextColor(Ui.SUB);
-            hint.setTextSize(14);
-            hint.setGravity(Gravity.CENTER);
-            hint.setPadding(0, Ui.dp(app, 16), 0, 0);
-            box.addView(hint, matchWrap());
+            // 弹性留白：把题目压到视觉中心
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
 
-            // 家长免答题：开 PIN 门，过则直接放行本轮
-            Button bypass = Ui.ghost(app, "家长免答题", v -> PinGate.verify(app, () -> {
+            // ── 题目卡 ──
+            LinearLayout qCard = new LinearLayout(app);
+            qCard.setOrientation(LinearLayout.VERTICAL);
+            qCard.setGravity(Gravity.CENTER);
+            qCard.setBackground(Ui.round(Ui.CARD, 22, app));
+            int qPad = Ui.dp(app, land ? 14 : 18);
+            qCard.setPadding(qPad, qPad, qPad, qPad);
+
+            questionTxt = new TextView(app);
+            questionTxt.setTextColor(Ui.INK);
+            questionTxt.setTextSize(land ? 22 : 30);
+            questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
+            questionTxt.setMaxLines(4);
+            questionTxt.setEllipsize(TextUtils.TruncateAt.END);
+            questionTxt.setGravity(Gravity.CENTER);
+            questionTxt.setLineSpacing(Ui.dp(app, 3), 1f);
+            qCard.addView(questionTxt, matchWrap());
+            box.addView(qCard, matchWrap());
+
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 18)));
+
+            // ── 选项：2×2 网格，单手可及 ──
+            opts = new Button[4];
+            int cellH = Ui.dp(app, land ? 56 : 92);
+            int gap = Ui.dp(app, 12);
+            for (int row = 0; row < 2; row++) {
+                LinearLayout rowBox = new LinearLayout(app);
+                rowBox.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = matchWrap();
+                if (row == 0) {
+                    rowLp.bottomMargin = gap;
+                }
+                for (int col = 0; col < 2; col++) {
+                    final int which = row * 2 + col;
+                    Button b = Ui.option(app, "", null);
+                    b.setTextSize(land ? 20 : 26);
+                    b.setTypeface(Typeface.DEFAULT_BOLD);
+                    b.setAllCaps(false);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1f);
+                    if (col == 1) {
+                        lp.leftMargin = gap;
+                    }
+                    b.setLayoutParams(lp);
+                    b.setOnClickListener(v -> onPick(app, which));
+                    opts[which] = b;
+                    rowBox.addView(b);
+                }
+                box.addView(rowBox, rowLp);
+            }
+
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 28)));
+
+            // ── 底部提示（答错时改成「正确答案是 X」） ──
+            hintTxt = new TextView(app);
+            hintTxt.setText("答对 " + need + " 道才能继续使用手机");
+            hintTxt.setTextColor(Ui.SUB);
+            hintTxt.setTextSize(13);
+            hintTxt.setGravity(Gravity.CENTER);
+            hintTxt.setPadding(0, Ui.dp(app, 16), 0, 0);
+            box.addView(hintTxt, matchWrap());
+
+            // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
+            TextView bypass = new TextView(app);
+            bypass.setText("家长免答题");
+            bypass.setTextSize(14);
+            bypass.setTextColor(Ui.PRIMARY_DK);
+            bypass.setGravity(Gravity.CENTER);
+            bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 6));
+            bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
                 GuardState.releaseRound(app);
                 hide();
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             }));
             box.addView(bypass, matchWrap());
+
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
@@ -148,15 +242,9 @@ public final class QuizOverlay {
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
 
-            // 内容再高也不裁：套 ScrollView，放得下时靠 fillViewport 居中
-            ScrollView sv = new ScrollView(app);
-            sv.setFillViewport(true);
-            sv.setVerticalScrollBarEnabled(false);
-            sv.addView(box, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            wm.addView(sv, lp);
-            root = sv;
-            render(app, question, progress, opts);
+            wm.addView(box, lp);
+            root = box;
+            render(app);
             android.util.Log.i("Guard", "overlay shown");
             return true;
         } catch (Throwable t) {
@@ -166,7 +254,7 @@ public final class QuizOverlay {
         }
     }
 
-    private static void render(Context app, TextView question, TextView progress, Button[] opts) {
+    private static void render(Context app) {
         if (correct >= need) {
             finishOk(app);
             return;
@@ -180,32 +268,50 @@ public final class QuizOverlay {
             idx = 0;
         }
         QuestionBank.Q q = pool.get(idx);
-        progress.setText("还需答对 " + (need - correct) + " 道　·　已答对 " + correct);
-        question.setText(q.text);
+        progressTxt.setText("还差 " + (need - correct) + " 道");
+        questionTxt.setText(q.text);
+        hintTxt.setTextColor(Ui.SUB);
+        hintTxt.setText("答对 " + need + " 道才能继续使用手机");
         for (int i = 0; i < 4; i++) {
             opts[i].setText(q.options[i]);
             opts[i].setEnabled(true);
-            opts[i].setBackground(Ui.round(Ui.CARD, 16, app));
+            opts[i].setAlpha(1f);
+            opts[i].setBackground(Ui.round(Ui.CARD, 18, app));
+        }
+        if (dots != null) {
+            for (int i = 0; i < dots.length; i++) {
+                dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, app));
+            }
         }
     }
 
-    private static void onPick(Context app, int which, Button[] opts, TextView question,
-                               TextView progress) {
+    private static void onPick(Context app, int which) {
         QuestionBank.Q q = pool.get(idx);
         for (Button b : opts) {
             b.setEnabled(false);
         }
         if (which == q.answer) {
-            opts[which].setBackground(Ui.round(Ui.GREEN, 16, app));
+            opts[which].setBackground(Ui.round(Ui.GREEN, 18, app));
             correct++;
             idx++;
-            UI.postDelayed(() -> render(app, question, progress, opts), 350);
+            if (dots != null) {
+                for (int i = 0; i < dots.length; i++) {
+                    dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, app));
+                }
+            }
+            if (progressTxt != null) {
+                progressTxt.setText(correct >= need ? "答对啦" : "还差 " + (need - correct) + " 道");
+            }
+            UI.postDelayed(() -> render(app), 380);
         } else {
-            opts[which].setBackground(Ui.round(Ui.RED, 16, app));
-            opts[q.answer].setBackground(Ui.round(Ui.GREEN, 16, app));
-            Toast.makeText(app, "正确答案：" + q.options[q.answer], Toast.LENGTH_SHORT).show();
+            opts[which].setBackground(Ui.round(Ui.RED, 18, app));
+            opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, app));
+            if (hintTxt != null) {
+                hintTxt.setTextColor(Ui.BAD_TXT);
+                hintTxt.setText("正确答案是 " + q.options[q.answer] + "，下一题加油");
+            }
             idx++;
-            UI.postDelayed(() -> render(app, question, progress, opts), 900);
+            UI.postDelayed(() -> render(app), 1100);
         }
     }
 
@@ -226,6 +332,11 @@ public final class QuizOverlay {
         }
         root = null;
         pool = null;
+        dots = null;
+        opts = null;
+        progressTxt = null;
+        questionTxt = null;
+        hintTxt = null;
     }
 
     private static LinearLayout.LayoutParams matchWrap() {

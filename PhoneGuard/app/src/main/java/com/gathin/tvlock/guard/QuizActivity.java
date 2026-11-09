@@ -1,10 +1,15 @@
 package com.gathin.tvlock.guard;
 
 import android.app.Activity;
+import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -14,16 +19,18 @@ import android.widget.Toast;
 import java.util.List;
 
 /**
- * 全屏答题页（卡通浅色风格，悬浮窗失败时的兜底路径）：答对 N 道才放行。
+ * 全屏答题页（孩子实际看到的主界面）：答对 N 道才放行。
  *
- * <p>设计取舍：
+ * <p>设计取舍（行为与 2.2.8 一致，只改观感）：
  * <ul>
- *   <li><b>答错不放行</b>：答错只提示正确答案并换一道，累计答对 N 道才 finish。
- *       这样既不会让孩子「乱点蒙对」，也不会因为一道题卡死。</li>
- *   <li><b>吞掉返回键</b>：{@link #onBackPressed()} 不 finish，只提示「答对才能继续」。
- *       孩子无法用返回/手势退出（真正防退出需要 Device Owner 的 lockTask）。</li>
- *   <li><b>答对后清零今日累计</b>：回到受管控 App 重新计时，形成「看一段 → 答题 → 再看」的循环。</li>
+ *   <li><b>答错不放行</b>：答错只提示正确答案并换一道，累计答对 N 道才 finish。</li>
+ *   <li><b>吞掉返回键</b>：{@link #onBackPressed()} 不 finish，只提示「答对才能继续」。</li>
+ *   <li><b>答对后清零今日累计</b>：回到受管控 App 重新计时。</li>
  * </ul>
+ *
+ * <p>2.2.11 视觉重做：原来是「四个各占一行的巨型白块 + 顶部一大片空白 + 右侧滚动条」，
+ * 孩子看到的是一堵墙。现在：品牌行 + 进度圆点 + 居中题目卡 + 2×2 选项网格 + 底部一行提示，
+ * 答错直接在底部写「正确答案是 X，下一题加油」（不用一闪而过的 Toast），家长出口降级为文字链接。
  */
 public class QuizActivity extends Activity {
 
@@ -33,16 +40,27 @@ public class QuizActivity extends Activity {
     private int need;
     private TextView progressView;
     private TextView questionView;
+    private TextView hintView;
+    private View[] dots;
     private final Button[] opts = new Button[4];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
 
         need = GuardState.questionsPerRound(this);
         pool = QuestionBank.pick(Math.max(need * 2, 6));
@@ -52,52 +70,140 @@ public class QuizActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Ui.sky(this));
-        int pad = Ui.dp(this, 24);
-        root.setPadding(pad, Ui.dp(this, 40), pad, pad);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        int padH = Ui.dp(this, 22);
+        root.setPadding(padH, Ui.dp(this, 26), padH, Ui.dp(this, 18));
+
+        // ── 顶部：品牌 + 剩余题数 ──
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView brand = new TextView(this);
+        brand.setText("答题锁");
+        brand.setTextSize(12);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setTextColor(Ui.PRIMARY);
+        brand.setLetterSpacing(0.12f);
+        topRow.addView(brand, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         progressView = new TextView(this);
+        progressView.setTextSize(13);
         progressView.setTextColor(Ui.SUB);
-        progressView.setTextSize(16);
-        progressView.setGravity(Gravity.CENTER);
-        root.addView(progressView, matchWrap());
+        topRow.addView(progressView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(topRow, matchWrap());
+
+        // ── 进度点：答对一道填一格 ──
+        LinearLayout dotsBox = new LinearLayout(this);
+        dotsBox.setOrientation(LinearLayout.HORIZONTAL);
+        dotsBox.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dotsLp = matchWrap();
+        dotsLp.topMargin = Ui.dp(this, 12);
+        root.addView(dotsBox, dotsLp);
+
+        int shown = Math.min(Math.max(need, 1), 8);
+        dots = new View[shown];
+        int dot = Ui.dp(this, 8);
+        for (int i = 0; i < shown; i++) {
+            View d = new View(this);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dot, dot);
+            dlp.rightMargin = i == shown - 1 ? 0 : Ui.dp(this, 7);
+            d.setLayoutParams(dlp);
+            d.setBackground(Ui.round(Ui.CARD, 4, this));
+            dots[i] = d;
+            dotsBox.addView(d);
+        }
+        if (need > shown) {
+            TextView more = new TextView(this);
+            more.setText("+" + (need - shown));
+            more.setTextSize(11);
+            more.setTextColor(Ui.SUB);
+            more.setPadding(Ui.dp(this, 2), 0, 0, 0);
+            dotsBox.addView(more);
+        }
+
+        // 弹性留白：把题目压到视觉中心
+        root.addView(new View(this), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
+
+        // ── 题目卡 ──
+        LinearLayout qCard = new LinearLayout(this);
+        qCard.setOrientation(LinearLayout.VERTICAL);
+        qCard.setGravity(Gravity.CENTER);
+        qCard.setBackground(Ui.round(Ui.CARD, 22, this));
+        int qPad = Ui.dp(this, 18);
+        qCard.setPadding(qPad, qPad, qPad, qPad);
 
         questionView = new TextView(this);
         questionView.setTextColor(Ui.INK);
         questionView.setTextSize(30);
-        questionView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        questionView.setTypeface(Typeface.DEFAULT_BOLD);
+        questionView.setMaxLines(4);
+        questionView.setEllipsize(TextUtils.TruncateAt.END);
         questionView.setGravity(Gravity.CENTER);
-        questionView.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 32));
-        root.addView(questionView, matchWrap());
+        questionView.setLineSpacing(Ui.dp(this, 3), 1f);
+        qCard.addView(questionView, matchWrap());
+        root.addView(qCard, matchWrap());
 
-        for (int i = 0; i < 4; i++) {
-            final int which = i;
-            Button b = Ui.option(this, "", null);
-            b.setTextSize(22);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 64));
-            lp.bottomMargin = Ui.dp(this, 14);
-            b.setLayoutParams(lp);
-            b.setOnClickListener(v -> onPick(which));
-            opts[i] = b;
-            root.addView(b);
+        root.addView(new View(this), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 18)));
+
+        // ── 选项：2×2 网格，单手可及 ──
+        int cellH = Ui.dp(this, 78);
+        int gap = Ui.dp(this, 12);
+        for (int row = 0; row < 2; row++) {
+            LinearLayout rowBox = new LinearLayout(this);
+            rowBox.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = matchWrap();
+            if (row == 0) {
+                rowLp.bottomMargin = gap;
+            }
+            for (int col = 0; col < 2; col++) {
+                final int which = row * 2 + col;
+                Button b = Ui.option(this, "", null);
+                b.setTextSize(26);
+                b.setTypeface(Typeface.DEFAULT_BOLD);
+                b.setAllCaps(false);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1f);
+                if (col == 1) {
+                    lp.leftMargin = gap;
+                }
+                b.setLayoutParams(lp);
+                b.setOnClickListener(v -> onPick(which));
+                opts[which] = b;
+                rowBox.addView(b);
+            }
+            root.addView(rowBox, rowLp);
         }
 
-        TextView hint = new TextView(this);
-        hint.setText("答对 " + need + " 道才能继续使用手机");
-        hint.setTextColor(Ui.SUB);
-        hint.setTextSize(14);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(this, 16), 0, 0);
-        root.addView(hint, matchWrap());
+        root.addView(new View(this), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28)));
 
-        // 家长免答题：开 PIN 门，过则直接放行本轮
-        Button bypass = Ui.ghost(this, "家长免答题", v -> PinGate.verify(this, () -> {
+        // ── 底部提示（答错时改成「正确答案是 X」）──
+        hintView = new TextView(this);
+        hintView.setTextColor(Ui.SUB);
+        hintView.setTextSize(13);
+        hintView.setGravity(Gravity.CENTER);
+        hintView.setPadding(0, Ui.dp(this, 16), 0, 0);
+        root.addView(hintView, matchWrap());
+
+        // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
+        TextView bypass = new TextView(this);
+        bypass.setText("家长免答题");
+        bypass.setTextSize(14);
+        bypass.setTextColor(Ui.PRIMARY_DK);
+        bypass.setGravity(Gravity.CENTER);
+        bypass.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        bypass.setOnClickListener(v -> PinGate.verify(this, () -> {
             GuardState.releaseRound(this);
             Toast.makeText(this, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             finish();
         }));
         root.addView(bypass, matchWrap());
+
+        root.addView(new View(this), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
 
         setContentView(root);
         showCurrent();
@@ -117,12 +223,25 @@ public class QuizActivity extends Activity {
             idx = 0;
         }
         QuestionBank.Q q = pool.get(idx);
-        progressView.setText("还需答对 " + (need - correct) + " 道　·　已答对 " + correct);
+        progressView.setText("还差 " + (need - correct) + " 道");
         questionView.setText(q.text);
+        hintView.setTextColor(Ui.SUB);
+        hintView.setText("答对 " + need + " 道才能继续使用手机");
         for (int i = 0; i < 4; i++) {
             opts[i].setText(q.options[i]);
             opts[i].setEnabled(true);
-            opts[i].setBackground(Ui.round(Ui.CARD, 16, this));
+            opts[i].setAlpha(1f);
+            opts[i].setBackground(Ui.round(Ui.CARD, 18, this));
+        }
+        paintDots();
+    }
+
+    private void paintDots() {
+        if (dots == null) {
+            return;
+        }
+        for (int i = 0; i < dots.length; i++) {
+            dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, this));
         }
     }
 
@@ -132,16 +251,19 @@ public class QuizActivity extends Activity {
             b.setEnabled(false);
         }
         if (which == q.answer) {
-            opts[which].setBackground(Ui.round(Ui.GREEN, 16, this));
+            opts[which].setBackground(Ui.round(Ui.GREEN, 18, this));
             correct++;
             idx++;
-            questionView.postDelayed(this::showCurrent, 350);
+            paintDots();
+            progressView.setText(correct >= need ? "答对啦" : "还差 " + (need - correct) + " 道");
+            questionView.postDelayed(this::showCurrent, 380);
         } else {
-            opts[which].setBackground(Ui.round(Ui.RED, 16, this));
-            opts[q.answer].setBackground(Ui.round(Ui.GREEN, 16, this));
-            Toast.makeText(this, "正确答案：" + q.options[q.answer], Toast.LENGTH_SHORT).show();
+            opts[which].setBackground(Ui.round(Ui.RED, 18, this));
+            opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, this));
+            hintView.setTextColor(Ui.BAD_TXT);
+            hintView.setText("正确答案是 " + q.options[q.answer] + "，下一题加油");
             idx++;
-            questionView.postDelayed(this::showCurrent, 900);
+            questionView.postDelayed(this::showCurrent, 1100);
         }
     }
 
@@ -162,9 +284,5 @@ public class QuizActivity extends Activity {
     private LinearLayout.LayoutParams matchWrap() {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
-
-    private int dp(int v) {
-        return Ui.dp(this, v);
     }
 }

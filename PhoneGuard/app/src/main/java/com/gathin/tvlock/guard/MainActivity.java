@@ -38,6 +38,11 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private TextView statusView;
+    // 2.2.11 首屏状态卡（一眼看到「管没管住 + 今天用了多久」）
+    private TextView heroBig;
+    private TextView heroSub;
+    private TextView statusPill;
+    private View heroFill;
     private TextView permView;
     private EditText minutesEdit;
     private EditText questionsEdit;
@@ -293,19 +298,65 @@ public class MainActivity extends Activity {
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(Ui.title(this, "答题锁 · 家长模式"));
+        // ── 顶部状态卡（2.2.11）：产品化的第一屏 ──
+        LinearLayout hero = Ui.card(this);
+        hero.setBackground(Ui.round(Ui.CARD, 22, this));
 
-        TextView sub = new TextView(this);
-        sub.setText("亮屏使用到点弹题，答对才能继续；连续用久了强制休息。");
-        sub.setTextSize(13);
-        sub.setTextColor(Ui.SUB);
-        sub.setGravity(Gravity.CENTER_HORIZONTAL);
-        sub.setPadding(0, dp(4), 0, dp(14));
-        root.addView(sub);
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.HORIZONTAL);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
 
-        // ── 状态 ──
+        TextView heroTitle = new TextView(this);
+        heroTitle.setText("答题锁");
+        heroTitle.setTextSize(20);
+        heroTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        heroTitle.setTextColor(Ui.INK);
+        heroTop.addView(heroTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        statusPill = new TextView(this);
+        statusPill.setTextSize(12);
+        statusPill.setTypeface(Typeface.DEFAULT_BOLD);
+        statusPill.setTextColor(Color.WHITE);
+        statusPill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        statusPill.setBackground(Ui.round(Ui.PRIMARY, 14, this));
+        heroTop.addView(statusPill);
+        hero.addView(heroTop);
+
+        heroBig = new TextView(this);
+        heroBig.setTextSize(30);
+        heroBig.setTypeface(Typeface.DEFAULT_BOLD);
+        heroBig.setTextColor(Ui.INK);
+        heroBig.setPadding(0, dp(12), 0, 0);
+        hero.addView(heroBig);
+
+        heroSub = new TextView(this);
+        heroSub.setTextSize(13);
+        heroSub.setTextColor(Ui.SUB);
+        heroSub.setLineSpacing(dp(3), 1f);
+        heroSub.setPadding(0, dp(6), 0, 0);
+        hero.addView(heroSub);
+
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(Ui.round(Ui.SOFT, 4, this));
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        trackLp.topMargin = dp(14);
+        track.setLayoutParams(trackLp);
+
+        heroFill = new View(this);
+        heroFill.setBackground(Ui.round(Ui.PRIMARY, 4, this));
+        track.addView(heroFill, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        hero.addView(track);
+
+        root.addView(hero);
+
+        // ── 状态（详细口径，首屏只要结论，细节放这里）──
+        root.addView(Ui.header(this, "详细状态"));
         statusView = new TextView(this);
-        statusView.setTextSize(15);
+        statusView.setTextSize(13);
         statusView.setTextColor(Ui.INK);
         statusView.setBackground(Ui.roundStroke(Ui.SOFT, Ui.SOFT_LINE, 1, 14, this));
         statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
@@ -953,6 +1004,33 @@ public class MainActivity extends Activity {
                         restLeft / 60000L, (restLeft % 60000L) / 1000L),
                 GuardState.watchMinutes(this),
                 GuardState.questionsPerRound(this)));
+
+        // ── 顶部状态卡：结论先行，其余压成一行 ──
+        boolean pausedHero = GuardState.paused(this);
+        long leftSafe = Math.max(0L, left);
+        if (statusPill != null) {
+            statusPill.setText(!on ? "已关闭" : (pausedHero ? "免打扰" : "守护中"));
+            statusPill.setBackground(Ui.round(
+                    !on ? Ui.SUB : (pausedHero ? Ui.ORANGE : Ui.PRIMARY), 14, this));
+        }
+        if (heroBig != null) {
+            heroBig.setText("今日已用 " + (GuardState.todayMs(this) / 60000L) + " 分钟");
+        }
+        if (heroSub != null) {
+            heroSub.setText("本轮还剩 " + (leftSafe / 60000L) + " 分 "
+                    + String.format(Locale.US, "%02d", (leftSafe % 60000L) / 1000L) + " 秒"
+                    + "　·　今日答题 " + GuardState.todayAnswered(this) + " 轮"
+                    + "\n" + (restLeft < 0 ? "不作息提醒"
+                    : "约 " + (restLeft / 60000L) + " 分 "
+                    + String.format(Locale.US, "%02d", (restLeft % 60000L) / 1000L)
+                    + " 秒后强制休息"));
+        }
+        if (heroFill != null) {
+            long span = Math.max(60_000L, GuardState.watchMinutes(this) * 60_000L);
+            float frac = leftSafe <= 0 ? 0f : Math.min(1f, leftSafe / (float) span);
+            heroFill.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, Math.max(0.02f, frac)));
+        }
 
         boolean overlay = Settings.canDrawOverlays(this);
         boolean usage = GameWatcher.hasPermission(this);
