@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
+        GuardState.clearLegacyPin(this);
         // P0-2 合规闸门：监护人知情同意（首次 / 隐私政策更新后必弹），通过后才进口令门禁。
         ensureConsent(this::enterGate);
     }
@@ -488,7 +490,6 @@ public class MainActivity extends Activity {
         pinModeInfo.setTextColor(Ui.SUB);
         pinModeInfo.setPadding(0, dp(2), 0, dp(6));
         root.addView(pinModeInfo);
-        root.addView(Ui.ghost(this, "设置 / 修改家长口令", v -> showSetPinDialog()));
 
         // ── 开关 ──
         root.addView(Ui.header(this, "开关"));
@@ -1100,11 +1101,9 @@ public class MainActivity extends Activity {
             }
         }
         if (pinModeInfo != null) {
-            boolean custom = GuardState.hasParentPin(this);
-            pinModeInfo.setText(custom
-                    ? "当前：自定义口令（已设置，进入家长模式要输这个）"
-                    : "当前：时间动态口令（按屏幕上显示的时间算）");
-            pinModeInfo.setTextColor(custom ? Ui.GOOD_TXT : Ui.SUB);
+            pinModeInfo.setText("口令＝屏幕上时间的「时 + 分」之和的个位，每分钟变一次；"
+                    + "输错 1 次即锁定，锁定时长＝观看阈值。规则印在《家长交付卡》上。");
+            pinModeInfo.setTextColor(Ui.SUB);
         }
         refreshDevices();
         if (historyInfo != null) {

@@ -8,37 +8,36 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 家长口令门禁 —— 全应用唯一的家长身份入口。
  *
- * <p><b>权威规则（docs/知识库-电视答题锁.md §三）：</b>
+ * <p><b>权威规则（docs/知识库-电视答题锁.md §三，与电视端同一套）：</b>
  * <ul>
- *   <li>动态口令 = 24 小时制「小时 + 分钟」之和的个位（16:34 → 0，09:07 → 6）。</li>
+ *   <li>口令 = 24 小时制「小时 + 分钟」之和的个位（16:34 → 0，09:07 → 6）。</li>
  *   <li>屏上只显示实时 HH:mm，<b>不显示规则、不显示算式、不显示答案</b>（红线第 10 条）。</li>
- *   <li>只认 1 位数字，按下即校验；自定义口令（4~6 位）→ 输够配置长度立即校验。</li>
+ *   <li><b>只认 1 位数字，按下一个数字键立即校验</b>——没有「确定」按钮，
+ *       孩子点一下就等于用掉唯一一次机会。</li>
  *   <li><b>试错只有 1 次机会</b>（PIN_FAIL_CAP = 1），输错立即锁定（红线第 12 条）。</li>
  *   <li>锁定时长 = 观看阈值分钟数（默认 10 分钟），不是 30 秒。</li>
  *   <li>时间源 TrustedClock（HTTP Date 校时），改系统时间不算数。</li>
  *   <li>不暴露「还能试几次」，锁定时只给倒计时。</li>
  * </ul>
  *
- * <p>2.2.11 视觉重做：不再是系统默认 AlertDialog 白板，改为品牌化卡片
- * （顶部品牌行 + 时间/口令主面板 + 状态行 + 药丸输入框 + 文字取消），
- * 锁定态整块转红并给大字倒计时，输入框降透明并禁用，孩子一看就知道「现在进不去」。
+ * <p>2.2.12：去掉「自定义多位口令」，与电视端完全对齐成时间动态口令 + 0~9 数字键盘。
+ * 之前手机端允许家长设 4~6 位固定口令，等于把「每分钟变一次」这条防线去掉了；
+ * 现在固定口令只剩迁移残留，统一清除（见 {@link GuardState#clearLegacyPin}）。
  */
 public final class PinGate {
 
@@ -51,15 +50,13 @@ public final class PinGate {
 
     public static void verify(Context ctx, Runnable onOk) {
         final boolean isActivity = ctx instanceof Activity;
-        final boolean custom = GuardState.hasParentPin(ctx);
-        final int needLen = custom ? GuardState.parentPin(ctx).length() : 1;
-        // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错（2.2.8 起）。
+        // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错。
         TrustedClock.syncAsync(ctx);
 
         final int pad = Ui.dp(ctx, 22);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, Ui.dp(ctx, 20), pad, Ui.dp(ctx, 8));
+        box.setPadding(pad, Ui.dp(ctx, 20), pad, Ui.dp(ctx, 10));
         box.setBackground(Ui.round(Ui.CARD, 24, ctx));
 
         // ── 品牌行：左「答题锁」右「家长验证」 ──
@@ -84,74 +81,83 @@ public final class PinGate {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(brandRow);
 
-        // ── 主面板：动态口令显示大字时间；自定义口令显示「家长口令」 ──
+        // ── 主面板：实时时间大字（只给时间，不给规则） ──
         LinearLayout plate = new LinearLayout(ctx);
         plate.setOrientation(LinearLayout.VERTICAL);
         plate.setGravity(Gravity.CENTER);
-        plate.setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 18), Ui.dp(ctx, 16), Ui.dp(ctx, 18));
+        plate.setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 16), Ui.dp(ctx, 16), Ui.dp(ctx, 16));
         plate.setBackground(Ui.round(Ui.SOFT, 20, ctx));
         LinearLayout.LayoutParams plateLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plateLp.topMargin = Ui.dp(ctx, 16);
+        plateLp.topMargin = Ui.dp(ctx, 14);
         box.addView(plate, plateLp);
 
         final TextView clock = new TextView(ctx);
         clock.setGravity(Gravity.CENTER);
         clock.setTypeface(Typeface.DEFAULT_BOLD);
         clock.setTextColor(Ui.INK);
-        if (custom) {
-            clock.setText("家长口令");
-            clock.setTextSize(26);
-        } else {
-            clock.setText(GuardState.pinClock());
-            clock.setTextSize(56);
-            clock.setLetterSpacing(0.04f);
-        }
+        clock.setText(GuardState.pinClock());
+        clock.setTextSize(56);
+        clock.setLetterSpacing(0.04f);
         plate.addView(clock);
 
         final TextView plateSub = new TextView(ctx);
-        plateSub.setText(custom ? "输入 " + needLen + " 位数字" : "输入一位数字");
+        plateSub.setText("输入一位数字");
         plateSub.setTextSize(13);
         plateSub.setTextColor(Ui.SUB);
         plateSub.setGravity(Gravity.CENTER);
-        plateSub.setPadding(0, Ui.dp(ctx, 6), 0, 0);
+        plateSub.setPadding(0, Ui.dp(ctx, 4), 0, 0);
         plate.addView(plateSub);
 
-        // ── 状态行（正常提示 / 输错 / 锁定倒计时）──
+        // ── 状态行（正常时空白 / 输错 / 锁定倒计时） ──
         final TextView tip = new TextView(ctx);
         tip.setText("");
         tip.setTextSize(13);
         tip.setTextColor(Ui.SUB);
         tip.setGravity(Gravity.CENTER);
-        tip.setPadding(0, Ui.dp(ctx, 12), 0, Ui.dp(ctx, 10));
+        tip.setPadding(0, Ui.dp(ctx, 10), 0, Ui.dp(ctx, 4));
         box.addView(tip);
 
-        // ── 输入框：药丸形、居中大字 ——─
-        final EditText input = new EditText(ctx);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setGravity(Gravity.CENTER);
-        input.setTextSize(26);
-        input.setSingleLine(true);
-        input.setLetterSpacing(custom ? 0.35f : 0.2f);
-        input.setTextColor(Ui.INK);
-        input.setBackground(Ui.roundStroke(Ui.SOFT, Ui.SOFT_LINE, 1, 16, ctx));
-        input.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 14));
-        // 卡住输入上限：多输不进，输够即校验
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(needLen)});
-        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        box.addView(input, inputLp);
+        // ── 数字键盘：0~9，按下一个即校验（没有「确定」） ──
+        final List<TextView> keys = new ArrayList<>();
+        String[][] rows = new String[][]{
+                {"1", "2", "3", "4", "5"},
+                {"6", "7", "8", "9", "0"},
+        };
+        for (String[] row : rows) {
+            LinearLayout line = new LinearLayout(ctx);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lineLp.topMargin = Ui.dp(ctx, 6);
+            box.addView(line, lineLp);
+            for (final String d : row) {
+                TextView k = new TextView(ctx);
+                k.setText(d);
+                k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+                k.setTypeface(Typeface.DEFAULT_BOLD);
+                k.setTextColor(Ui.INK);
+                k.setGravity(Gravity.CENTER);
+                k.setBackground(Ui.round(Ui.SOFT, 14, ctx));
+                k.setClickable(true);
+                k.setFocusable(true);
+                LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(
+                        0, Ui.dp(ctx, 62), 1f);
+                kLp.setMargins(Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4), 0);
+                line.addView(k, kLp);
+                keys.add(k);
+            }
+        }
 
         // ── 取消：文字按钮，靠右，弱化 ──
         TextView cancel = new TextView(ctx);
         cancel.setText("取消");
         cancel.setTextSize(14);
         cancel.setTextColor(Ui.SUB);
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setPadding(0, Ui.dp(ctx, 16), 0, Ui.dp(ctx, 8));
-        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        box.addView(cancel, cancelLp);
+        cancel.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        cancel.setPadding(0, Ui.dp(ctx, 14), Ui.dp(ctx, 4), Ui.dp(ctx, 6));
+        box.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ── 构建 Dialog（无标题栏，圆角卡片自带视觉） ──
         final AlertDialog.Builder builder;
@@ -178,7 +184,7 @@ public final class PinGate {
         }
         cancel.setOnClickListener(v -> dlg.dismiss());
 
-        // ── 锁定态渲染 ──
+        // ── 锁定态渲染：整块转柔红 + 键盘失效 + 大字倒计时 ──
         final boolean[] locked = {GuardState.pinLockLeftMs(ctx) > 0};
         final Runnable renderLock = new Runnable() {
             @Override
@@ -189,13 +195,14 @@ public final class PinGate {
                     plate.setBackground(Ui.roundStroke(LOCK_BG, LOCK_LINE, 1, 20, ctx));
                     clock.setTextColor(Ui.BAD_TXT);
                     plateSub.setTextColor(Ui.BAD_TXT);
-                    plateSub.setText(custom ? "输入 " + needLen + " 位数字" : "输入一位数字");
                     tip.setTextColor(Ui.BAD_TXT);
                     tip.setTypeface(Typeface.DEFAULT_BOLD);
                     tip.setText(lockText(left));
-                    if (input.isEnabled()) {
-                        input.setEnabled(false);
-                        input.setAlpha(0.35f);
+                    for (TextView k : keys) {
+                        if (k.isEnabled()) {
+                            k.setEnabled(false);
+                            k.setAlpha(0.35f);
+                        }
                     }
                 } else {
                     boolean was = locked[0];
@@ -206,25 +213,27 @@ public final class PinGate {
                     tip.setTypeface(Typeface.DEFAULT);
                     tip.setTextColor(Ui.SUB);
                     tip.setText("");
-                    if (was && !input.isEnabled()) {
-                        input.setEnabled(true);
-                        input.setAlpha(1f);
+                    if (was) {
+                        for (TextView k : keys) {
+                            if (!k.isEnabled()) {
+                                k.setEnabled(true);
+                                k.setAlpha(1f);
+                            }
+                        }
                     }
                 }
             }
         };
         renderLock.run();
 
-        // ── 提交逻辑：校验 + 限速 ──
-        final Runnable submit = new Runnable() {
-            @Override
-            public void run() {
-                long left = GuardState.pinLockLeftMs(ctx);
-                if (left > 0) {
+        // ── 提交：按下的那一位就是全部输入，点一次即判定 ──
+        final class Submit {
+            void run(String digit) {
+                if (GuardState.pinLockLeftMs(ctx) > 0) {
                     renderLock.run();
                     return;
                 }
-                if (GuardState.checkPin(ctx, input.getText().toString())) {
+                if (GuardState.checkPin(ctx, digit)) {
                     GuardState.clearPinFails(ctx);
                     dlg.dismiss();
                     if (onOk != null) {
@@ -232,43 +241,25 @@ public final class PinGate {
                     }
                 } else {
                     GuardState.notePinFail(ctx);
-                    input.setText("");
                     // 2.2.8：不报剩余次数、不报锁定时长。真实规则是「1 次机会」，
                     // 说「还能试 N 次」= 当面把防线说破（知识库红线第 12 条）。
                     Toast.makeText(ctx, "口令不对", Toast.LENGTH_SHORT).show();
                     renderLock.run();
                 }
             }
-        };
-
-        // ── 输入即时校验：输够位数立即校验，省掉「确定/进入」那一下 ──
-        final TextWatcher watcher = new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
+        }
+        final Submit submit = new Submit();
+        for (final TextView k : keys) {
+            k.setOnClickListener(v -> {
                 if (locked[0]) {
+                    renderLock.run();
                     return;
                 }
-                if (s.length() >= needLen) {
-                    input.removeTextChangedListener(this);
-                    submit.run();
-                    // 校验失败会把字段清空，弹窗还在就重新挂上 watcher 继续等下一次输够
-                    if (dlg.isShowing()) {
-                        input.addTextChangedListener(this);
-                    }
-                }
-            }
-        };
-        input.addTextChangedListener(watcher);
+                submit.run(k.getText().toString());
+            });
+        }
 
-        // ── 每秒刷新时钟 + 锁定倒计时；归零自动解锁输入框 ──
+        // ── 每秒刷新时钟 + 锁定倒计时；归零自动解锁键盘 ──
         final Handler h = new Handler(Looper.getMainLooper());
         final Runnable tick = new Runnable() {
             @Override
@@ -276,9 +267,7 @@ public final class PinGate {
                 if (!dlg.isShowing()) {
                     return;
                 }
-                if (!custom) {
-                    clock.setText(GuardState.pinClock());
-                }
+                clock.setText(GuardState.pinClock());
                 renderLock.run();
                 h.postDelayed(this, 1000);
             }

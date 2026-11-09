@@ -47,6 +47,8 @@ public class GuardService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        // 2.2.12：手机端只认时间动态口令，清掉老版本留下的固定口令
+        GuardState.clearLegacyPin(this);
         createChannel();
         startForeground(NOTI_ID, buildNotification("答题锁运行中", "亮屏使用到点会弹题"));
         pm = (PowerManager) getSystemService(Context.POWER_SERVICE);

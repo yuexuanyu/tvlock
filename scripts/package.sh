@@ -44,7 +44,9 @@ root, out, version = sys.argv[1], sys.argv[2], sys.argv[3]
 top = "tvlock-" + version                       # 顶层目录：纯 ASCII
 EXCLUDE_DIRS = {"build", ".gradle", "__pycache__", ".idea", "logs", ".git",
                 # g48：tools/ 是售后侧工具（发码器、题库签名服务、授权码生成器），绝不随包发客户
-                "tools", "keys"}
+                "tools", "keys",
+                # 本机渲染工具链（LibreOffice Kit 177MB）：不是交付物，绝不入包
+                ".tools"}
 EXCLUDE_FILES = {"local.properties", ".DS_Store", "signing.properties"}
 EXCLUDE_EXT = {".iml", ".zip"}
 

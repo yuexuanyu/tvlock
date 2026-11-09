@@ -107,13 +107,29 @@ public final class GuardState {
     }
 
     // ── 家长口令 ──────────────────────────────────────────
+    /**
+     * 2.2.12：手机端只保留「时间动态口令」，与电视端完全一致。
+     *
+     * <p>2.2.7~2.2.11 期间手机端允许家长设 4~6 位固定口令，等于把「每分钟变一次」
+     * 这条防线整条拆掉（孩子看一眼、记一次，之后永久失效）。现改为固定口令一律不认，
+     * 老版本存下的值由 {@link #clearLegacyPin(Context)} 在启动时清除。
+     */
+    public static final boolean ONLY_DYNAMIC_PIN = true;
+
+    /** 清掉历史遗留的自定义口令（2.2.12 起手机端不再支持固定口令）。 */
+    public static void clearLegacyPin(Context ctx) {
+        if (prefs(ctx).contains(K_PIN)) {
+            prefs(ctx).edit().remove(K_PIN).apply();
+        }
+    }
+
     public static String parentPin(Context ctx) {
         return prefs(ctx).getString(K_PIN, "");
     }
 
-    /** 是否已设置「自定义家长口令」（非空即启用，覆盖时间动态口令）。 */
+    /** 是否已设置「自定义家长口令」——2.2.12 起恒为 false（只认时间动态口令）。 */
     public static boolean hasParentPin(Context ctx) {
-        return !parentPin(ctx).isEmpty();
+        return !ONLY_DYNAMIC_PIN && !parentPin(ctx).isEmpty();
     }
 
     /** 设置 / 清除自定义家长口令；传空字符串即恢复为时间动态口令。 */
@@ -130,7 +146,7 @@ public final class GuardState {
      * </ul>
      */
     public static boolean checkPin(Context ctx, String input) {
-        String custom = parentPin(ctx);
+        String custom = ONLY_DYNAMIC_PIN ? "" : parentPin(ctx);
         if (!custom.isEmpty()) {
             return custom.equals(input == null ? "" : input.trim());
         }
