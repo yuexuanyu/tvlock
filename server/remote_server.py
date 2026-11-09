@@ -859,6 +859,34 @@ class Store:
             c.execute("DELETE FROM consents WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM accounts WHERE id=?", (account_id,))
 
+    def purge_expired_children_data(self, months=None):
+        """按留存期限清理过期儿童数据（个保法第 47 条：必要的最短时间）。
+
+        统计口径：每张表的**行为发生时间**（优先 created，其次 ts/updated/time）早于
+        now - RETENTION_MONTHS*30 天即删除。月份按 30 天近似——留存期限是对家长承诺的
+        「不超过 X 个月」，近似取整只会更早删除，不会更晚，方向安全。
+        返回 {表名: 删除行数}，没有删除时返回空 dict。
+        """
+        months = RETENTION_MONTHS if months is None else int(months)
+        cutoff = int(time.time()) - months * 30 * 86400
+        removed = {}
+        with self.lock, self._conn() as c:
+            for t in ("commands", "sub_events", "account_config",
+                      "phone_status", "consents"):
+                try:
+                    cols = [r["name"] for r in
+                            c.execute("PRAGMA table_info(%s)" % t).fetchall()]
+                except Exception:
+                    continue
+                col = next((x for x in ("created", "ts", "updated", "time")
+                            if x in cols), None)
+                if col is None:
+                    continue          # 该表没有时间列，无法判断年龄，跳过（不冒险删）
+                cur = c.execute("DELETE FROM %s WHERE %s < ?" % (t, col), (cutoff,))
+                if cur.rowcount:
+                    removed[t] = cur.rowcount
+        return removed
+
     # ---------- 设备 ----------
     def device(self, dev_id):
         with self.lock, self._conn() as c:
@@ -1356,11 +1384,17 @@ SERVER_VERSION = "tvlock-remote/2.3.0"
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
 PRIVACY_VERSION = "2026-11-09"
+# 儿童个人信息留存期限（个月）。个保法第 47 条要求「保存期限为实现处理目的所必要的最短时间」，
+# 家长侧需要一个可告知的具体数字。取 12 个月：覆盖一个完整学年，够做「学期对比」这类家长会问的统计，
+# 又不至于无限累积。到期由 purge_expired_children_data() 清理（见本文件同名函数）。
+RETENTION_MONTHS = 12
 PRIVACY_TEXT = (
     "我们（答题锁）为帮助家长管理孩子观看时长而收集少量儿童信息：年级、每日/累计使用时长、"
     "答题记录、游戏管控状态。用途：匹配题库、判断何时触发答题、统计节奏。数据经加密传输，"
-    "自更新安装包做证书锁定校验。您作为监护人享有查询、更正、删除、注销及撤回同意的权利；"
-    "撤回不影响此前处理的效力。完整《儿童个人信息处理规则与隐私政策》见 docs/40。"
+    "自更新安装包做证书锁定校验。以上信息自产生之日起保存 " + str(RETENTION_MONTHS) + " 个月，"
+    "到期自动删除；未满 14 周岁的信息仅在您（监护人）明示同意后处理。"
+    "您作为监护人享有查询、更正、删除、注销及撤回同意的权利；撤回不影响此前处理的效力。"
+    "完整《儿童个人信息处理规则与隐私政策》见 docs/40。"
 )
 
 
@@ -2902,6 +2936,16 @@ def main():
     POLL_INTERVAL_MS = max(5, a.poll) * 1000
     ADMIN_TOKEN = (a.admin_token or "").strip()
     STORE = Store(a.db)
+    # 留存期限清理（个保法第 47 条）：启动先跑一次，之后由外部 cron 每天调
+    # `python3 remote_server.py --purge` 或直接重启进程亦可。失败绝不阻断启动。
+    try:
+        _rm = STORE.purge_expired_children_data()
+        if _rm:
+            print("[retention] 已按 %d 个月期限清理过期儿童数据：%s"
+                  % (RETENTION_MONTHS, _rm))
+    except Exception as _e:
+        print("[retention] 清理失败（不影响启动）：%s" % _e)
+
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print("电视看护服务端已启动：http://%s:%d" % (a.host, a.port))
     print("数据库：%s" % os.path.abspath(a.db))

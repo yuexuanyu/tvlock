@@ -115,7 +115,10 @@ with zipfile.ZipFile(p) as z:
     leaked = [n for n in names
               if "/app/build/" in n or "/.gradle/" in n
               or n.endswith("/local.properties") or "/logs/" in n
-              or "__pycache__" in n or n.endswith(".DS_Store")]
+              or "__pycache__" in n or n.endswith(".DS_Store")
+              # 签名材料与售后侧工具：一旦随包发出 = 私钥+口令外泄 / 发码器外泄
+              or n.endswith("/signing.properties") or "/keys/" in n
+              or "/tools/" in n or n.endswith(".jks") or n.endswith(".keystore")]
     if leaked:
         print("ERROR: 包内混进了本机产物 %d 个，例：%s" % (len(leaked), leaked[:3]))
         sys.exit(1)
