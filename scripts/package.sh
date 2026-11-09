@@ -53,16 +53,16 @@ total = 0
 
 # apk/ 下同时存在 g31…g37 七个**不同版本**的真实产物（各自的哈希写进过文档，不能覆盖）。
 # 交付包里只留最新那份：五个 APK 只会让客户以为要选一个装。
-apk_keep = ""
+# g48 起改用显式「本版要发的那几份」：三端各一份，名字固定为 *-latest.apk。
+# 为什么不再靠名字挑最新：apk/ 里同时有 KioskLauncher-2.2.3.apk、KioskLauncher-g48.apk、
+# 答题锁-tv-2.2.4-vc48-*.apk 三套命名，按字符串比大小会挑错（2.2.3 比 g48 长），
+# 曾经把 2.2.3 打进 2.2.4 的交付包；而且旧逻辑只放行一个 apk，手机端/运维助手根本没进包。
+apk_ship = set()
 apk_dir = os.path.join(root, "apk")
 if os.path.isdir(apk_dir):
-    cands = [n for n in os.listdir(apk_dir)
-             if n.startswith("KioskLauncher-") and n.endswith(".apk")]
-    if cands:
-        def ver(n):
-            tag = n[len("KioskLauncher-"):-len(".apk")]
-            return (len(tag), tag)          # g9 < g35
-        apk_keep = max(cands, key=ver)
+    for n in ("KioskLauncher-latest.apk", "guard-latest.apk", "console-latest.apk"):
+        if os.path.exists(os.path.join(apk_dir, n)):
+            apk_ship.add(n)
 
 if os.path.exists(out):
     os.remove(out)
@@ -79,8 +79,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
                 continue
             rel = os.path.relpath(full, root)
             # apk/ 只留最新的那份，其余同字节副本不进包
-            if apk_keep and rel.startswith("apk" + os.sep) and name.endswith(".apk") \
-                    and name != apk_keep:
+            if rel.startswith("apk" + os.sep) and name.endswith(".apk") and name not in apk_ship:
                 continue
             arc = top + "/" + rel.replace(os.sep, "/")
             info = zipfile.ZipInfo.from_file(full, arc)
