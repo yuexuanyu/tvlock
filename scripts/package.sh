@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 电视答题锁 · 打交付包
 #
-#   ./scripts/package.sh            # 默认 g37
-#   ./scripts/package.sh g37        # 指定版本标签
+#   ./scripts/package.sh            # 默认按 build.gradle 自动取版本（如 g48-2.2.4）
+#   ./scripts/package.sh mytag      # 手动指定版本标签
 #
 # 为什么不用系统 zip：
 #   1. macOS 自带 zip 会把中文文件名写成一堆问号（没打 UTF-8 flag），
@@ -19,7 +19,14 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-VERSION="${1:-g37}"
+# 版本号不再手写：从 KioskLauncher/app/build.gradle 读，避免包名与内容脱节
+if [ $# -ge 1 ]; then
+  VERSION="$1"
+else
+  _vc="$(sed -n 's/.*versionCode \([0-9]*\).*/\1/p' "$ROOT/KioskLauncher/app/build.gradle" | head -1)"
+  _vn="$(sed -n "s/.*versionName ['\"]\([^'\"]*\)['\"].*/\1/p" "$ROOT/KioskLauncher/app/build.gradle" | head -1)"
+  VERSION="g${_vc}-${_vn}"
+fi
 OUT="$(cd "$ROOT/.." && pwd)/电视答题锁-交付包-${VERSION}.zip"
 PY="${PY:-python3}"
 
