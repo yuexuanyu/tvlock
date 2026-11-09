@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>家长口令卡 · 电视答题锁</title>
+<style>
+  @page { size: A4; margin: 8mm; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         color:#1a1a1a; -webkit-print-color-adjust: exact; }
+  .card { border:1.5px solid #333; border-radius:6px; padding:5mm 6mm; height:131mm; overflow:hidden; }
+  .cut { border-top:1px dashed #999; margin:4.5mm 0; position:relative; }
+  .cut span { position:absolute; left:50%; top:-9px; transform:translateX(-50%);
+              background:#fff; color:#999; font-size:9pt; padding:0 6px; }
+  h1 { font-size:15pt; margin:0 0 2mm; letter-spacing:.5px; }
+  .sub { font-size:8.5pt; color:#555; margin:0 0 2.5mm; }
+  .rule { font-size:10.5pt; line-height:1.45; background:#f4f7fb; border-left:4px solid #3b6ea5;
+          padding:2.4mm 3.2mm; margin:0 0 2.8mm; }
+  .rule b { font-size:12pt; }
+  table { width:100%; border-collapse:collapse; font-size:9pt; margin:0 0 2.4mm; }
+  th,td { border:1px solid #bbb; padding:1.1mm 1.8mm; text-align:left; }
+  th { background:#eef2f6; font-weight:600; }
+  td.n { font-weight:700; font-size:11pt; text-align:center; width:24mm; }
+  ol { margin:0 0 2.4mm; padding-left:5mm; font-size:9pt; line-height:1.45; }
+  .warn { border:1px solid #c0392b; background:#fdf3f2; border-radius:4px; padding:1.8mm 3mm;
+          font-size:9pt; line-height:1.45; margin:0 0 2.4mm; }
+  .warn b { color:#c0392b; }
+  .foot { display:flex; justify-content:space-between; font-size:8.5pt; color:#444; margin-top:1.5mm; }
+  .perm { font-size:9pt; line-height:1.55; }
+</style></head><body>
+
+<div class="card">
+  <h1>家长口令卡</h1>
+  <p class="sub">电视答题锁 · 请与设备分开保管，不要贴在电视旁边</p>
+  <div class="rule">看屏上的时间（24 小时制），<b>把「小时」和「分钟」相加，取个位数字</b>。<br>
+    例：屏上 <b>16:34</b> → 16+34=50 → 按 <b>0</b>；屏上 <b>09:07</b> → 9+7=16 → 按 <b>6</b>。</div>
+  <table>
+    <tr><th>屏上时间</th><th>算式</th><th>按哪个数字</th></tr>
+    <tr><td>16:34</td><td>16 + 34 = 50</td><td class="n">0</td></tr>
+    <tr><td>09:07</td><td>9 + 7 = 16</td><td class="n">6</td></tr>
+    <tr><td>21:15</td><td>21 + 15 = 36</td><td class="n">6</td></tr>
+    <tr><td>07:42</td><td>7 + 42 = 49</td><td class="n">9</td></tr>
+  </table>
+  <ol>
+    <li>屏上<b>只显示时间</b>，不显示算式和答案——这是故意的。</li>
+    <li>每分钟变一次，算完立刻按；跨分钟了就按新时间重算。</li>
+    <li><b>只按 1 位数字</b>，按下即校验，没有「确认」键。</li>
+    <li>允许 ±1 分钟误差，刚好跨分钟那一下不会白按。</li>
+  </ol>
+  <div class="warn"><b>试错只有 1 次机会。</b>输错一次立即锁定，锁定时间 = 观看阈值（默认 10 分钟），
+    到点自动恢复，不用重启。改手机/电视的系统时间没用，设备会向网络校时。</div>
+  <div class="foot"><span>电视：遥控器「菜单」键 → 口令 → 家长设置</span><span>手机：App 首屏 → 家长模式</span></div>
+</div>
+
+<div class="cut"><span>沿虚线裁开（第二份单独收好）</span></div>
+
+<div class="card">
+  <h1>家长口令卡（备用）</h1>
+  <p class="sub">电视答题锁 · 遗失时用这一份</p>
+  <div class="rule">看屏上的时间（24 小时制），<b>把「小时」和「分钟」相加，取个位数字</b>。<br>
+    例：屏上 <b>21:15</b> → 21+15=36 → 按 <b>6</b>；屏上 <b>07:42</b> → 7+42=49 → 按 <b>9</b>。</div>
+  <table>
+    <tr><th>屏上时间</th><th>算式</th><th>按哪个数字</th></tr>
+    <tr><td>13:08</td><td>13 + 8 = 21</td><td class="n">1</td></tr>
+    <tr><td>18:59</td><td>18 + 59 = 77</td><td class="n">7</td></tr>
+    <tr><td>11:11</td><td>11 + 11 = 22</td><td class="n">2</td></tr>
+    <tr><td>23:47</td><td>23 + 47 = 70</td><td class="n">0</td></tr>
+  </table>
+  <div class="perm"><b>忘记规则 / 换机 / 重装</b>：不要自行卸载重装（会清掉统计与配置）。<br>
+    联系我们，报设备上的<b>绑定码</b>（电视端家长设置首页可见）。<br>
+    售后联系人：＿＿＿＿＿＿＿＿＿　电话：＿＿＿＿＿＿＿＿＿＿＿</div>
+  <div class="warn" style="margin-top:2mm">数据只用于出题与家长查看，服务端<b>保存 12 个月</b>后自动删除；
+    家长可随时在管理页导出或要求注销。</div>
+  <div class="foot"><span>装机日期：＿＿＿＿＿＿</span><span>家长签字：＿＿＿＿＿＿＿＿</span></div>
+</div>
+
+</body></html>
