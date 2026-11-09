@@ -18,3 +18,5 @@ apk/
 
 # ── macOS ──
 .DS_Store
+# ── 签名口令：绝不入库/不上传 GitHub（本机与交付包内保留）──
+**/signing.properties

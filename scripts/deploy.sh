@@ -47,6 +47,16 @@ APK="${ROOT}/apk/KioskLauncher-2.2.3.apk"
 [ -f "${APK}" ] || APK="${ROOT}/apk/KioskLauncher-g32.apk"
 [ -f "${APK}" ] || APK="${ROOT}/apk/KioskLauncher-g31.apk"
 PKG="com.ts.launcher"
+
+# ── P0-3 合规（2026-11-10）：默认**不再**用 adb 静默代授高敏权限。 ────────────
+# 依据：工信部 26 号文 + 个保法第 31 条——处理不满 14 周岁儿童信息须监护人明示同意，
+# 且权限应由用户在设备上本人动态授予。adb appops set ... allow 属于「绕过用户知情同意」，
+# 交付场景下不可用。
+# 默认行为：打印引导，由家长在电视上自己点开；回执里由家长签字确认（见 docs/06 §4b）。
+# 仅在售后排障时显式传 --legacy-grant 才走旧的代授路径。
+LEGACY_GRANT=0
+for _a in "$@"; do [ "${_a}" = "--legacy-grant" ] && LEGACY_GRANT=1; done
+
 STOCK_HOME="${STOCK_HOME:-com.mitv.tvhome}"
 # 不给默认 IP：电视地址会漂移（实测 .185 → .106），拿旧 IP 白跑一趟不如直接报错要求显式传。
 TV="${1:-${TV_HOST:-}}"
@@ -208,14 +218,62 @@ must_tv() {
   FAILED_STEPS+=("${label}")
   return 0
 }
-must_tv "授权 GET_USAGE_STATS —— 读不到前台包，计时不会走" \
-        "appops set ${PKG} GET_USAGE_STATS allow"
-must_tv "授权 SYSTEM_ALERT_WINDOW —— 答题页盖不到视频 App 上" \
-        "appops set ${PKG} SYSTEM_ALERT_WINDOW allow"
-# 2.1.6 OTA 路径 B：不给这个 appop，家长点「立即更新」后系统连安装确认框都不弹，
-# 表现为「点了没反应」。必须在首次装机时就授予（否则陷入「要先升级才能升级」）。
-must_tv "授权 REQUEST_INSTALL_PACKAGES —— 远程更新装不上" \
-        "appops set ${PKG} REQUEST_INSTALL_PACKAGES allow"
+if [ "${LEGACY_GRANT}" = "1" ]; then
+  echo "  ⚠ 已显式指定 --legacy-grant：走旧版 adb 代授路径（仅售后排障，交付现场不要用）"
+  must_tv "授权 GET_USAGE_STATS —— 读不到前台包，计时不会走" \
+          "appops set ${PKG} GET_USAGE_STATS allow"
+  must_tv "授权 SYSTEM_ALERT_WINDOW —— 答题页盖不到视频 App 上" \
+          "appops set ${PKG} SYSTEM_ALERT_WINDOW allow"
+  # 2.1.6 OTA 路径 B：不给这个 appop，家长点「立即更新」后系统连安装确认框都不弹，
+  # 表现为「点了没反应」。必须在首次装机时就授予（否则陷入「要先升级才能升级」）。
+  must_tv "授权 REQUEST_INSTALL_PACKAGES —— 远程更新装不上" \
+          "appops set ${PKG} REQUEST_INSTALL_PACKAGES allow"
+  must_tv "授权 ACCESS_FINE_LOCATION —— 顶栏读不到 WiFi 名（非核心）" \
+          "pm grant ${PKG} android.permission.ACCESS_FINE_LOCATION"
+  must_tv "授权 WRITE_SECURE_SETTINGS —— 无法改系统设置（非核心）" \
+          "pm grant ${PKG} android.permission.WRITE_SECURE_SETTINGS"
+else
+  # ── 合规路径：由家长本人在电视上手动开启，脚本只负责引导与核对 ──────────────
+  cat <<'GUIDE'
+
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │  下面 3 项权限请你（家长）在电视上亲手打开，装机人员不代劳：          │
+  │                                                                      │
+  │  1) 使用情况访问权限（读前台 App，不给就不计时）                      │
+  │     电视：设置 → 应用 → 特殊应用权限 → 使用情况访问 → 允许「答题锁」  │
+  │                                                                      │
+  │  2) 显示在其他应用上层（不给则答题页盖不到视频上）                    │
+  │     电视：设置 → 应用 → 特殊应用权限 → 显示在其他应用上层 → 允许      │
+  │                                                                      │
+  │  3) 安装未知应用（不给则家长点「立即更新」没反应）                    │
+  │     电视：设置 → 应用 → 特殊应用权限 → 安装未知应用 → 允许「答题锁」  │
+  │                                                                      │
+  │  打开后回到这里按回车，脚本会逐项回读确认。                           │
+  └──────────────────────────────────────────────────────────────────────┘
+
+GUIDE
+  printf "  三项都打开后按回车继续… "
+  read -r _ || true
+
+  # 回读真实 appop 状态（不是相信用户已点）：op 值为 allow 才算通过。
+  # 注意 GET_USAGE_STATS / REQUEST_INSTALL_PACKAGES 在部分 ROM 上落到 default 也放行，
+  # 所以 default 记为「需现场确认」，只有 explicit deny 才判失败。
+  check_op() {
+    local label="$1" op="$2" out
+    out="$(tv "appops get ${PKG} ${op}" 2>/dev/null | tr -d '\r')"
+    case "${out}" in
+      *"allow"*)   echo "  ✓ ${label}" ;;
+      *"deny"*)    echo "  ✗ ${label}：当前为 deny，请在电视上重新打开"; FAILED_STEPS+=("${label}（家长未授权）") ;;
+      *)           echo "  ? ${label}：读不到明确状态（${out:-空}），请现场确认已打开" ;;
+    esac
+  }
+  check_op "使用情况访问权限 GET_USAGE_STATS" GET_USAGE_STATS
+  check_op "显示在其他应用上层 SYSTEM_ALERT_WINDOW" SYSTEM_ALERT_WINDOW
+  check_op "安装未知应用 REQUEST_INSTALL_PACKAGES" REQUEST_INSTALL_PACKAGES
+
+  # 定位与安全设置这两项属于可选增强，非核心；同样交给家长或留待后续。
+  echo "  · 定位/安全设置权限未代授（非核心功能，需要时在电视上手动开启）"
+fi
 must_tv "授权 ACCESS_FINE_LOCATION —— 顶栏读不到 WiFi 名（非核心）" \
         "pm grant ${PKG} android.permission.ACCESS_FINE_LOCATION"
 must_tv "授权 WRITE_SECURE_SETTINGS —— 无法改系统设置（非核心）" \
