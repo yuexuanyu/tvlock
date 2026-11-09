@@ -206,6 +206,9 @@ public final class QuizOverlay {
             box.addView(new View(app), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 28)));
 
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
             // ── 底部提示（答错时改成「正确答案是 X」） ──
             hintTxt = new TextView(app);
             hintTxt.setText("答对 " + need + " 道才能继续使用手机");
@@ -228,9 +231,6 @@ public final class QuizOverlay {
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             }));
             box.addView(bypass, matchWrap());
-
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,

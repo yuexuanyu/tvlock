@@ -180,6 +180,9 @@ public class QuizActivity extends Activity {
         root.addView(new View(this), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28)));
 
+        root.addView(new View(this), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         // ── 底部提示（答错时改成「正确答案是 X」）──
         hintView = new TextView(this);
         hintView.setTextColor(Ui.SUB);
@@ -201,9 +204,6 @@ public class QuizActivity extends Activity {
             finish();
         }));
         root.addView(bypass, matchWrap());
-
-        root.addView(new View(this), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
 
         setContentView(root);
         showCurrent();
