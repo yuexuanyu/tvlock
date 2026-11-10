@@ -13,6 +13,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Log;
 
 /**
  * 前台服务：每 5 秒推进一次计时。
@@ -31,17 +32,26 @@ import android.os.SystemClock;
 public class GuardService extends Service {
 
     private static final long TICK_MS = 5000L;
+    /** 一次能补记的上限，防止跨夜或误算把时长灌爆。 */
+    private static final long MAX_CATCHUP_MS = 15L * 60_000L;
     /** 单轮补题上限。玩 2 小时欠 120 道，一次答完不现实，分次补。 */
     private static final int MAX_QUIZ_PER_ROUND = 20;
     private static final String CH_ID = "guard";
     private static final int NOTI_ID = 1001;
     /** 看门狗间隔：最长 5 分钟无响应就把自己拉起来一次。 */
-    private static final long WATCHDOG_INTERVAL_MS = 5L * 60L * 1000L;
+    /**
+     * 看门狗间隔。2.4.1 从 5 分钟缩到 1 分钟：真机上家长的抱怨是「随便用、不限制」，
+     * 根因之一是 MIUI 冻住服务后 5 分钟内根本没人计时。缩短到 1 分钟后，
+     * 最坏也只是丢约 1 分钟的账（且 tick 回来时会用亮屏事件补记）。
+     */
+    private static final long WATCHDOG_INTERVAL_MS = 60L * 1000L;
 
     private Handler handler;
     private int tickCount;
     private volatile boolean remoteBusy;
     private long lastTickAt;
+    /** 上一次 tick 的墙钟时刻，用于冻结后回算亮屏时长。 */
+    private long lastWallMs;
     private PowerManager pm;
 
     @Override
@@ -54,6 +64,7 @@ public class GuardService extends Service {
         pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         handler = new Handler(Looper.getMainLooper());
         lastTickAt = SystemClock.elapsedRealtime();
+        lastWallMs = GuardState.now();
         // 题库：先用本地缓存，再后台拉一次（6 小时限频，失败静默）
         QuestionBank.setRemote(QuizSync.loadCached(this));
         QuestionBank.setGrade(GuardState.grade(this));
@@ -129,8 +140,21 @@ public class GuardService extends Service {
         //   tickAt  —— 单调时钟（两次 tick 的间隔），用 elapsedRealtime，改时间也不会算出离谱的 delta。
         long now = GuardState.now();
         long tickAt = SystemClock.elapsedRealtime();
-        long delta = Math.min(tickAt - lastTickAt, TICK_MS * 3);
+        // 2.4.1：服务被冻结过（Doze / MIUI 清理 / 游戏加速）时，tick 之间会空出几十秒到几十分钟。
+        // 原来 Math.min(gap, TICK_MS*3) 一次最多补 15 秒，等于把中间那段观看全丢了。
+        // 现在用使用情况事件的亮屏区间回算，拿不到事件才退回「按间隔补，封顶 15 分钟」。
+        long gap = tickAt - lastTickAt;
+        long delta;
+        if (gap > TICK_MS * 3) {
+            long screenOn = GameWatcher.screenOnMs(this, lastWallMs, now);
+            delta = screenOn >= 0L ? Math.min(screenOn, MAX_CATCHUP_MS) : Math.min(gap, MAX_CATCHUP_MS);
+            Log.i("Guard", "tick 空档 " + (gap / 1000) + "s，补记 " + (delta / 1000) + "s"
+                    + (screenOn >= 0L ? "（亮屏回算）" : "（按间隔回退）"));
+        } else {
+            delta = gap;
+        }
         lastTickAt = tickAt;
+        lastWallMs = now;
 
         // P0-2：未获监护人同意前，不处理儿童个人信息（不计时、不识别游戏、不弹题）。
         if (ConsentSync.needsConsent(this)) {
@@ -246,6 +270,9 @@ public class GuardService extends Service {
                 if (inGame) {
                     forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
                 }
+                if (GameWatcher.selfInForeground(this)) {
+                    return;   // 家长正在 App 里改设置，别用自己的答题页挡住他
+                }
                 if (!QuizOverlay.show(this)) {
                     notifyQuiz();
                 }
@@ -352,10 +379,30 @@ public class GuardService extends Service {
         return null;
     }
 
+    /**
+     * 用户从「最近任务」划掉 App 时，很多国产 ROM 会顺手停掉前台服务。
+     * 这里不做任何「优雅退出」，只把看门狗重新挂一遍并让系统尽快重启自己 ——
+     * 答题锁是家长装的限制工具，被孩子划掉就失效是不能接受的。
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        try {
+            scheduleWatchdog();
+            startService(new Intent(this, GuardService.class));
+        } catch (Throwable t) {
+            Log.w("Guard", "onTaskRemoved 重启失败", t);
+        }
+    }
+
     @Override
     public void onDestroy() {
         if (handler != null) {
             handler.removeCallbacks(ticker);
+        }
+        // 被系统回收（不是家长主动关锁）时，看门狗必须还在，否则就真的不控了。
+        if (GuardState.enabled(this)) {
+            scheduleWatchdog();
         }
         super.onDestroy();
     }

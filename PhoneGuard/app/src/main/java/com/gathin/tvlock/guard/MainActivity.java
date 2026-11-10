@@ -232,6 +232,8 @@ public class MainActivity extends Activity {
      * 规则不写在界面上（孩子看到时间也不知道要干什么）。
      */
     private void askPin() {
+        // 2.4.1：按返回键可以退出这张卡 —— 但必须先 finish() 这个 Activity。
+        // 之前是 dismiss 掉卡面留在空 Activity 上，家长看到的就是白屏。
         PinGate.verify(this, () -> {
             GuardState.clearPinFails(MainActivity.this);
             GuardState.markEntered(MainActivity.this);
@@ -245,7 +247,7 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
             }
-        });
+        }, this::finish);
     }
 
     /** 冷却期提示：不给输入框，倒计时每秒递减；归零后自动进入口令页。 */

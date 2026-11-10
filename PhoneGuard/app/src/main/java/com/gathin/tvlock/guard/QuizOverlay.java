@@ -229,7 +229,7 @@ public final class QuizOverlay {
                 GuardState.releaseRound(app);
                 hide();
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
-            }));
+            }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
             box.addView(bypass, matchWrap());
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(

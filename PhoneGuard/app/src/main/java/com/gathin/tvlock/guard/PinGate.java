@@ -60,9 +60,21 @@ public final class PinGate {
     }
 
     public static void verify(Context ctx, Runnable onOk) {
+        verify(ctx, onOk, null);
+    }
+
+    /**
+     * @param onCancel 按返回键关掉口令卡之后要做什么。传 null 表示这张卡不允许退出
+     *                 （纯门禁场景）。传回调则允许返回键退出，并执行该回调。
+     */
+    public static void verify(Context ctx, Runnable onOk, Runnable onCancel) {
         final boolean isActivity = ctx instanceof Activity;
         // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错。
         TrustedClock.syncAsync(ctx);
+
+        // 口令基准锚定在打开卡片的这一刻：家长看到屏上是 21:17，就按 83 算，
+        // 边看边算输到一半跨分钟也不会被判错（锚点 2 分钟后自动失效，退回实时）。
+        final long pinBase = GuardState.now();
 
         final int pad = Ui.dp(ctx, 22);
         LinearLayout box = new LinearLayout(ctx);
@@ -173,15 +185,11 @@ public final class PinGate {
             }
         }
 
-        // ── 取消：文字按钮，靠右，弱化 ──
-        TextView cancel = new TextView(ctx);
-        cancel.setText("取消");
-        cancel.setTextSize(14);
-        cancel.setTextColor(Ui.SUB);
-        cancel.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        cancel.setPadding(0, Ui.dp(ctx, 14), Ui.dp(ctx, 4), Ui.dp(ctx, 6));
-        box.addView(cancel, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 2.4.1：**不再提供「取消」按钮**。
+        // 原因（真机）：口令卡会在 MainActivity.onCreate → enterGate → askPin() 阶段弹出，
+        // 那一刻 buildUi() 还没跑、Activity 还没有任何内容视图；一按取消 dismiss 掉，
+        // 只剩一个空白 Activity —— 家长看到的就是「直接白屏」。而且这张卡本来就不该
+        // 有「退出」出口：它是门禁，不是提示框。要离开只能输对，或按 Home 键。
 
         // ── 构建 Dialog（无标题栏，圆角卡片自带视觉） ──
         //
@@ -199,7 +207,7 @@ public final class PinGate {
                                     android.R.style.Theme_Material_Light_Dialog_Alert));
         final AlertDialog dlg = builder
                 .setView(box)
-                .setCancelable(false)
+                .setCancelable(onCancel != null)
                 .create();
         // 窗口类型必须在 show() 之前设好，否则 show() 会因缺少 window token 抛 BadTokenException。
         if (overlay && dlg.getWindow() != null) {
@@ -207,6 +215,14 @@ public final class PinGate {
         }
         dlg.show();
         // 关掉淡入淡出：动画期间 Activity 若被 finish，窗口移除会被打断 → 幽灵卡。
+        dlg.setOnCancelListener(d -> {
+            if (dlg.isShowing()) {
+                dlg.dismiss();
+            }
+            if (onCancel != null) {
+                onCancel.run();
+            }
+        });
         if (dlg.getWindow() != null) {
             dlg.getWindow().setWindowAnimations(0);
         }
@@ -215,7 +231,6 @@ public final class PinGate {
             int w = (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.90f);
             dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        cancel.setOnClickListener(v -> dlg.dismiss());
 
         // ── 锁定态渲染：整块转柔红 + 键盘失效 + 大字倒计时 ──
         final boolean[] locked = {GuardState.pinLockLeftMs(ctx) > 0};
@@ -261,34 +276,60 @@ public final class PinGate {
         };
         renderLock.run();
 
-        // ── 提交：按位累积 → 完整命中即通过 / 仍是前缀等下一位 / 否则立即判错 ──
+        // ── 提交：按位累积 ────────────────────────────────────────
+        // 2.4.1 规则（去前导零后答案可能是 1 位或 2 位）：
+        //   完整命中且没有更长的候选 → 立即放行
+        //   完整命中但还存在更长的候选（如 1 与 18）→ 等 900ms 看还有没有下一位
+        //   仍是某个候选的前缀 → 等
+        //   否则立即判错（PIN_FAIL_CAP=1，一次即锁）
         final StringBuilder typed = new StringBuilder();
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Runnable[] pendingAccept = new Runnable[1];
         final class Submit {
+            void accept() {
+                typed.setLength(0);
+                echo.setText("");
+                GuardState.clearPinFails(ctx);
+                // 先让窗口真正消失，再执行调用方的动作（可能会 finish() 当前 Activity）。
+                // 顺序反过来就是那个「输对了没反应」的 bug。
+                dlg.dismiss();
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (onOk != null) {
+                        onOk.run();
+                    }
+                }, 60L);
+            }
+
             void run(String digit) {
                 if (GuardState.pinLockLeftMs(ctx) > 0) {
                     renderLock.run();
                     return;
                 }
+                if (pendingAccept[0] != null) {
+                    ui.removeCallbacks(pendingAccept[0]);
+                    pendingAccept[0] = null;
+                }
                 if (typed.length() >= 2) {
                     typed.setLength(0);
                 }
                 typed.append(digit);
-                String t = typed.toString();
-                if (GuardState.pinExact(t)) {
-                    typed.setLength(0);
-                    echo.setText("");
-                    GuardState.clearPinFails(ctx);
-                    // 先让窗口真正消失，再执行调用方的动作（可能会 finish() 当前 Activity）。
-                    // 顺序反过来就是那个「输对了没反应」的 bug。
-                    dlg.dismiss();
-                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        if (onOk != null) {
-                            onOk.run();
-                        }
-                    }, 60L);
+                final String t = typed.toString();
+                if (GuardState.pinExact(t, pinBase)) {
+                    if (GuardState.pinHasLonger(t, pinBase)) {
+                        echo.setText(dots(typed.length()));
+                        Runnable r = () -> {
+                            if (typed.toString().equals(t)) {
+                                accept();
+                            }
+                        };
+                        pendingAccept[0] = r;
+                        ui.postDelayed(r, 900L);
+                    } else {
+                        accept();
+                    }
                     return;
                 }
-                if (GuardState.pinPrefix(t)) {
+                if (GuardState.pinPrefix(t, pinBase)) {
                     echo.setText(dots(typed.length()));
                     return;
                 }

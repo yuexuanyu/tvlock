@@ -164,7 +164,16 @@ public final class GuardState {
      * 这仍然只是「防顺手蒙」，不是密码学密钥；真正的防线是 PIN_FAIL_CAP=1 + 锁定时长=观看阈值。
      */
     public static String[] pinCandidates() {
-        long base = now();
+        return pinCandidates(now());
+    }
+
+    /**
+     * 以 {@code baseMs} 为基准的候选。2.4.1：口令卡打开时把时刻「锚定」下来，
+     * 家长看到几点就按几点算 —— 否则边看边算、输到一半跨了分钟，正确答案就
+     * 从候选里滑走，一次输入直接锁 10 分钟。锚点超过 2 分钟视为过期，退回实时。
+     */
+    public static String[] pinCandidates(long baseMs) {
+        long base = Math.abs(now() - baseMs) > 120_000L ? now() : baseMs;
         long[] deltas = new long[]{-60_000L, 0L, 60_000L};
         String[] out = new String[deltas.length];
         for (int i = 0; i < deltas.length; i++) {
@@ -176,20 +185,53 @@ public final class GuardState {
         return out;
     }
 
-    /** 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。 */
+    /**
+     * 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "5"。
+     *
+     * <p>2.4.1 修正：**去掉前导零**。原来 50 → "05"，家长按常理只按一个 5，
+     * {@link #pinPrefix} 判 false，一次输入就直接锁 10 分钟——这正是真机上
+     * 「我点一次就说不对」的根因。去零后答案恒为 1~2 位且无歧义。
+     */
     static String reverseSum(int hour, int minute) {
         String s = String.valueOf(hour + minute);
-        return new StringBuilder(s).reverse().toString();
+        String r = new StringBuilder(s).reverse().toString();
+        int i = 0;
+        while (i < r.length() - 1 && r.charAt(i) == '0') {
+            i++;
+        }
+        return r.substring(i);
     }
 
     /** 输入是否完整命中某个候选（1~2 位）。 */
     public static boolean pinExact(String typed) {
+        return pinExact(typed, now());
+    }
+
+    public static boolean pinExact(String typed, long baseMs) {
         String t = typed == null ? "" : typed.trim();
         if (t.isEmpty()) {
             return false;
         }
-        for (String c : pinCandidates()) {
+        for (String c : pinCandidates(baseMs)) {
             if (c.equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 是否还存在更长的候选以 typed 为前缀（例如 1 与 18）。 */
+    public static boolean pinHasLonger(String typed) {
+        return pinHasLonger(typed, now());
+    }
+
+    public static boolean pinHasLonger(String typed, long baseMs) {
+        String t = typed == null ? "" : typed.trim();
+        if (t.isEmpty()) {
+            return false;
+        }
+        for (String c : pinCandidates(baseMs)) {
+            if (c.length() > t.length() && c.startsWith(t)) {
                 return true;
             }
         }
@@ -201,11 +243,15 @@ public final class GuardState {
      * 口令可能 1 位也可能 2 位，所以不能再「按一位就定生死」。
      */
     public static boolean pinPrefix(String typed) {
+        return pinPrefix(typed, now());
+    }
+
+    public static boolean pinPrefix(String typed, long baseMs) {
         String t = typed == null ? "" : typed.trim();
         if (t.isEmpty()) {
             return true;
         }
-        for (String c : pinCandidates()) {
+        for (String c : pinCandidates(baseMs)) {
             if (c.startsWith(t)) {
                 return true;
             }

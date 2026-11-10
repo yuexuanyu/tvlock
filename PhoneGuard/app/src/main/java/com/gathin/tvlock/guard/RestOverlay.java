@@ -130,7 +130,7 @@ public final class RestOverlay {
             GuardState.resetRest(app);
             finish();
             Toast.makeText(app, "已放行", Toast.LENGTH_SHORT).show();
-        });
+        }, () -> { /* 返回键：关掉口令卡，回到休息页 */ });
     }
 
     /** 外部强制关闭（家长关锁、或测试后清理）。 */
@@ -138,7 +138,11 @@ public final class RestOverlay {
         finish();
     }
 
-    private static void finish() {
+    private static void startCountdown() {
+    // 进入③阶段时不需要额外操作，ticker 会处理倒计时显示
+  }
+
+  private static void finish() {
         UI.removeCallbacks(ticker);
         if (root != null) {
             try {

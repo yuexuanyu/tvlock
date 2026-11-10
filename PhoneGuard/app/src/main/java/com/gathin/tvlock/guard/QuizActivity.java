@@ -202,7 +202,7 @@ public class QuizActivity extends Activity {
             GuardState.releaseRound(this);
             Toast.makeText(this, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             finish();
-        }));
+        }, () -> { /* 返回键：关掉口令卡，回到答题页继续答题 */ }));
         root.addView(bypass, matchWrap());
 
         setContentView(root);

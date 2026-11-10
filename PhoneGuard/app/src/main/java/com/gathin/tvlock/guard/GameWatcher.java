@@ -166,4 +166,79 @@ public final class GameWatcher {
                 || p.contains("launcher")
                 || p.equals("android");
     }
+
+    /**
+     * 回算 [fromMs, toMs] 之间真实亮屏了多久（毫秒）。
+     *
+     * <p>为什么需要它：服务被系统冻结时（Doze、MIUI 后台清理、游戏加速），
+     * handler 的 tick 会整段停摆；2.2.13 之前每次最多只补 {@code TICK_MS*3}=15 秒，
+     * 中间几十分钟的观看就凭空消失了 —— 真机上家长看到的就是「随便用，不限制时长」。
+     *
+     * @return 亮屏毫秒数；拿不到使用情况事件时返回 -1，交给调用方回退。
+     */
+    public static long screenOnMs(Context ctx, long fromMs, long toMs) {
+        if (toMs <= fromMs) {
+            return 0L;
+        }
+        UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+        if (usm == null) {
+            return -1L;
+        }
+        long total = 0L;
+        boolean on = false;
+        boolean saw = false;
+        long onAt = 0L;
+        try {
+            // 往前多扫 12 小时，才知道进入窗口那一刻屏幕是不是亮的
+            UsageEvents ev = usm.queryEvents(fromMs - 12L * 3600_000L, toMs);
+            if (ev == null) {
+                return -1L;
+            }
+            UsageEvents.Event e = new UsageEvents.Event();
+            while (ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                int t = e.getEventType();
+                long ts = e.getTimeStamp();
+                if (t == UsageEvents.Event.SCREEN_INTERACTIVE) {
+                    saw = true;
+                    on = true;
+                    onAt = ts;
+                } else if (t == UsageEvents.Event.SCREEN_NON_INTERACTIVE) {
+                    saw = true;
+                    if (on) {
+                        long a = Math.max(onAt, fromMs);
+                        long b = Math.min(ts, toMs);
+                        if (b > a) {
+                            total += b - a;
+                        }
+                    }
+                    on = false;
+                }
+            }
+        } catch (Throwable t) {
+            return -1L;
+        }
+        if (!saw) {
+            return -1L;
+        }
+        if (on) {
+            long a = Math.max(onAt, fromMs);
+            if (toMs > a) {
+                total += toMs - a;
+            }
+        }
+        return total;
+    }
+
+    /**
+     * 前台是不是「答题锁」自己（家长正在 App 里操作）。
+     *
+     * <p>用途：家长打开 App 改设置时，不该被自己的答题页顶在前面 —— 他在 21:15 打开，
+     * 屏幕上是「还差 3 道，4×8=?」，还得先点「家长免答题」再输口令，非常别扭。
+     * 家长模式本身已经有口令门禁，这里放行不会削弱管控：孩子不知道口令进不来。
+     */
+    public static boolean selfInForeground(Context ctx) {
+        Info fg = foreground(ctx);
+        return fg != null && ctx.getPackageName().equals(fg.pkg);
+    }
 }
