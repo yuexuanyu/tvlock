@@ -49,7 +49,11 @@ EXCLUDE_DIRS = {"build", ".gradle", "__pycache__", ".idea", "logs", ".git",
                 ".tools",
                 # g49：服务端数据库备份里有真实账号/儿童数据（sub_events、consents、
                 # phone_status…），绝不能随交付包发给客户 —— 那是隐私泄漏，不是文件多。
-                "backups"}
+                "backups",
+                # video/ 是本机营销视频生产工程（Remotion + node_modules + 渲染中间帧，
+                # 623 MB），跟交付给客户的答题锁无关；deliverables/ 是宣传片成品。
+                # 两者都不入包 —— 否则交付包从 ~30 MB 涨到 249 MB，客户拿到不知道该看哪。
+                "video", "deliverables", "node_modules", "out"}
 EXCLUDE_FILES = {"local.properties", ".DS_Store", "signing.properties"}
 EXCLUDE_EXT = {".iml", ".zip"}
 
