@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -25,10 +26,11 @@ import java.util.List;
  *
  * <p><b>权威规则（docs/知识库-电视答题锁.md §三，与电视端同一套）：</b>
  * <ul>
- *   <li>口令 = 24 小时制「小时 + 分钟」之和的个位（16:34 → 0，09:07 → 6）。</li>
+ *   <li>口令 = 24 小时制「小时 + 分钟」之和，<b>把这个和的数字倒过来输入</b>
+ *       （07:42 → 49 → 94；09:07 → 16 → 61；16:34 → 50 → 05；00:09 → 9 → 9）。</li>
  *   <li>屏上只显示实时 HH:mm，<b>不显示规则、不显示算式、不显示答案</b>（红线第 10 条）。</li>
- *   <li><b>只认 1 位数字，按下一个数字键立即校验</b>——没有「确定」按钮，
- *       孩子点一下就等于用掉唯一一次机会。</li>
+ *   <li><b>没有「确定」按钮</b>：输入串完整命中口令即通过；仍是口令前缀就等下一位；
+ *       一旦不可能是任何口令的前缀，立刻判错并锁定（不给孩子「多试几位」的机会）。</li>
  *   <li><b>试错只有 1 次机会</b>（PIN_FAIL_CAP = 1），输错立即锁定（红线第 12 条）。</li>
  *   <li>锁定时长 = 观看阈值分钟数（默认 10 分钟），不是 30 秒。</li>
  *   <li>时间源 TrustedClock（HTTP Date 校时），改系统时间不算数。</li>
@@ -47,6 +49,15 @@ public final class PinGate {
     /** 锁定态配色（柔红，和答题锁的柔色系一致，不用刺眼的正红）。 */
     private static final int LOCK_BG = Color.parseColor("#FFF0F2");
     private static final int LOCK_LINE = Color.parseColor("#FFD3D9");
+
+    /** ● 回显：只给位数，不给任何正确性反馈。 */
+    private static String dots(int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            b.append('●');
+        }
+        return b.toString();
+    }
 
     public static void verify(Context ctx, Runnable onOk) {
         final boolean isActivity = ctx instanceof Activity;
@@ -102,12 +113,25 @@ public final class PinGate {
         plate.addView(clock);
 
         final TextView plateSub = new TextView(ctx);
-        plateSub.setText("输入一位数字");
+        plateSub.setText("输入口令");
         plateSub.setTextSize(13);
         plateSub.setTextColor(Ui.SUB);
         plateSub.setGravity(Gravity.CENTER);
         plateSub.setPadding(0, Ui.dp(ctx, 4), 0, 0);
         plate.addView(plateSub);
+
+        // 2.4.0：口令可能 1 位也可能 2 位，所以必须回显「已经输入了几位」——
+        // 否则家长按完第一位看不到任何反应，以为没点上，接着乱按就被锁。
+        // 只回显 ●（位数），不给任何对错反馈。
+        final TextView echo = new TextView(ctx);
+        echo.setText("");
+        echo.setTextSize(22);
+        echo.setTypeface(Typeface.DEFAULT_BOLD);
+        echo.setTextColor(Ui.INK);
+        echo.setGravity(Gravity.CENTER);
+        echo.setLetterSpacing(0.3f);
+        echo.setMinHeight(Ui.dp(ctx, 26));
+        plate.addView(echo);
 
         // ── 状态行（正常时空白 / 输错 / 锁定倒计时） ──
         final TextView tip = new TextView(ctx);
@@ -160,23 +184,32 @@ public final class PinGate {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ── 构建 Dialog（无标题栏，圆角卡片自带视觉） ──
-        final AlertDialog.Builder builder;
-        if (isActivity) {
-            builder = new AlertDialog.Builder(ctx);
-        } else {
-            builder = new AlertDialog.Builder(ctx,
-                    android.R.style.Theme_Material_Light_Dialog_Alert);
-        }
+        //
+        // 2.4.0 关键修复：**一律用 Application 上下文 + 悬浮窗类型**，不再把口令卡挂成
+        // Activity 的子窗口。真机踩到的 bug：答题页（QuizActivity）放行后 onOk → finish()，
+        // 而 dismiss() 的淡出动画还没走完，Activity 一去销毁，这个子窗口就变成了「幽灵窗口」
+        // —— 卡面停在原地、时钟不再走、点哪都没反应，家长的原话正是
+        // 「我输入正确的密码后没反应了」。窗口独立之后，dismiss 就是真的消失。
+        final Context appCtx = ctx.getApplicationContext();
+        final boolean overlay = Settings.canDrawOverlays(ctx);
+        final AlertDialog.Builder builder = overlay
+                ? new AlertDialog.Builder(appCtx, android.R.style.Theme_Material_Light_Dialog_Alert)
+                : (isActivity ? new AlertDialog.Builder(ctx)
+                              : new AlertDialog.Builder(ctx,
+                                    android.R.style.Theme_Material_Light_Dialog_Alert));
         final AlertDialog dlg = builder
                 .setView(box)
                 .setCancelable(false)
                 .create();
-        // 非 Activity 路径（QuizOverlay / RestOverlay 的 ApplicationContext）必须在 show() 之前
-        // 设好窗口类型，否则 show() 会因缺少 window token 抛 BadTokenException 崩溃。
-        if (!isActivity && dlg.getWindow() != null) {
+        // 窗口类型必须在 show() 之前设好，否则 show() 会因缺少 window token 抛 BadTokenException。
+        if (overlay && dlg.getWindow() != null) {
             dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         }
         dlg.show();
+        // 关掉淡入淡出：动画期间 Activity 若被 finish，窗口移除会被打断 → 幽灵卡。
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setWindowAnimations(0);
+        }
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             int w = (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.90f);
@@ -198,6 +231,7 @@ public final class PinGate {
                     tip.setTextColor(Ui.BAD_TXT);
                     tip.setTypeface(Typeface.DEFAULT_BOLD);
                     tip.setText(lockText(left));
+                    echo.setTextColor(Ui.BAD_TXT);
                     for (TextView k : keys) {
                         if (k.isEnabled()) {
                             k.setEnabled(false);
@@ -213,6 +247,7 @@ public final class PinGate {
                     tip.setTypeface(Typeface.DEFAULT);
                     tip.setTextColor(Ui.SUB);
                     tip.setText("");
+                    echo.setTextColor(Ui.INK);
                     if (was) {
                         for (TextView k : keys) {
                             if (!k.isEnabled()) {
@@ -226,26 +261,44 @@ public final class PinGate {
         };
         renderLock.run();
 
-        // ── 提交：按下的那一位就是全部输入，点一次即判定 ──
+        // ── 提交：按位累积 → 完整命中即通过 / 仍是前缀等下一位 / 否则立即判错 ──
+        final StringBuilder typed = new StringBuilder();
         final class Submit {
             void run(String digit) {
                 if (GuardState.pinLockLeftMs(ctx) > 0) {
                     renderLock.run();
                     return;
                 }
-                if (GuardState.checkPin(ctx, digit)) {
-                    GuardState.clearPinFails(ctx);
-                    dlg.dismiss();
-                    if (onOk != null) {
-                        onOk.run();
-                    }
-                } else {
-                    GuardState.notePinFail(ctx);
-                    // 2.2.8：不报剩余次数、不报锁定时长。真实规则是「1 次机会」，
-                    // 说「还能试 N 次」= 当面把防线说破（知识库红线第 12 条）。
-                    Toast.makeText(ctx, "口令不对", Toast.LENGTH_SHORT).show();
-                    renderLock.run();
+                if (typed.length() >= 2) {
+                    typed.setLength(0);
                 }
+                typed.append(digit);
+                String t = typed.toString();
+                if (GuardState.pinExact(t)) {
+                    typed.setLength(0);
+                    echo.setText("");
+                    GuardState.clearPinFails(ctx);
+                    // 先让窗口真正消失，再执行调用方的动作（可能会 finish() 当前 Activity）。
+                    // 顺序反过来就是那个「输对了没反应」的 bug。
+                    dlg.dismiss();
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                        if (onOk != null) {
+                            onOk.run();
+                        }
+                    }, 60L);
+                    return;
+                }
+                if (GuardState.pinPrefix(t)) {
+                    echo.setText(dots(typed.length()));
+                    return;
+                }
+                typed.setLength(0);
+                echo.setText("");
+                GuardState.notePinFail(ctx);
+                // 2.2.8：不报剩余次数、不报锁定时长。真实规则是「1 次机会」，
+                // 说「还能试 N 次」= 当面把防线说破（知识库红线第 12 条）。
+                Toast.makeText(ctx, "口令不对", Toast.LENGTH_SHORT).show();
+                renderLock.run();
             }
         }
         final Submit submit = new Submit();

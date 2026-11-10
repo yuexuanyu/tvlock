@@ -141,7 +141,7 @@ public final class GuardState {
      * 家长口令校验：
      * <ul>
      *   <li>若家长设置了自定义口令 —— 直接比对（支持多位数字）；</li>
-     *   <li>否则回退到与电视端同一套「时间动态口令」—— 24 小时制「小时+分钟」之和的个位，
+     *   <li>否则回退到与电视端同一套「时间动态口令」—— 24 小时制「小时+分钟」之和倒序，
      *       给 ±1 分钟容差。</li>
      * </ul>
      */
@@ -150,19 +150,63 @@ public final class GuardState {
         if (!custom.isEmpty()) {
             return custom.equals(input == null ? "" : input.trim());
         }
-        int d = parseDigit(input);
-        if (d < 0) {
+        // 2.4.0：与电视端同一套规则 ——「时 + 分」之和倒过来输入，1~2 位，±1 分钟容差。
+        return pinExact(input);
+    }
+
+    /**
+     * 2.4.0 口令候选（与电视端 GateState.pinCandidates() 必须完全一致）：
+     * 24 小时制「小时 + 分钟」之和，把和的数字倒过来。
+     * 例：07:42 → 49 → "94"；09:07 → 16 → "61"；16:34 → 50 → "05"；00:09 → 9 → "9"。
+     *
+     * <p>为什么改掉「和的个位」：个位只有 10 种可能，孩子随手按一下就 1/10 概率蒙对；
+     * 倒过来绝大多数时候是 2 位，瞎按命中率降到 1/100 量级，家长心算并没有变难。
+     * 这仍然只是「防顺手蒙」，不是密码学密钥；真正的防线是 PIN_FAIL_CAP=1 + 锁定时长=观看阈值。
+     */
+    public static String[] pinCandidates() {
+        long base = now();
+        long[] deltas = new long[]{-60_000L, 0L, 60_000L};
+        String[] out = new String[deltas.length];
+        for (int i = 0; i < deltas.length; i++) {
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(base + deltas[i]);
+            out[i] = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
+                    c.get(java.util.Calendar.MINUTE));
+        }
+        return out;
+    }
+
+    /** 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。 */
+    static String reverseSum(int hour, int minute) {
+        String s = String.valueOf(hour + minute);
+        return new StringBuilder(s).reverse().toString();
+    }
+
+    /** 输入是否完整命中某个候选（1~2 位）。 */
+    public static boolean pinExact(String typed) {
+        String t = typed == null ? "" : typed.trim();
+        if (t.isEmpty()) {
             return false;
         }
-        // 2.2.8：基准时间取可信时钟。读系统墙钟的话，孩子把手机时间调成
-        // 和电视/屏上一致就能凑出口令。
-        long base = now();
-        for (long delta : new long[]{-60_000L, 0L, 60_000L}) {
-            java.util.Calendar c = java.util.Calendar.getInstance();
-            c.setTimeInMillis(base + delta);
-            int v = (c.get(java.util.Calendar.HOUR_OF_DAY)
-                    + c.get(java.util.Calendar.MINUTE)) % 10;
-            if (v == d) {
+        for (String c : pinCandidates()) {
+            if (c.equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 输入是否还是某个候选的前缀 —— 决定「继续等下一位」还是「立刻判错」。
+     * 口令可能 1 位也可能 2 位，所以不能再「按一位就定生死」。
+     */
+    public static boolean pinPrefix(String typed) {
+        String t = typed == null ? "" : typed.trim();
+        if (t.isEmpty()) {
+            return true;
+        }
+        for (String c : pinCandidates()) {
+            if (c.startsWith(t)) {
                 return true;
             }
         }

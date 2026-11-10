@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
 
     /**
      * 口令门禁：和电视端同一套规则 —— 屏上只显示当前时间，
-     * 家长按「小时+分钟之和的个位」那一位数字进来。
+     * 家长按「小时+分钟之和的倒序」那 1~2 位数字进来。
      * 规则不写在界面上（孩子看到时间也不知道要干什么）。
      */
     private void askPin() {
@@ -1101,7 +1101,7 @@ public class MainActivity extends Activity {
             }
         }
         if (pinModeInfo != null) {
-            pinModeInfo.setText("口令＝屏幕上时间的「时 + 分」之和的个位，每分钟变一次；"
+            pinModeInfo.setText("口令＝把屏幕上时间的「时 + 分」之和倒过来输入（如 16:34 → 50 → 05；07:42 → 49 → 94），每分钟变一次；"
                     + "输错 1 次即锁定，锁定时长＝观看阈值。规则印在《家长交付卡》上。");
             pinModeInfo.setTextColor(Ui.SUB);
         }

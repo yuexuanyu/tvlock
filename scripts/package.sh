@@ -46,7 +46,10 @@ EXCLUDE_DIRS = {"build", ".gradle", "__pycache__", ".idea", "logs", ".git",
                 # g48：tools/ 是售后侧工具（发码器、题库签名服务、授权码生成器），绝不随包发客户
                 "tools", "keys",
                 # 本机渲染工具链（LibreOffice Kit 177MB）：不是交付物，绝不入包
-                ".tools"}
+                ".tools",
+                # g49：服务端数据库备份里有真实账号/儿童数据（sub_events、consents、
+                # phone_status…），绝不能随交付包发给客户 —— 那是隐私泄漏，不是文件多。
+                "backups"}
 EXCLUDE_FILES = {"local.properties", ".DS_Store", "signing.properties"}
 EXCLUDE_EXT = {".iml", ".zip"}
 

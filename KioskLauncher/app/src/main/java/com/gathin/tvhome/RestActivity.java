@@ -189,7 +189,7 @@ public class RestActivity extends Activity {
             tip.setTextColor(DIM);
             tip.setTextSize(22);
             tip.setGravity(Gravity.CENTER);
-            tip.setText(fixed ? "输入自设口令后按「确定」" : "选一个数字，按遥控器确定键即放行");
+            tip.setText(fixed ? "输入自设口令后按「确定」" : "按数字键输口令，输满自动确认");
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
@@ -334,7 +334,34 @@ public class RestActivity extends Activity {
             return;
         }
         Log.i("GateDiag", "REST pin key=" + digit + " mode=date");
-        submitPin(gate, dialog, String.valueOf(digit), tip, echo, buf, fixed);
+        // 2.4.0：口令＝「时 + 分」之和倒过来，可能是 1 位也可能是 2 位，
+        // 所以按位累积：完整命中 → 放行；仍是前缀 → 等第二位；否则立即判错锁定。
+        if (buf.length() >= 2) {
+            buf.setLength(0);
+        }
+        buf.append(digit);
+        String typed = buf.toString();
+        boolean exact;
+        boolean prefix;
+        try {
+            exact = gate.pinExact(typed);
+            prefix = gate.pinPrefix(typed);
+        } catch (RuntimeException e) {
+            AppCrash.record(this, "家长放行口令校验", e);
+            exact = false;
+            prefix = false;
+        }
+        if (exact) {
+            buf.setLength(0);
+            submitPin(gate, dialog, typed, tip, echo, buf, fixed);
+            return;
+        }
+        if (prefix) {
+            tip.setText(dots(buf.length()) + "　继续输入");
+            return;
+        }
+        buf.setLength(0);
+        submitPin(gate, dialog, typed, tip, echo, buf, fixed);
     }
 
     /** 提交一次口令：先判锁定、再校验、失败记账并报剩余次数（全部复用 GateState 的限流）。 */

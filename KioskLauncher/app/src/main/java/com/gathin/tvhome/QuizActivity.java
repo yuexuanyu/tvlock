@@ -85,6 +85,10 @@ public class QuizActivity extends Activity {
     private final StringBuilder pinInput = new StringBuilder();
     /** 十格口令：已选中的数字，-1 表示还没选。 */
     private int pinPick = -1;
+    /** 2.4.0：口令可能是 1~2 位，按位累积（与 ParentSettingsActivity 同一套判定）。 */
+    private final StringBuilder pinBuf = new StringBuilder();
+    /** 已输入位的 ● 回显（中性灰，不透露对错）。 */
+    private String pinEchoText = "";
     private final List<TextView> pinViews = new ArrayList<>();
     /** g42：本题的选项显示顺序（displayOrder[i] = 原始选项下标），每题重排。 */
     private int[] displayOrder = new int[0];
@@ -405,6 +409,8 @@ public class QuizActivity extends Activity {
             modeBeforePin = MODE_EMPTY;
             mode = MODE_PIN;
             pinPick = -1;
+            pinBuf.setLength(0);
+            pinEchoText = "";
             pinForAdmin = false;   // g39：题库异常页进的也是「放行」口令页
             pinError = "";
             render();
@@ -825,6 +831,18 @@ public class QuizActivity extends Activity {
         clock.setLayoutParams(clp);
         root.addView(clock);
         PinClock.attach(clock);
+        if (!pinEchoText.isEmpty()) {
+            TextView echo = new TextView(this);
+            echo.setText(pinEchoText);
+            echo.setTextColor(TEXT);
+            echo.setTextSize(30);
+            echo.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            elp.topMargin = dp(10);
+            echo.setLayoutParams(elp);
+            root.addView(echo);
+        }
         if (gate.pinLocked()) {
             TextView lock = new TextView(this);
             lock.setText("输错太多，已锁定，" + gate.pinLockSecondsLeft() + " 秒后再试");
@@ -931,6 +949,8 @@ public class QuizActivity extends Activity {
         confirm.setOnClickListener(v -> {
             pinForAdmin = !pinForAdmin;
             pinPick = -1;
+            pinBuf.setLength(0);
+            pinEchoText = "";
             pinError = "";
             render();
         });
@@ -993,20 +1013,38 @@ public class QuizActivity extends Activity {
      *
      * <p>失败一律 notePinFail() + 屏上剩余次数，复用 GateState 的 5 次锁定限流。
      */
+    /**
+     * 2.4.0：按一位数字（九宫格每次点击）。
+     *
+     * <p>口令规则同时改了：**「时 + 分」之和倒过来输入**，可能是 1 位也可能是 2 位，
+     * 所以交互从「按一位立即定生死」升级为「按位累积、按前缀判定」：
+     * 输入串完整命中候选 → 放行；仍是某候选前缀 → 等第二位（屏上 ● 回显）；
+     * 不再可能是任何候选 → 立刻判错并锁定（PIN_FAIL_CAP=1）。
+     */
     private void submitPin(int digit) {
         if (gate.pinLocked()) {
             // 命中锁定：render() 会走 renderPin 的锁定分支（带倒计时），不再往下校验。
             render();
             return;
         }
-        boolean matched;
+        if (pinBuf.length() >= 2) {
+            pinBuf.setLength(0);
+        }
+        pinBuf.append((char) ('0' + digit));
+        String typed = pinBuf.toString();
+        boolean exact;
+        boolean prefix;
         try {
-            matched = gate.pinMatches(String.valueOf(digit));
+            exact = gate.pinExact(typed);
+            prefix = gate.pinPrefix(typed);
         } catch (RuntimeException e) {
             AppCrash.record(this, "QuizActivity.submitPin", e);
-            matched = false;
+            exact = false;
+            prefix = false;
         }
-        if (matched) {
+        if (exact) {
+            pinBuf.setLength(0);
+            pinEchoText = "";
             gate.clearPinFails();
             pinError = "";
             if (pinForAdmin) {
@@ -1026,16 +1064,34 @@ public class QuizActivity extends Activity {
             }
             return;
         }
+        if (prefix) {
+            // 还要第 2 位：只回显位数，不清错误态（此前没报错时就是空的）
+            pinEchoText = dots(pinBuf.length());
+            pinError = "";
+            paintPin();
+            render();
+            return;
+        }
         gate.notePinFail();
+        pinBuf.setLength(0);
+        pinEchoText = "";
         pinPick = -1;
         int left = gate.pinFailsLeft();
         android.util.Log.i("GateDiag", "QUIZ pin reject digit=" + digit + " left=" + left);
         // 2.1.4：真实规则是 PIN_FAIL_CAP=1、锁定 = watchMinutes 分钟。
-        // 旧文案「连错 5 次，已锁定，请稍后再试」次数和时长都是错的，家长被锁后看着假提示更懵。
         pinError = gate.pinLocked()
                 ? ("口令不对，已锁定 " + gate.pinLockMinutes() + " 分钟")
                 : "口令不对，还能再试 " + left + " 次";
         render();
+    }
+
+    /** ● 回显：只给位数，不给任何正确性反馈。 */
+    private String dots(int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            b.append('●');
+        }
+        return b.toString();
     }
 
     /** g38 F3 修复保留：按格子上「真实数字」比较，0 已纳入 pinViews。
@@ -1181,6 +1237,8 @@ public class QuizActivity extends Activity {
                 modeBeforePin = mode;
                 mode = MODE_PIN;
                 pinPick = -1;
+                pinBuf.setLength(0);
+                pinEchoText = "";
                 // g39：菜单键进的是「放行」口令页，必须清掉上一次可能残留的管理态，
                 // 否则单选数字会被 pinForAdmin=true 带进管理页，违背「点数字=放行」。
                 pinForAdmin = false;

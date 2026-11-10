@@ -30,9 +30,9 @@ import java.util.List;
  * 进去后能改：看几分钟出题、答对几道、休息节奏、学到第几单元，还能看今天的数据、薄弱点、手机管理地址。
  *
  * 口令规则（2.1.2，规则只写在交付说明里给家长，屏上不印）：
- *  - 出厂/重置后默认：24 小时制「小时 + 分钟」之和的个位（取网络可信时间，
+ *  - 出厂/重置后默认：24 小时制「小时 + 分钟」之和倒过来输入（取网络可信时间，
  *    如 16:34 → 16+34=50 → 按 0；09:07 → 9+7=16 → 按 6），每分钟变化；
- *  - 家长可改固定口令（手机管理端「家长口令」）；
+ *  - 口令为动态口令（「时 + 分」之和倒序），不再有固定口令；
  *  - 只有 1 次机会：输错一次立即锁定，锁定 = 「看几分钟出题」阈值（默认 10 分钟）。
  *
  * g33 加固（针对用户实测「家长管控不能用 打不开」）：
@@ -73,6 +73,10 @@ public class ParentSettingsActivity extends Activity {
     private LinearLayout root;
     private boolean unlocked;
     private int pinPick = -1;
+    /** 2.4.0：口令可能是 1 位也可能是 2 位，所以要在屏上累积已输入的位。 */
+    private final StringBuilder pinBuf = new StringBuilder();
+    /** 已输入位的 ● 回显（密码框观感，不透露任何规则）。 */
+    private TextView pinEcho;
     private final List<TextView> pinViews = new ArrayList<>();
     /** 诊断区全文，供"写入日志"按钮用。 */
     private String diagText = "";
@@ -276,6 +280,8 @@ public class ParentSettingsActivity extends Activity {
         renderGen++;
         unlocked = false;
         pinPick = -1;
+        pinBuf.setLength(0);
+        pinEcho = null;
         pinViews.clear();
         lockLine = null; // 旧的那一行跟着 removeAllViews 一起没了，引用必须同步清掉
         root.removeAllViews();
@@ -294,6 +300,14 @@ public class ParentSettingsActivity extends Activity {
         clock.setLayoutParams(clp);
         root.addView(clock);
         PinClock.attach(clock);
+        // 2.4.0：已输入位用 ● 回显。口令可能 1~2 位，家长按完第 1 位看不到东西
+        // 会以为「电视没反应」，接着乱按第二位就被锁 —— 这一行只回显位数，不透露规则。
+        pinEcho = new TextView(this);
+        pinEcho.setTextColor(TEXT);
+        pinEcho.setTextSize(30);
+        pinEcho.setGravity(Gravity.CENTER);
+        pinEcho.setMinHeight(dp(44));
+        root.addView(pinEcho);
         // g34：输错必须有声音。旧版这里什么都不显示，家长以为电视没反应。
         if (pinError != null && !pinError.isEmpty()) {
             noteColored(pinError, WARN);
@@ -306,9 +320,11 @@ public class ParentSettingsActivity extends Activity {
         // 但**操作方式必须讲清楚**：只认 1 位数字、点下即提交、只有 1 次机会。
         // 否则家长以为要「录入」一串密码，连点几个数字 —— 第一次点错就被锁死，
         // 之后怎么输都进不去（用户实测「我录入后也进不去」的真正原因）。
-        noteColored("只需点 1 个数字，点下立即确认（没有确定键）；只有 1 次机会。", WARN);
+        noteColored("按数字键输入口令，输满即自动确认（没有确定键）；只有 1 次机会。", WARN);
         note("输错会锁定 " + gate.pinLockMinutes() + " 分钟，期间不能再试。");
-        note("忘了口令？在手机管理端「家长口令」里重置，或让售后上门处理。");
+        // 2.4.0：口令改为「时间动态口令」，两端都不再保存固定口令，
+        // 所以不再有「在手机端重置」这条路 —— 写清真实兜底，别给家长假希望。
+        note("口令规则印在装机交付卡上。忘记规则：看交付卡，或联系售后上门处理。");
         // g36：口令键盘改成九宫格（3 列），不再排「两行五个」。
         // 用户原话：「弄成九宫格，不要弄两行，比较难选」——两行五个时，从最左挪到最右要跨 4 格，
         // 遥控器上就是四次多按的风险。1-9 按 3×3 排，0 单独占第四行中间
@@ -325,10 +341,7 @@ public class ParentSettingsActivity extends Activity {
                 t.setLayoutParams(kp);
                 t.setGravity(Gravity.CENTER);
                 final int digit = Integer.parseInt(k);
-                t.setOnClickListener(v -> {
-                    pinPick = digit;
-                    confirmPin();
-                });
+                t.setOnClickListener(v -> appendPin(digit));
                 line.addView(t);
                 pinViews.add(t);
             }
@@ -345,10 +358,7 @@ public class ParentSettingsActivity extends Activity {
                 zp.rightMargin = dp(5);
                 zero.setLayoutParams(zp);
                 zero.setGravity(Gravity.CENTER);
-                zero.setOnClickListener(v -> {
-                    pinPick = 0;
-                    confirmPin();
-                });
+                zero.setOnClickListener(v -> appendPin(0));
                 zeroLine.addView(zero);
                 pinViews.add(zero);
             } else {
@@ -408,27 +418,46 @@ public class ParentSettingsActivity extends Activity {
         return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
-    private void confirmPin() {
-        if (pinPick < 0) {
-            return;
-        }
+    /**
+     * 2.4.0：按一位数字。
+     *
+     * <p>交互从「按一位立即判定」升级为「按位累积、按前缀判定」——因为新口令
+     * （时+分之和倒过来）可能是 1 位（如 00:09 → 9）也可能是 2 位（如 07:42 → 94）：
+     * <ul>
+     *   <li>输入串已经完整命中某个候选 → 通过；</li>
+     *   <li>仍能作为某候选的前缀 → 继续等下一位（屏上 ● 回显位数）；</li>
+     *   <li>不再可能是任何候选的前缀 → 立刻判错并锁定（PIN_FAIL_CAP=1）。</li>
+     * </ul>
+     * 这样既不会因为「第一位恰好对」就放行，也不会给「多试几位」的机会。
+     */
+    private void appendPin(int digit) {
         if (gate.pinLocked()) {
             // g34：锁定期间按数字也必须"响一声"。旧版这里直接 return，家长按十次
             // 屏幕上一点动静都没有，和"电视坏了"完全无法区分——那才是真正的投诉来源。
-            // 提示里不带时间：倒计时那行每秒在走，写死一个数字会立刻变旧。
             pinError = "已锁定，请等下面倒计时结束再试（只有 1 次机会）";
             renderPin();
             return;
         }
-        boolean ok;
+        pinPick = digit;
+        if (pinBuf.length() >= 2) {
+            pinBuf.setLength(0);
+        }
+        pinBuf.append((char) ('0' + digit));
+        String typed = pinBuf.toString();
+        if (pinEcho != null) {
+            pinEcho.setText(dots(pinBuf.length()));
+        }
+        boolean exact;
+        boolean prefix;
         try {
-            ok = gate.pinMatches(String.valueOf(pinPick));
+            exact = gate.pinExact(typed);
+            prefix = gate.pinPrefix(typed);
         } catch (RuntimeException e) {
             AppCrash.record(this, "口令校验", e);
             noteColored("口令校验出错：" + e.getClass().getSimpleName(), WARN);
             return;
         }
-        if (ok) {
+        if (exact) {
             gate.clearPinFails();
             gate.markEntered();   // 记一次进入，1 分钟内不能再进
             pinError = ""; // g34：进得去就清掉上一次的红字
@@ -443,18 +472,31 @@ public class ParentSettingsActivity extends Activity {
                 AppCrash.record(this, "家长设置渲染规则页", t);
                 renderError(t);
             }
-        } else {
-            gate.notePinFail();
-            // 2.1.2：PIN_FAIL_CAP=1，第一次错就会锁定，且锁定时长是 watchMinutes 分钟
-            // （不是写死的 10 分钟）。旧文案「连错 5 次，已锁定 10 分钟」次数和时长都是错的，
-            // 家长被锁后看着一句假提示，只会以为密码坏了。
-            if (gate.pinLocked()) {
-                pinError = "口令不对，已锁定 " + gate.pinLockMinutes() + " 分钟（只有 1 次机会）";
-            } else {
-                pinError = "口令不对，还能再试 " + gate.pinFailsLeft() + " 次";
-            }
-            renderPin();
+            return;
         }
+        if (prefix) {
+            // 还要第 2 位：清红字，保留 ● 回显，停在这一屏
+            pinError = "";
+            return;
+        }
+        gate.notePinFail();
+        pinBuf.setLength(0);
+        // 2.1.2：PIN_FAIL_CAP=1，第一次错就会锁定，且锁定时长是 watchMinutes 分钟
+        if (gate.pinLocked()) {
+            pinError = "口令不对，已锁定 " + gate.pinLockMinutes() + " 分钟（只有 1 次机会）";
+        } else {
+            pinError = "口令不对，还能再试 " + gate.pinFailsLeft() + " 次";
+        }
+        renderPin();
+    }
+
+    /** ● 回显：只给位数，不给任何正确性反馈。 */
+    private String dots(int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            b.append('●');
+        }
+        return b.toString();
     }
 
     private void renderRules() {
@@ -2044,8 +2086,7 @@ public class ParentSettingsActivity extends Activity {
             // 遥控器数字键直接输入，不用方向键挪格子（老人机遥控器方向键很费劲）
             if (!unlocked && event.getKeyCode() >= KeyEvent.KEYCODE_0
                     && event.getKeyCode() <= KeyEvent.KEYCODE_9) {
-                pinPick = event.getKeyCode() - KeyEvent.KEYCODE_0;
-                confirmPin();
+                appendPin(event.getKeyCode() - KeyEvent.KEYCODE_0);
                 return true;
             }
         }

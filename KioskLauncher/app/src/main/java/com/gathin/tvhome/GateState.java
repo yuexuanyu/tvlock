@@ -69,7 +69,7 @@ public final class GateState {
      */
     private int forceRestMinutes = 0;
     private String pin = "";
-    /** date = 日期数字和的个位（家长心算，孩子当天难蒙）；fixed = 固定口令。 */
+    /** date = 时间「时+分」之和倒序（家长心算，孩子蒙不中）；fixed = 旧版固定口令，已停用。 */
     private String pinMode = "date";
     private boolean pinWithHour = false;
     private String grade = "二年级";
@@ -694,9 +694,10 @@ public final class GateState {
         if (!"date".equals(pinMode) && !pin.isEmpty()) {
             return pin.equals(input == null ? "" : input.trim());
         }
-        // g32：fixed 模式却没配口令时不能让家长永远进不去，退回日期算法。
-        // 2.1.4：走带 ±1 分钟容差的校验，别让「照着屏幕时间算」被跨分钟坑到。
-        return datePinMatches(input);
+        // g32：fixed 模式却没配口令时不能让家长永远进不去，退回时间动态口令。
+        // 2.4.0：动态口令从「和的个位（1 位）」改成「和倒过来（1~2 位）」，
+        // 见 pinExact() / pinCandidates()；±1 分钟容差仍在候选里。
+        return pinExact(input);
     }
 
     /**
@@ -712,48 +713,99 @@ public final class GateState {
     }
 
     /**
-     * 2.1.4 口令规则：**24 小时制「小时 + 分钟」之和的个位**。
-     * 例：16:34 → 16+34=50 → 按 0；09:07 → 9+7=16 → 按 6。
+     * 2.4.0 口令规则（用户 2026-11-10 定，电视端与手机端必须完全一致）：
+     * **24 小时制「小时 + 分钟」之和，把这个和的数字倒过来输入**。
      *
-     * <p>为什么换掉「小时个位」：用户实测「孩子第一次看了，能用一个小时」——
-     * 按小时算的口令一整小时不变，被瞄一次就失效一小时。小时+分钟**每分钟都变**，
-     * 孩子即便看到家长按了什么，下一分钟就不是那个数了。
+     * <p>例：07:42 → 7+42=49 → 输入 <b>94</b>；09:07 → 16 → <b>61</b>；
+     * 16:34 → 50 → <b>05</b>；00:09 → 9 → <b>9</b>（和是一位数就只按这一位）。
      *
-     * <p>g35 的安全约束不变：值域只有 0-9，**绝不能**拿来当广播 token
-     * （{@code GateCommandReceiver} 是 exported 且无 permission 的，10 次就能穷举完）。
+     * <p>为什么从 2.1.4 的「和的个位」改过来：个位只有 10 种可能，孩子站在电视前
+     * 随手按一个数字就有 1/10 概率蒙对；倒过来输入绝大多数时候是 2 位，
+     * 瞎按命中率降到 1/100 量级，而家长心算并没有变难（还是先求和，再倒着按）。
+     *
+     * <p>安全约束不变：这仍然只是「防顺手蒙」的轻量口令，不是密码学意义上的密钥；
      * 真正的防线是 {@link #PIN_FAIL_CAP}=1（错一次即锁）+ 锁定时长 = 观看阈值分钟数。
      */
+    @Deprecated
     public int datePin() {
-        int[] hm = TrustedClock.hourMinute();
-        return (hm[0] + hm[1]) % 10;
+        String[] c = pinCandidates();
+        return c[1].isEmpty() ? 0 : (c[1].charAt(0) - '0');
+    }
+
+    /** 当前分钟的候选口令：前 1 分钟 / 当前分钟 / 后 1 分钟，各一个字符串（1~2 位）。 */
+    public String[] pinCandidates() {
+        long base = TrustedClock.now();
+        String[] out = new String[PIN_TOLERANCE_DELTAS.length];
+        for (int i = 0; i < PIN_TOLERANCE_DELTAS.length; i++) {
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.setTimeInMillis(base + PIN_TOLERANCE_DELTAS[i]);
+            out[i] = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
+                    c.get(java.util.Calendar.MINUTE));
+        }
+        return out;
+    }
+
+    /** 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。 */
+    static String reverseSum(int hour, int minute) {
+        String s = String.valueOf(hour + minute);
+        return new StringBuilder(s).reverse().toString();
     }
 
     /**
-     * 2.1.4：校验日期口令，接受「当前分钟 ±1 分钟」的取值。
+     * 输入是否**完整命中**某个候选（1~2 位）。
      *
-     * <p>为什么必须有容差：家长看着屏幕上的 16:34 心算出 0，抬手按数字时可能已经
-     * 16:35（答案变 1），而 {@code PIN_FAIL_CAP=1} 错一次就锁 10 分钟 —— 没有容差的话
-     * 「照着屏幕上显示的时间算」反而会被自己坑到。±1 分钟覆盖看屏→按键的滞后、
-     * 电视与家长手表的一分钟误差，以及跨小时的进位（用绝对毫秒算，不手写借位）。
-     *
-     * <p>安全性：窗口内最多 3 个可能值，但值域仍是 0-9 且错一次即锁，
-     * 穷举依旧不可行；孩子偷看一次的有效期从「一小时」降到「最多两分钟」。
+     * <p>用「精确命中」而不是「取个位比较」，是因为可能出现 1 位候选（如 00:09 → "9"）
+     * 与 2 位候选（如 07:42 → "94"）同时落在容差窗里的情形；两者互不为前缀，
+     * 所以按字符串比较不会互相误伤。
      */
-    public boolean datePinMatches(String input) {
-        int d = parseDigit(input);
-        if (d < 0) {
+    public boolean pinExact(String typed) {
+        String t = typed == null ? "" : typed.trim();
+        if (t.isEmpty()) {
             return false;
         }
-        long base = TrustedClock.now();
-        for (long delta : new long[]{-60_000L, 0L, 60_000L}) {
-            java.util.Calendar c = java.util.Calendar.getInstance();
-            c.setTimeInMillis(base + delta);
-            int v = (c.get(java.util.Calendar.HOUR_OF_DAY) + c.get(java.util.Calendar.MINUTE)) % 10;
-            if (v == d) {
+        for (String c : pinCandidates()) {
+            if (c.equals(t)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 输入是否还是某个候选的**前缀** —— 决定「继续等下一位」还是「立刻判错」。
+     *
+     * <p>这是 2.4.0 的关键交互：口令可能是 1 位也可能是 2 位，所以不能再「按一位就定生死」。
+     * 按下第一位后，只要还有候选以它开头就等第二位；一旦没有任何候选以已输入的串开头，
+     * 立刻算错并锁定（{@link #PIN_FAIL_CAP}=1），不会给「多试几位」的机会。
+     */
+    public boolean pinPrefix(String typed) {
+        String t = typed == null ? "" : typed.trim();
+        if (t.isEmpty()) {
+            return true;
+        }
+        for (String c : pinCandidates()) {
+            if (c.startsWith(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 2.1.4 的旧接口：保留签名给历史调用点，语义已升级为「精确命中候选」。 */
+    @Deprecated
+    public boolean datePinMatches(String input) {
+        return pinExact(input);
+    }
+
+    private static int parseDigit(String s) {
+        if (s == null) {
+            return -1;
+        }
+        s = s.trim();
+        if (s.length() != 1 || s.charAt(0) < '0' || s.charAt(0) > '9') {
+            return -1;
+        }
+        return s.charAt(0) - '0';
     }
 
     /**
@@ -784,17 +836,6 @@ public final class GateState {
     @Deprecated
     public String pinExample() {
         return "口令规则见装机交付卡";
-    }
-
-    private static int parseDigit(String s) {
-        if (s == null) {
-            return -1;
-        }
-        s = s.trim();
-        if (s.length() != 1 || s.charAt(0) < '0' || s.charAt(0) > '9') {
-            return -1;
-        }
-        return s.charAt(0) - '0';
     }
 
     /** 配置文件缺失、类型不对或某项非法时用默认值，绝不因为一个坏 JSON 把闸门关掉。
@@ -1002,7 +1043,10 @@ public final class GateState {
 
     /** 2.1.2：口令输错一次后锁定的分钟数（= 当前「看多少分钟答题」阈值）。 */
     public int pinLockMinutes() {
-        return Math.max(1, watchMinutes);
+        // 必须与 pinLockMs() 同一口径：下限 10 分钟。
+        // 曾经这里是 max(1, watchMinutes)，屏上提示「输错会锁定 1 分钟」，
+        // 而真实锁 10 分钟 —— 家长会以为等 1 分钟就能重试，提示与实际不一致。
+        return Math.max(10, watchMinutes);
     }
 
     /** 今天累计看了多少分钟（跨天自动归零）。 */
@@ -1280,10 +1324,14 @@ public final class GateState {
     /**
      * g46：只给一次机会——输错一次立刻锁定，锁定「看多久出题」那么多分钟。
      * 用户要求「只能有一次错的机会 错了就锁定需要答题的时长不能再试」。
-     * 配合「口令 = 24 小时制小时+分钟之和的个位」（每分钟变化），
+     * 配合「口令 = 24 小时制 时+分 之和倒序」（每分钟变化），
      * 孩子想靠穷举或偷看一次就长期复用基本不可能。
      */
     private static final int PIN_FAIL_CAP = 1;
+
+    /** 2.4.0：口令容差窗 —— 前 1 分钟 / 当前 / 后 1 分钟（看屏→心算→按键有滞后，
+     *  而错一次就锁 10 分钟，没有容差等于「照着屏幕算反而被坑」）。 */
+    private static final long[] PIN_TOLERANCE_DELTAS = {-60_000L, 0L, 60_000L};
 
     /** 锁定多久 = 当前「每看多少分钟出题」的时长，最少 1 分钟。 */
     private long pinLockMs() {
@@ -1318,7 +1366,8 @@ public final class GateState {
         int n = prefs.getInt("pin_fails", 0) + 1;
         SharedPreferences.Editor e = prefs.edit().putInt("pin_fails", n);
         if (n >= PIN_FAIL_CAP) {
-            e.putLong("pin_lock_until", System.currentTimeMillis() + pinLockMs()).putInt("pin_fails", 0);
+            // 锁定时长按可信时钟累计：改系统时间不能把锁定缩短。
+            e.putLong("pin_lock_until", TrustedClock.now() + pinLockMs()).putInt("pin_fails", 0);
         }
         e.commit();
     }
