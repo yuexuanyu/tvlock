@@ -1,5 +1,6 @@
 package com.gathin.tvhome;
 
+import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
 /**
@@ -47,5 +48,29 @@ public final class PinClock {
         view.setTag(tick);
         view.setText("现在 " + TrustedClock.hhmm24());
         view.postDelayed(tick, 1000L);
+        // g52：回来时**立刻**校一次。
+        // 真机 11:03 复现：口令页被系统「最近任务」盖住再回来，屏幕上的时间停在 11:03
+        // 而真实时间已 11:04 —— 家长照着屏上的 11:03 心算，必错，而错一次就锁 10 分钟。
+        // postDelayed 的链条在页面被盖住期间不一定还跑（窗口不可见时系统会压掉），
+        // 所以不能只依赖它；窗口重新拿到焦点时必须强制刷一次。
+        Object focusTag = view.getTag(R.id.pin_clock_focus);
+        if (!(focusTag instanceof ViewTreeObserver.OnWindowFocusChangeListener)) {
+            final ViewTreeObserver.OnWindowFocusChangeListener listener =
+                    new ViewTreeObserver.OnWindowFocusChangeListener() {
+                        @Override
+                        public void onWindowFocusChanged(boolean hasFocus) {
+                            if (!hasFocus) return;
+                            String t = "现在 " + TrustedClock.hhmm24();
+                            if (!t.contentEquals(view.getText())) {
+                                view.setText(t);
+                            }
+                            // 链条若已停（进程被压过），这里再续上一条
+                            view.removeCallbacks(tick);
+                            view.postDelayed(tick, 1000L);
+                        }
+                    };
+            view.setTag(R.id.pin_clock_focus, listener);
+            view.getViewTreeObserver().addOnWindowFocusChangeListener(listener);
+        }
     }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- g52：PinClock 用它把「窗口获焦时校时」监听器挂成 tag，避免重复注册。 -->
+    <item name="pin_clock_focus" type="id" />
+</resources>
