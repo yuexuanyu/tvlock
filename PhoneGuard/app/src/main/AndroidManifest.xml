@@ -13,6 +13,8 @@
 
     <!-- 「显示在其他应用上层」。除了画悬浮提示，它还是 Android 10+ 后台启动 Activity 的
          合法豁免之一 —— 到点把答题页盖到当前 App 上就靠它。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- 常驻前台服务做 5 秒轮询。Android 14+ 必须声明类型，用 specialUse（侧载分发，不上商店）。 -->
@@ -104,5 +106,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+            <!-- 2.3.0：距离与姿势提醒。只有家长打开开关时才起，关掉即停（不随开机自启）。 -->
+        <service
+            android:name=".CameraGuardService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
     </application>
 </manifest>

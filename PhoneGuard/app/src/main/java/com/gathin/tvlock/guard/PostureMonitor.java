@@ -1,0 +1,431 @@
+package com.gathin.tvlock.guard;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.util.Log;
+import android.util.Size;
+
+import androidx.annotation.NonNull;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ImageAnalysis;
+import androidx.camera.core.ImageProxy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.LifecycleRegistry;
+
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.mediapipe.framework.image.BitmapImageBuilder;
+import com.google.mediapipe.framework.image.MPImage;
+import com.google.mediapipe.tasks.core.BaseOptions;
+import com.google.mediapipe.tasks.vision.core.RunningMode;
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker;
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult;
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
+import com.google.mediapipe.tasks.components.containers.Landmark;
+
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 距离与姿势提醒：前置摄像头 → 姿态关键点 → 四条规则（太近 / 躺着 / 走路 / 边吃边看）。
+ *
+ * <p>设计约束（写下来是为了以后不被「顺手加功能」破坏）：
+ * <ul>
+ *   <li>**全部在端侧算**：模型随 APK 打包（assets/pose_landmarker_lite.task），不联网、不上传、
+ *       不落盘，帧只存在内存里，分析完立刻丢。</li>
+ *   <li>**默认关闭**：摄像头是隐私权限，家长在设置里主动开；关掉就彻底不取帧。</li>
+ *   <li>**只在亮屏时取帧**：熄屏立刻解绑相机（省电，也遵守「不后台偷拍」的直觉）。</li>
+ *   <li>**低频**：最快 600ms 一帧，姿态模型只跑 lite 版；不追求实时，追求不烫不耗电。</li>
+ * </ul>
+ *
+ * <p>阈值与误报处理：距离用最近 7 帧的中位数（防止手抖把「30cm」算成「18cm」）；每条规则各自有
+ * 冷却时间，避免一句话反复刷屏。
+ */
+public final class PostureMonitor implements LifecycleOwner {
+    private static final String TAG = "GuardCam";
+
+    /** 提醒回调：key 用于冷却去重，text 是给孩子看的一句话。 */
+    public interface Nudge {
+        void onNudge(@NonNull String key, @NonNull String text);
+    }
+
+    // BlazePose 33 点里我们用到的几个
+    private static final int NOSE = 0;
+    private static final int LEFT_EYE = 2;
+    private static final int RIGHT_EYE = 5;
+    private static final int LEFT_SHOULDER = 11;
+    private static final int RIGHT_SHOULDER = 12;
+    private static final int LEFT_WRIST = 15;
+    private static final int RIGHT_WRIST = 16;
+    private static final int LEFT_HIP = 23;
+    private static final int RIGHT_HIP = 24;
+
+    /** 儿童瞳距中位数（米）。成人 0.063，这里按 0.055 取小一点，宁可早提醒。 */
+    private static final float IPD_M = 0.055f;
+    /** 前置摄像头水平视场的经验值（多数中低端前置 60–70°）。只影响绝对厘米数，不影响趋势。 */
+    private static final float HFOV_DEG = 65f;
+    /** 单帧最短间隔：快了没意义，还烫。 */
+    private static final long FRAME_GAP_MS = 600L;
+    /** 判定「躺着」：身体轴线与竖直方向夹角余弦的下限。 */
+    private static final float LYING_AXIS_COS = 0.55f;
+
+    private final Context app;
+    private final Nudge nudge;
+    private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
+    private final ExecutorService analyzer = Executors.newSingleThreadExecutor();
+    private final ExecutorService cameraExecutor = Executors.newSingleThreadExecutor();
+
+    private ProcessCameraProvider provider;
+    private ImageAnalysis analysis;
+    private PoseLandmarker pose;
+    private long lastFrameAt;
+    private long lastTimestamp;
+    private final AtomicBoolean busy = new AtomicBoolean(false);
+
+    /** 最近几帧的距离估计（厘米），取中位数。 */
+    private final ArrayDeque<Float> distanceWindow = new ArrayDeque<>();
+    /** 各规则上次提醒时刻。 */
+    private final java.util.HashMap<String, Long> lastNudge = new java.util.HashMap<>();
+    /** 边吃边看的证据：近 20 秒内「手到嘴边」的次数。 */
+    private final ArrayDeque<Long> handNearMouth = new ArrayDeque<>();
+
+    private SensorManager sensors;
+    private Sensor accel;
+    private boolean walking;
+    private long walkingSince;
+    private float[] gravity = new float[3];
+    private final SensorEventListener accelListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent e) {
+            // 低通滤掉重力，剩下的模长抖动就是步态。阈值取得保守，避免「手抖」误判成走路。
+            final float alpha = 0.9f;
+            for (int i = 0; i < 3; i++) {
+                gravity[i] = alpha * gravity[i] + (1 - alpha) * e.values[i];
+            }
+            double v = 0;
+            for (int i = 0; i < 3; i++) {
+                double d = e.values[i] - gravity[i];
+                v += d * d;
+            }
+            boolean step = Math.sqrt(v) > 1.6;
+            long now = System.currentTimeMillis();
+            if (step) {
+                if (!walking) {
+                    walking = true;
+                    walkingSince = now;
+                } else if (now - walkingSince > 4000) {
+                    maybeNudge("walk", "走路的时候先别看了，抬头看路更安全。", 120_000L);
+                    walkingSince = now;
+                }
+            } else if (walking && now - walkingSince > 2500) {
+                walking = false;
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor s, int a) {
+        }
+    };
+
+    private final BroadcastReceiver screen = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                unbindCamera();
+            } else if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
+                bindCamera();
+            }
+        }
+    };
+
+    public PostureMonitor(Context ctx, Nudge nudge) {
+        this.app = ctx.getApplicationContext();
+        this.nudge = nudge;
+    }
+
+    @NonNull
+    @Override
+    public Lifecycle getLifecycle() {
+        return lifecycle;
+    }
+
+    /** 家长打开开关时调用。幂等。 */
+    public void start() {
+        if (pose != null) {
+            return;
+        }
+        try {
+            BaseOptions base = BaseOptions.builder()
+                    .setModelAssetPath("pose_landmarker_lite.task")
+                    .build();
+            PoseLandmarker.PoseLandmarkerOptions opts =
+                    PoseLandmarker.PoseLandmarkerOptions.builder()
+                            .setBaseOptions(base)
+                            .setRunningMode(RunningMode.LIVE_STREAM)
+                            .setNumPoses(1)
+                            .setMinPoseDetectionConfidence(0.5f)
+                            .setMinPosePresenceConfidence(0.5f)
+                            .setMinTrackingConfidence(0.5f)
+                            .setResultListener(this::onPose)
+                            .setErrorListener(e -> Log.w(TAG, "pose error", e))
+                            .build();
+            pose = PoseLandmarker.createFromOptions(app, opts);
+        } catch (Throwable t) {
+            Log.w(TAG, "姿态模型加载失败，距离/姿势提醒不可用", t);
+            return;
+        }
+        sensors = (SensorManager) app.getSystemService(Context.SENSOR_SERVICE);
+        if (sensors != null) {
+            accel = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START);
+        app.registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        app.registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        if (isScreenOn()) {
+            bindCamera();
+            startAccel();
+        }
+        Log.i(TAG, "距离与姿势提醒已启动");
+    }
+
+    /** 家长关掉开关时调用。开着相机不松手是最容易被骂的行为，所以这里一定要解绑。 */
+    public void stop() {
+        unbindCamera();
+        stopAccel();
+        try {
+            app.unregisterReceiver(screen);
+        } catch (Throwable ignored) {
+        }
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY);
+        PoseLandmarker p = pose;
+        pose = null;
+        if (p != null) {
+            try {
+                p.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        analyzer.shutdown();
+        cameraExecutor.shutdown();
+        Log.i(TAG, "距离与姿势提醒已停止");
+    }
+
+    private boolean isScreenOn() {
+        PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        return pm != null && (Build.VERSION.SDK_INT >= 20 ? pm.isInteractive() : pm.isScreenOn());
+    }
+
+    private void startAccel() {
+        if (sensors != null && accel != null && GuardState.camWalk(app)) {
+            sensors.registerListener(accelListener, accel, SensorManager.SENSOR_DELAY_NORMAL);
+        }
+    }
+
+    private void stopAccel() {
+        if (sensors != null && accel != null) {
+            sensors.unregisterListener(accelListener);
+        }
+        walking = false;
+    }
+
+    private void bindCamera() {
+        if (pose == null || analysis != null) {
+            return;
+        }
+        ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(app);
+        future.addListener(() -> {
+            try {
+                provider = future.get();
+                ResolutionSelector selector = new ResolutionSelector.Builder()
+                        .setResolutionStrategy(new ResolutionStrategy(
+                                new Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                        .build();
+                analysis = new ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .setResolutionSelector(selector)
+                        .build();
+                analysis.setAnalyzer(cameraExecutor, this::onFrame);
+                provider.unbindAll();
+                provider.bindToLifecycle(PostureMonitor.this,
+                        CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
+                Log.i(TAG, "前置相机已绑定");
+            } catch (Throwable t) {
+                Log.w(TAG, "相机绑定失败（可能没有权限或没有前置摄像头）", t);
+                analysis = null;
+            }
+        }, cameraExecutor);
+    }
+
+    private void unbindCamera() {
+        ImageAnalysis a = analysis;
+        analysis = null;
+        if (a != null) {
+            try {
+                a.clearAnalyzer();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (provider != null) {
+            try {
+                provider.unbindAll();
+            } catch (Throwable ignored) {
+            }
+            provider = null;
+        }
+    }
+
+    private void onFrame(ImageProxy proxy) {
+        try {
+            long now = System.currentTimeMillis();
+            if (pose == null || now - lastFrameAt < FRAME_GAP_MS || busy.get()) {
+                return;
+            }
+            lastFrameAt = now;
+            busy.set(true);
+            Bitmap bmp = proxy.toBitmap();
+            long ts = Math.max(now, lastTimestamp + 1);
+            lastTimestamp = ts;
+            MPImage img = new BitmapImageBuilder(bmp).build();
+            pose.detectAsync(img, ts);
+        } catch (Throwable t) {
+            Log.w(TAG, "取帧失败", t);
+        } finally {
+            busy.set(false);
+            proxy.close();
+        }
+    }
+
+    // ── 判读 ────────────────────────────────────────────────
+
+    private void onPose(PoseLandmarkerResult result, MPImage image) {
+        try {
+            if (result == null || result.landmarks().isEmpty()) {
+                return;
+            }
+            List<NormalizedLandmark> lm = result.landmarks().get(0);
+            if (lm == null || lm.size() < 25) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+
+            // 1) 距离：瞳距像素 → 厘米（针孔模型，只做趋势判断，不做精密测距）
+            NormalizedLandmark e1 = lm.get(LEFT_EYE);
+            NormalizedLandmark e2 = lm.get(RIGHT_EYE);
+            if (visible(e1) && visible(e2)) {
+                float dx = e1.x() - e2.x();
+                float dy = e1.y() - e2.y();
+                float eyePx = (float) Math.sqrt(dx * dx + dy * dy) * 640f;
+                if (eyePx > 6f) {
+                    float fPx = (float) (640f / (2 * Math.tan(Math.toRadians(HFOV_DEG / 2f))));
+                    float cm = fPx * IPD_M * 100f / eyePx;
+                    pushDistance(cm);
+                    float median = medianDistance();
+                    if (median > 0 && median < GuardState.camDistanceCm(app)) {
+                        maybeNudge("far", "离远一点，眼睛离屏幕太近了。", 45_000L);
+                    }
+                }
+            }
+
+            // 2) 姿势：用世界坐标（米）算身体轴线，躺着时轴线接近水平
+            if (GuardState.camPosture(app)) {
+                List<Landmark> w = result.worldLandmarks().isEmpty() ? null : result.worldLandmarks().get(0);
+                if (w != null && w.size() > 24) {
+                    Landmark sl = w.get(LEFT_SHOULDER), sr = w.get(RIGHT_SHOULDER);
+                    Landmark hl = w.get(LEFT_HIP), hr = w.get(RIGHT_HIP);
+                    float sx = (sl.x() + sr.x()) / 2, sy = (sl.y() + sr.y()) / 2, sz = (sl.z() + sr.z()) / 2;
+                    float hx = (hl.x() + hr.x()) / 2, hy = (hl.y() + hr.y()) / 2, hz = (hl.z() + hr.z()) / 2;
+                    float ax = hx - sx, ay = hy - sy, az = hz - sz;
+                    float len = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+                    if (len > 0.12f) {
+                        // 站着/坐着时脊柱基本竖直（与 y 轴夹角小）；躺着时接近水平 → |ay|/len 变小
+                        float cosVertical = Math.abs(ay) / len;
+                        if (cosVertical < LYING_AXIS_COS) {
+                            maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
+                        }
+                    }
+                }
+            }
+
+            // 3) 边吃边看：手腕反复凑到嘴边（20 秒内 ≥3 次）
+            if (GuardState.camEat(app)) {
+                NormalizedLandmark nose = lm.get(NOSE);
+                NormalizedLandmark w1 = lm.get(LEFT_WRIST);
+                NormalizedLandmark w2 = lm.get(RIGHT_WRIST);
+                boolean near = false;
+                if (visible(nose)) {
+                    near = dist(nose, w1) < 0.12f || dist(nose, w2) < 0.12f;
+                }
+                if (near) {
+                    handNearMouth.addLast(now);
+                }
+                while (!handNearMouth.isEmpty() && now - handNearMouth.peekFirst() > 20_000L) {
+                    handNearMouth.pollFirst();
+                }
+                if (handNearMouth.size() >= 3) {
+                    handNearMouth.clear();
+                    maybeNudge("eat", "吃饭的时候就好好吃饭，吃完再看。", 180_000L);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "判读失败", t);
+        }
+    }
+
+    private static boolean visible(NormalizedLandmark l) {
+        return l != null && l.visibility().isPresent() && l.visibility().get() > 0.5f;
+    }
+
+    private static float dist(NormalizedLandmark a, NormalizedLandmark b) {
+        if (a == null || b == null) {
+            return 9f;
+        }
+        float dx = a.x() - b.x();
+        float dy = a.y() - b.y();
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private void pushDistance(float cm) {
+        distanceWindow.addLast(cm);
+        while (distanceWindow.size() > 7) {
+            distanceWindow.pollFirst();
+        }
+    }
+
+    private float medianDistance() {
+        if (distanceWindow.isEmpty()) {
+            return 0f;
+        }
+        Float[] arr = distanceWindow.toArray(new Float[0]);
+        java.util.Arrays.sort(arr);
+        return arr[arr.length / 2];
+    }
+
+    private void maybeNudge(String key, String text, long cooldownMs) {
+        long now = System.currentTimeMillis();
+        Long last = lastNudge.get(key);
+        if (last != null && now - last < cooldownMs) {
+            return;
+        }
+        lastNudge.put(key, now);
+        Log.i(TAG, "nudge " + key);
+        if (nudge != null) {
+            nudge.onNudge(key, text);
+        }
+    }
+}

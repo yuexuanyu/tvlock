@@ -51,6 +51,12 @@ public class MainActivity extends Activity {
     private Button toggleBtn;
     private Button pauseBtn;
     private Switch gameSwitch;
+    private Switch camSwitch;
+    private Switch camPosture;
+    private Switch camWalk;
+    private Switch camEat;
+    private EditText camDistanceEdit;
+    private static final int REQ_CAMERA = 42;
     private EditText gameMinEdit;
     private EditText gameQEdit;
     private Button[] gradeBtns;
@@ -297,6 +303,27 @@ public class MainActivity extends Activity {
 
     // ────────────────────────── 主界面 ──────────────────────────
 
+    private boolean hasCameraPermission() {
+        return androidx.core.content.ContextCompat.checkSelfPermission(this,
+                android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_CAMERA) {
+            boolean ok = results.length > 0
+                    && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if (ok) {
+                GuardState.setCamOn(this, true);
+                CameraGuardService.start(this);
+            } else {
+                Toast.makeText(this, "没有相机权限，距离与姿势提醒打不开", Toast.LENGTH_LONG).show();
+            }
+            refresh();
+        }
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
@@ -526,6 +553,82 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "悬浮窗权限没开，无法弹出", Toast.LENGTH_LONG).show();
             }
         }));
+
+        // ── 距离与姿势提醒（2.3.0）────────────────────────────
+        root.addView(Ui.header(this, "距离与姿势提醒（摄像头）"));
+        TextView camNote = new TextView(this);
+        camNote.setTextSize(13);
+        camNote.setTextColor(Ui.SUB);
+        camNote.setLineSpacing(dp(3), 1f);
+        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 0.6 秒一帧），\n"
+                + "只在本机判断距离和姿势：离太近、躺着看、边走边看、边吃边看。\n"
+                + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
+        camNote.setPadding(0, dp(4), 0, dp(8));
+        root.addView(camNote);
+
+        camSwitch = new Switch(this);
+        camSwitch.setTextSize(14);
+        camSwitch.setTextColor(Ui.INK);
+        camSwitch.setText("启用摄像头提醒");
+        camSwitch.setChecked(GuardState.camOn(this));
+        camSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (checked) {
+                if (!hasCameraPermission()) {
+                    // 先要权限；用户拒绝就把开关弹回去，不留「开了但没用」的假状态
+                    requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+                    b.setChecked(false);
+                    return;
+                }
+                GuardState.setCamOn(this, true);
+                CameraGuardService.start(this);
+            } else {
+                GuardState.setCamOn(this, false);
+                CameraGuardService.stop(this);
+            }
+            refresh();
+        });
+        root.addView(camSwitch);
+
+        camDistanceEdit = addEdit(root, "离得太近的距离阈值（厘米，15–60）",
+                GuardState.camDistanceCm(this), Ui.INPUT_NUMBER);
+        camDistanceEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        camDistanceEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                try {
+                    GuardState.setCamDistanceCm(this,
+                            Integer.parseInt(camDistanceEdit.getText().toString().trim()));
+                } catch (NumberFormatException ignored) {
+                }
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                refresh();
+                return true;
+            }
+            return false;
+        });
+
+        camPosture = new Switch(this);
+        camPosture.setText("躺着看的时候提醒");
+        camPosture.setTextSize(14);
+        camPosture.setTextColor(Ui.INK);
+        camPosture.setChecked(GuardState.camPosture(this));
+        camPosture.setOnCheckedChangeListener((b, c) -> GuardState.setCamPosture(this, c));
+        root.addView(camPosture);
+
+        camWalk = new Switch(this);
+        camWalk.setText("走路看手机时提醒");
+        camWalk.setTextSize(14);
+        camWalk.setTextColor(Ui.INK);
+        camWalk.setChecked(GuardState.camWalk(this));
+        camWalk.setOnCheckedChangeListener((b, c) -> GuardState.setCamWalk(this, c));
+        root.addView(camWalk);
+
+        camEat = new Switch(this);
+        camEat.setText("边吃边看时提醒（误报率偏高）");
+        camEat.setTextSize(14);
+        camEat.setTextColor(Ui.INK);
+        camEat.setChecked(GuardState.camEat(this));
+        camEat.setOnCheckedChangeListener((b, c) -> GuardState.setCamEat(this, c));
+        root.addView(camEat);
 
         // ── 游戏管控 ────────────────────────────────────────
         root.addView(Ui.header(this, "游戏管控"));

@@ -52,6 +52,12 @@ public final class GuardState {
     private static final String K_GRADE = "quiz_grade";
     private static final String K_SUBJECTS = "quiz_subjects";
     private static final String K_HISTORY = "quiz_history";
+    // 2.3.0 距离与姿势提醒（摄像头在端侧跑，不上传、不落盘）
+    private static final String K_CAM_ON = "cam_on";
+    private static final String K_CAM_DISTANCE = "cam_distance_cm";
+    private static final String K_CAM_POSTURE = "cam_posture";
+    private static final String K_CAM_WALK = "cam_walk";
+    private static final String K_CAM_EAT = "cam_eat";
 
     /** 服务端根地址（账号配置、题库都挂在它下面）。 */
     public static final String DEFAULT_SERVER =
@@ -104,6 +110,52 @@ public final class GuardState {
 
     public static void setRestMinutes(Context ctx, int m) {
         prefs(ctx).edit().putInt(K_REST_MINUTES, Math.max(1, Math.min(120, m))).apply();
+    }
+
+    // ── 距离与姿势提醒 ───────────────────────────────────
+    /** 摄像头提醒总开关。默认关：这是有隐私感的权限，必须家长主动开。 */
+    public static boolean camOn(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAM_ON, false);
+    }
+
+    public static void setCamOn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CAM_ON, on).apply();
+    }
+
+    /** 距离阈值（厘米），低于它就提醒。默认 30（儿童胳膊长度附近）。 */
+    public static int camDistanceCm(Context ctx) {
+        return Math.max(15, Math.min(60, prefs(ctx).getInt(K_CAM_DISTANCE, 30)));
+    }
+
+    public static void setCamDistanceCm(Context ctx, int cm) {
+        prefs(ctx).edit().putInt(K_CAM_DISTANCE, Math.max(15, Math.min(60, cm))).apply();
+    }
+
+    /** 姿势提醒（躺着看、低头趴着看）。 */
+    public static boolean camPosture(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAM_POSTURE, true);
+    }
+
+    public static void setCamPosture(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CAM_POSTURE, on).apply();
+    }
+
+    /** 走路看手机提醒。 */
+    public static boolean camWalk(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAM_WALK, true);
+    }
+
+    public static void setCamWalk(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CAM_WALK, on).apply();
+    }
+
+    /** 边吃边看提醒（默认关：误报率高于前三条，家长自己决定要不要）。 */
+    public static boolean camEat(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAM_EAT, false);
+    }
+
+    public static void setCamEat(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CAM_EAT, on).apply();
     }
 
     // ── 家长口令 ──────────────────────────────────────────

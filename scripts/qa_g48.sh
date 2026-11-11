@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# 手机端 2.3.0「距离与姿势提醒」静态门禁（新增 22 项，累计 36 + 22 = 58）
+# 约定：全部是「源码里必须出现 / 必须不出现」的硬断言，不需要真机。
+set -u
+cd "$(dirname "$0")/.." || exit 1
+G=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard
+M=PhoneGuard/app/src/main/AndroidManifest.xml
+B=PhoneGuard/app/build.gradle
+pass=0; fail=0
+ok()  { pass=$((pass+1)); printf '  ✓ %s\n' "$1"; }
+no()  { fail=$((fail+1)); printf '  ✗ %s\n' "$1"; }
+has() { grep -q -- "$2" "$1"; }
+
+echo "── 距离与姿势提醒（2.3.0）──"
+
+# 1 文件存在且是 LifecycleOwner（CameraX 绑定生命周期用）
+has "$G/PostureMonitor.java" "implements LifecycleOwner" && ok "PostureMonitor 实现 LifecycleOwner" || no "PostureMonitor 缺 LifecycleOwner"
+# 2 必须用流式推理，不是单帧 IMAGE 模式
+has "$G/PostureMonitor.java" "RunningMode.LIVE_STREAM" && ok "使用 LIVE_STREAM" || no "未用 LIVE_STREAM"
+# 3 模型必须是随包 lite 版
+has "$G/PostureMonitor.java" 'setModelAssetPath("pose_landmarker_lite.task")' && ok "模型走 assets lite 版" || no "模型路径不对"
+# 4 模型文件真的在包里
+[ -f PhoneGuard/app/src/main/assets/pose_landmarker_lite.task ] && ok "assets 内有 pose_landmarker_lite.task" || no "assets 缺模型"
+# 5 端侧：不允许任何网络/上传痕迹
+if grep -qiE "http://|https://|URLConnection|OkHttp|uploads?" "$G/PostureMonitor.java" "$G/NudgeOverlay.java" "$G/CameraGuardService.java"; then
+  no "监控相关代码里出现了网络/上传痕迹"
+else ok "监控链路无网络、无上传"; fi
+# 6 不落盘：不允许写文件/截图
+if grep -qiE "takePicture|getExternalFilesDir|FileOutputStream|MediaStore" "$G/PostureMonitor.java" "$G/CameraGuardService.java"; then
+  no "出现拍照/写文件调用"
+else ok "不拍照、不写文件"; fi
+# 7 取帧限流
+has "$G/PostureMonitor.java" "FRAME_GAP_MS = 600L" && ok "单帧间隔 ≥600ms" || no "缺取帧限流"
+# 8 距离用中位数防抖
+has "$G/PostureMonitor.java" "while (distanceWindow.size() > 7)" && ok "距离取 7 帧中位数" || no "距离未做中位数平滑"
+# 9 瞳距常数
+has "$G/PostureMonitor.java" "IPD_M = 0.055f" && ok "瞳距常数 0.055m" || no "缺瞳距常数"
+# 10 躺姿规则
+has "$G/PostureMonitor.java" "LYING_AXIS_COS = 0.55f" && ok "躺姿轴线判定" || no "缺躺姿规则"
+# 11 走路规则（加速度计）
+has "$G/PostureMonitor.java" "TYPE_ACCELEROMETER" && ok "走路用加速度计" || no "走路规则缺失"
+# 12 边吃边看规则
+has "$G/PostureMonitor.java" "handNearMouth.size() >= 3" && ok "边吃边看＝20s 内 3 次凑嘴" || no "缺边吃边看规则"
+# 13 四条规则的冷却
+for k in far posture walk eat; do
+  has "$G/PostureMonitor.java" "maybeNudge(\"$k\"" && ok "冷却：$k" || no "缺冷却：$k"
+done
+# 14 提醒条不抢焦点、自愈
+has "$G/NudgeOverlay.java" "FLAG_NOT_FOCUSABLE" && ok "提醒条不抢焦点" || no "提醒条会抢焦点"
+has "$G/NudgeOverlay.java" "SHOW_MS = 4000L" && ok "提醒条 4 秒自动消失" || no "提醒条不会自动消失"
+# 15 相机服务类型 = camera
+has "$M" 'android:foregroundServiceType="camera"' && ok "服务声明 camera 类型" || no "服务类型不对"
+has "$G/CameraGuardService.java" "FOREGROUND_SERVICE_TYPE_CAMERA" && ok "startForeground 带 CAMERA 类型" || no "startForeground 类型缺失"
+# 16 不随开机自启（避免家长没开开关就占相机）
+has "$G/CameraGuardService.java" "START_NOT_STICKY" && ok "服务不自动复活" || no "服务会自己复活"
+# 17 权限声明
+has "$M" 'android.permission.CAMERA' && ok "声明 CAMERA" || no "缺 CAMERA 权限"
+has "$M" 'android.permission.FOREGROUND_SERVICE_CAMERA' && ok "声明 FOREGROUND_SERVICE_CAMERA" || no "缺前台服务权限"
+# 18 默认关闭（隐私默认值）
+has "$G/GuardState.java" 'K_CAM_ON = "cam_on"' && ok "有 cam_on 键" || no "缺 cam_on 键"
+awk '/public static boolean camOn/,/^    }/' "$G/GuardState.java" | grep -q 'false' && ok "摄像头默认关闭" || no "摄像头不是默认关闭"
+# 19 依赖
+has "$B" "tasks-vision" && ok "依赖 MediaPipe tasks-vision" || no "缺 tasks-vision"
+has "$B" "camera-lifecycle" && ok "依赖 CameraX" || no "缺 CameraX"
+# 20 版本号
+has "$B" "versionName '2.3.0'" && ok "版本 2.3.0" || no "版本号未升"
+
+echo
+echo "通过 $pass / 失败 $fail"
+[ "$fail" -eq 0 ]
