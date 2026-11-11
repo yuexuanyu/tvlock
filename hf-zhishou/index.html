@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="assets/gsap.min.js"></script>
+<style>
+  @font-face { font-family:"ZsSans"; src: local("PingFang SC"), local("Heiti SC"), local("STHeiti"); font-weight:400; }
+  @font-face { font-family:"ZsSans"; src: local("PingFang SC Semibold"), local("Heiti SC Medium"), local("STHeiti Medium"); font-weight:600; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:#0B1220;
+              font-family:"ZsSans", sans-serif; -webkit-font-smoothing:antialiased; }
+  #root { position:relative; width:100%; height:100%;
+           background:
+             radial-gradient(900px 620px at 76% 12%, rgba(47,107,224,.26), transparent 62%),
+             radial-gradient(760px 520px at 14% 88%, rgba(47,107,224,.16), transparent 60%),
+             linear-gradient(155deg,#0C1424 0%,#0A101C 52%,#080D17 100%); }
+  #grid { position:absolute; inset:0;
+           background-image:linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px),
+                            linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+           background-size:96px 96px;
+           -webkit-mask-image:radial-gradient(ellipse at 50% 42%, #000 40%, transparent 78%); }
+  #vig { position:absolute; inset:0;
+          background:radial-gradient(ellipse at 50% 45%, transparent 52%, rgba(0,0,0,.42) 100%); }
+  .scene { position:absolute; inset:0; opacity:0; }
+  .chrome { position:absolute; left:104px; right:104px; top:56px; display:flex; align-items:center;
+             justify-content:space-between; font-size:22px; letter-spacing:.22em; color:rgba(226,236,255,.62); }
+  .chrome .mark em { font-style:normal; font-size:15px; letter-spacing:.34em; color:rgba(140,178,255,.72); margin-left:12px; }
+  .chrome .dots { display:flex; align-items:center; gap:10px; letter-spacing:0; }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background:rgba(226,236,255,.22); display:block; }
+  .chrome .dot.on { width:26px; border-radius:5px; background:#4B8CF5; }
+  .chrome b { font-weight:400; font-size:17px; color:rgba(226,236,255,.72); margin-left:14px; letter-spacing:.12em; }
+  .txt { position:absolute; left:104px; top:236px; width:780px; }
+  .kicker { display:flex; align-items:center; gap:14px; font-size:26px; color:#8FB6FF; letter-spacing:.06em; }
+  .kicker .bar { width:34px; height:3px; background:#4B8CF5; border-radius:2px; display:block; }
+  h1 { margin-top:26px; font-size:72px; line-height:1.28; font-weight:600; color:#F2F6FF; letter-spacing:.01em; }
+  .scene.brand h1 { font-size:150px; letter-spacing:.16em; }
+  .bullets { margin-top:34px; list-style:none; }
+  .bullets li { position:relative; padding-left:30px; font-size:32px; line-height:1.72; color:rgba(214,226,246,.90); }
+  .bullets li::before { content:""; position:absolute; left:2px; top:20px; width:9px; height:9px; border-radius:50%;
+                         background:rgba(75,140,245,.9); }
+  .cards { position:absolute; right:96px; top:150px; width:900px; height:790px; display:flex;
+            flex-direction:column; align-items:center; justify-content:center; gap:18px; }
+  .cards.devices { flex-direction:row; gap:34px; }
+  .stack { display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .cap { font-size:26px; letter-spacing:.12em; color:rgba(196,212,238,.78); }
+  .shot { position:relative; border-radius:18px; overflow:hidden; background:#070A11;
+           box-shadow:0 0 0 1px rgba(255,255,255,.10), 0 0 0 4px rgba(75,140,245,.14), 0 34px 70px rgba(0,0,0,.46); }
+  .shot.land { width:880px; height:495px; }
+  .shot.port { width:440px; height:730px; }
+  .shot img { width:100%; height:100%; object-fit:contain; display:block; }
+  .dev { position:relative; border-radius:16px; overflow:hidden; background:#070A11;
+          box-shadow:0 0 0 1px rgba(255,255,255,.10), 0 0 0 3px rgba(75,140,245,.12), 0 26px 56px rgba(0,0,0,.42); }
+  .dev.land { width:470px; height:264px; }
+  .dev.port { width:214px; height:386px; }
+  .dev img { width:100%; height:100%; object-fit:contain; display:block; }
+  .dev figcaption { position:absolute; left:14px; top:-14px; transform:translateY(-100%); font-size:28px; letter-spacing:.14em;
+                     color:#DCE8FF; background:rgba(8,12,20,.62); padding:5px 12px; border-radius:999px; }
+  .pill { position:absolute; left:18px; top:-16px; transform:translateY(-100%); font-size:28px; letter-spacing:.10em; color:#E6EEFF;
+           background:rgba(8,12,20,.68); padding:6px 14px; border-radius:999px; }
+  .brandbg, .brandveil { position:absolute; inset:0; }
+  .brandbg img { display:none; }
+  .brandglow { position:absolute; inset:0; background:radial-gradient(760px 520px at 50% 42%, rgba(47,107,224,.30), rgba(8,13,22,0) 70%); }
+  .brandveil { background:linear-gradient(180deg, rgba(8,13,22,.86), rgba(8,13,22,.62) 46%, rgba(8,13,22,.92)); }
+  .scene.brand .txt { left:0; right:0; width:auto; top:344px; text-align:center; }
+  .scene.brand .kicker { font-size:30px !important; justify-content:center; }
+  .scene.brand .kicker .bar { width:56px; }
+</style>
+</head>
+<body>
+  <div id="root" data-composition-id="main" data-start="0" data-duration="55.26" data-width="1920" data-height="1080">
+    <div id="grid" class="clip" data-start="0" data-duration="55.26" data-track-index="0" data-hold></div>
+    <section id="s1" class="scene" data-start="0.0" data-duration="4.908" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>1/9</b></span></div>
+      <div class="cards"><figure class="shot land"><img src="assets/scene2.jpg"/></figure><div class="cap">电视端</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>这事儿，你管得住吗？</div>
+        <h1>孩子一看动画<br/>就停不下来。</h1>
+        
+      </div>
+    </section>
+    <section id="s2" class="scene" data-start="4.908" data-duration="5.964" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>2/9</b></span></div>
+      <div class="cards devices"><div class="stack"><figure class="dev land"><img src="assets/scene2.jpg"/></figure><div class="cap">电视</div></div><div class="stack"><figure class="dev port"><img src="assets/p_quiz.jpg"/></figure><div class="cap">手机</div></div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>电视上装一个，手机上装一个</div>
+        <h1>它叫知守</h1>
+        <ul class="bullets"><li>同一套规矩，两块屏一起管</li><li>装完不用天天盯着，自己会跑</li></ul>
+      </div>
+    </section>
+    <section id="s3" class="scene" data-start="10.872" data-duration="6.42" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>3/9</b></span></div>
+      <div class="cards"><figure class="shot land"><img src="assets/scene1.jpg"/></figure><div class="cap">电视端 · 答题页</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>不是锁屏，是出一道题</div>
+        <h1>到点，画面自己停下</h1>
+        <ul class="bullets"><li>看够时间，先答一道题</li><li>答不上来，就继续看不了</li></ul>
+      </div>
+    </section>
+    <section id="s4" class="scene" data-start="17.292" data-duration="7.668" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>4/9</b></span></div>
+      <div class="cards"><figure class="shot port"><img src="assets/p_pin.jpg"/></figure><div class="cap">手机端 · 口令页</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>答案就在时间里</div>
+        <h1>口令每分钟变一次</h1>
+        <ul class="bullets"><li>屏幕上只显示当前时间 HH:mm</li><li>没有算法提示，孩子猜不到</li></ul>
+      </div>
+    </section>
+    <section id="s5" class="scene" data-start="24.96" data-duration="6.804" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>5/9</b></span></div>
+      <div class="cards"><figure class="shot land"><img src="assets/scene4.jpg"/></figure><div class="cap">电视端 · 锁定态</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>只有一次机会</div>
+        <h1>猜错一次，<br/>锁十分钟</h1>
+        <ul class="bullets"><li>改手机时间也没用，它认网络时间</li><li>锁定时长 = 家长设的观看时长</li></ul>
+      </div>
+    </section>
+    <section id="s6" class="scene" data-start="31.764" data-duration="7.044" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>6/9</b></span></div>
+      <div class="cards"><figure class="shot port"><img src="assets/p_rest.jpg"/></figure><div class="cap">手机端 · 休息页</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>不是提醒，是强制</div>
+        <h1>看久了，强制休息</h1>
+        <ul class="bullets"><li>抬头、看远处、数到二十</li><li>休息多久，家长自己调</li></ul>
+      </div>
+    </section>
+    <section id="s7" class="scene" data-start="38.808" data-duration="6.66" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><i class="dot"></i><b data-layout-ignore>7/9</b></span></div>
+      <div class="cards"><figure class="shot port"><img src="assets/p_stats.jpg"/></figure><div class="cap">手机端 · 家长模式</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>孩子那边看不到这些</div>
+        <h1>规则你定</h1>
+        <ul class="bullets"><li>多久弹一次题、答对几道才放行</li><li>今天看了多久、答了几轮，一目了然</li></ul>
+      </div>
+    </section>
+    <section id="s8" class="scene" data-start="45.468" data-duration="6.804" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><i class="dot"></i><b data-layout-ignore>8/9</b></span></div>
+      <div class="cards"><figure class="shot land"><img src="assets/scene7.jpg"/></figure><div class="cap">电视端 · 家长设置</div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>不破坏游戏体验</div>
+        <h1>游戏不打断</h1>
+        <ul class="bullets"><li>时间和题数在后台攒着</li><li>退出游戏，一次答完</li></ul>
+      </div>
+    </section>
+    <section id="s9" class="scene brand" data-start="52.272" data-duration="2.988" data-track-index="0">
+      <div class="chrome"><span class="mark" data-layout-ignore>知守 <em data-layout-ignore>ZHISHOU</em></span><span class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot on"></i><b data-layout-ignore>9/9</b></span></div>
+      <div class="brandbg"><div class="brandglow"></div><div class="brandveil"></div></div>
+      <div class="txt">
+        <div class="kicker"><i class="bar"></i>用知识守护孩子</div>
+        <h1>知守</h1>
+        
+      </div>
+    </section>
+    <div id="vig" class="clip" data-start="0" data-duration="55.26" data-track-index="5" data-hold></div>
+    <audio id="vo1" src="assets/n01.mp3" data-start="0.0" data-duration="4.608" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo2" src="assets/n02.mp3" data-start="4.908" data-duration="5.664" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo3" src="assets/n03.mp3" data-start="10.872" data-duration="6.12" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo4" src="assets/n04.mp3" data-start="17.292" data-duration="7.368" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo5" src="assets/n05.mp3" data-start="24.96" data-duration="6.504" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo6" src="assets/n06.mp3" data-start="31.764" data-duration="6.744" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo7" src="assets/n07.mp3" data-start="38.808" data-duration="6.36" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo8" src="assets/n08.mp3" data-start="45.468" data-duration="6.504" data-track-index="6" data-volume="1"></audio>
+    <audio id="vo9" src="assets/n09.mp3" data-start="52.272" data-duration="2.688" data-track-index="6" data-volume="1"></audio>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused:true });
+      tl.set("#s1", {opacity:1}, 0.0);
+      tl.fromTo("#s1 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 0.1);
+      tl.fromTo("#s1 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 0.3);
+      tl.fromTo("#s1 .cards, #s1 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 0.15);
+      tl.to("#s1", {opacity:0, duration:.16, ease:"power1.in"}, 4.748);
+      tl.set("#s2", {opacity:1}, 4.908);
+      tl.fromTo("#s2 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 5.008);
+      tl.fromTo("#s2 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 5.208);
+      tl.fromTo("#s2 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 5.708);
+      tl.fromTo("#s2 .cards, #s2 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 5.058000000000001);
+      tl.to("#s2", {opacity:0, duration:.16, ease:"power1.in"}, 10.712);
+      tl.set("#s3", {opacity:1}, 10.872);
+      tl.fromTo("#s3 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 10.972);
+      tl.fromTo("#s3 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 11.172);
+      tl.fromTo("#s3 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 11.672);
+      tl.fromTo("#s3 .cards, #s3 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 11.022);
+      tl.to("#s3", {opacity:0, duration:.16, ease:"power1.in"}, 17.132);
+      tl.set("#s4", {opacity:1}, 17.292);
+      tl.fromTo("#s4 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 17.392000000000003);
+      tl.fromTo("#s4 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 17.592000000000002);
+      tl.fromTo("#s4 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 18.092000000000002);
+      tl.fromTo("#s4 .cards, #s4 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 17.442);
+      tl.to("#s4", {opacity:0, duration:.16, ease:"power1.in"}, 24.8);
+      tl.set("#s5", {opacity:1}, 24.96);
+      tl.fromTo("#s5 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 25.060000000000002);
+      tl.fromTo("#s5 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 25.26);
+      tl.fromTo("#s5 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 25.76);
+      tl.fromTo("#s5 .cards, #s5 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 25.11);
+      tl.to("#s5", {opacity:0, duration:.16, ease:"power1.in"}, 31.604);
+      tl.set("#s6", {opacity:1}, 31.764);
+      tl.fromTo("#s6 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 31.864);
+      tl.fromTo("#s6 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 32.064);
+      tl.fromTo("#s6 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 32.564);
+      tl.fromTo("#s6 .cards, #s6 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 31.913999999999998);
+      tl.to("#s6", {opacity:0, duration:.16, ease:"power1.in"}, 38.648);
+      tl.set("#s7", {opacity:1}, 38.808);
+      tl.fromTo("#s7 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 38.908);
+      tl.fromTo("#s7 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 39.108);
+      tl.fromTo("#s7 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 39.608);
+      tl.fromTo("#s7 .cards, #s7 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 38.958);
+      tl.to("#s7", {opacity:0, duration:.16, ease:"power1.in"}, 45.308);
+      tl.set("#s8", {opacity:1}, 45.468);
+      tl.fromTo("#s8 .kicker", {opacity:.85, x:-14}, {opacity:1, x:0, duration:.8, ease:"power2.out"}, 45.568000000000005);
+      tl.fromTo("#s8 h1", {opacity:.90, y:26}, {opacity:1, y:0, duration:1.0, ease:"power3.out"}, 45.768);
+      tl.fromTo("#s8 .bullets li", {opacity:.85, y:16}, {opacity:1, y:0, duration:.7, stagger:.18, ease:"power2.out"}, 46.268);
+      tl.fromTo("#s8 .cards, #s8 .brandbg", {opacity:.94, scale:1.012}, {opacity:1, scale:1, duration:1.4, ease:"power2.out"}, 45.618);
+      tl.to("#s8", {opacity:0, duration:.16, ease:"power1.in"}, 52.112);
+      tl.set("#s9", {opacity:1}, 52.272);
+      tl.fromTo("#s9 .txt", {opacity:.92, y:18}, {opacity:1, y:0, duration:1.2, ease:"power2.out"}, 52.422);
+      tl.to("#s9", {opacity:0, duration:.30}, 54.96);
+    window.__timelines = { main: tl };
+    tl.seek(0);
+  </script>
+</body>
+</html>

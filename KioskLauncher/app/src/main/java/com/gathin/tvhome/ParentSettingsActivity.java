@@ -544,6 +544,10 @@ public class ParentSettingsActivity extends Activity {
         stepper("要答对几道题", gate.questionsPerRound(), 1, 20, 1, v -> put("questions_per_round", v));
         stepper("每看多少分钟休息", gate.restEveryMinutes(), 0, 240, 5, v -> put("rest_every_minutes", v));
         stepper("休息多少分钟", gate.restMinutes(), 0, 120, 1, v -> put("rest_minutes", v));
+        // 2.2.12（借鉴 StudyOnTV「每天最多看」）：总量闸。0 = 不限，步进 15 分钟。
+        // 与上面「每看多少分钟出题」是两本账：那个管节奏（弹不弹），这个管总量（还能不能看）。
+        stepper("每天最多看（0=不限）", gate.dailyLimitMinutes(), 0, 720, 15,
+                v -> put("daily_limit_minutes", v));
         // g32：下限 1。题库最小 order=1，设成 0 会把所有题过滤掉 → 答题页白屏死锁。
         // g42：学习进度改为按日期自动推算（用户要求不让家长选），这里只显示、不提供修改。
         note("学习进度：第 " + gate.learnedOrder() + " 单元（按日期自动，出题范围 "

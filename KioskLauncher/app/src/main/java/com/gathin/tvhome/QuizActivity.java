@@ -72,6 +72,9 @@ public class QuizActivity extends Activity {
     private int correct;
     private int asked;
     private int wrongStreak;
+    /** 2.2.12：上键连按计数（兜底打开家长放行口令页，防止菜单键被系统抢走）。 */
+    private int upTaps;
+    private long upTapAt;
     /** g2.0：连续答对几道（满 3 道给一张免答券）。 */
     private int rightStreak;
     private Questions.Q current;
@@ -1112,6 +1115,20 @@ public class QuizActivity extends Activity {
         }
     }
 
+    /** 进「家长放行」口令页。菜单键与上键连按 5 次都走这里，保证两条入口口径一致。 */
+    private void enterReleasePin() {
+        modeBeforePin = mode;
+        mode = MODE_PIN;
+        pinPick = -1;
+        pinBuf.setLength(0);
+        pinEchoText = "";
+        // g39：进的是「放行」口令页，必须清掉上一次可能残留的管理态，
+        // 否则单选数字会被 pinForAdmin=true 带进管理页，违背「点数字=放行」。
+        pinForAdmin = false;
+        pinError = "";
+        render();
+    }
+
     private void answer(int choice) {
         // g32：防重复提交。旧版一次确认可能同时走 dispatchKeyEvent 和 OnClick，
         // 而且从讲解页 BACK 回上一题还能再答一次，correct 会被灌水。
@@ -1133,6 +1150,13 @@ public class QuizActivity extends Activity {
         lastAnswerRight = choice == displayAnswer;
         lastSkipKind = null;
         gate.noteAnswer(current.knowledge, current.subject, lastAnswerRight);
+        // 2.2.12：错题本——答对出池、答错入池（借鉴 StudyOnTV 的错题加练）。
+        // 走「我不会 / 没学过」的不进错题本：那是孩子诚实地求助，不是做错。
+        if (lastAnswerRight) {
+            gate.clearWrong(current.id);
+        } else {
+            gate.noteWrong(current.id);
+        }
         if (lastAnswerRight) {
             correct++;
             wrongStreak = 0;
@@ -1234,18 +1258,26 @@ public class QuizActivity extends Activity {
             }
             return true;
         }
+        // 2.2.12（借鉴 StudyOnTV 的「上键连按 5 次」兜底）：真机上菜单键会被小米
+        // 系统侧边栏/最近任务抢走，家长按不出放行页。方向键在窗口内一定是我们的，
+        // 所以再用「上键 2.5 秒内连按 5 次」作为第二条入口。
+        if (key == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_UP
+                && mode != MODE_PIN) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - upTapAt > 2500L) {
+                upTaps = 0;
+            }
+            upTapAt = now;
+            if (++upTaps >= 5) {
+                upTaps = 0;
+                android.util.Log.i("GateDiag", "PIN entry by dpad-up x5");
+                enterReleasePin();
+                return true;
+            }
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && event.getAction() == KeyEvent.ACTION_UP) {
             if (mode != MODE_PIN) {
-                modeBeforePin = mode;
-                mode = MODE_PIN;
-                pinPick = -1;
-                pinBuf.setLength(0);
-                pinEchoText = "";
-                // g39：菜单键进的是「放行」口令页，必须清掉上一次可能残留的管理态，
-                // 否则单选数字会被 pinForAdmin=true 带进管理页，违背「点数字=放行」。
-                pinForAdmin = false;
-                pinError = "";
-                render();
+                enterReleasePin();
             }
             return true;
         }

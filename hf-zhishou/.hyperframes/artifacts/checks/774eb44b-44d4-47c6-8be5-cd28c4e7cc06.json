@@ -1,0 +1,944 @@
+{
+  "ok": true,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 21,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "duplicate_media_discovery_risk",
+        "severity": "warning",
+        "message": "Detected 2 matching img entries with the same source/start/duration.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Avoid duplicated media nodes that can be discovered twice during compilation."
+      },
+      {
+        "code": "timeline_track_too_dense",
+        "severity": "warning",
+        "message": "Track 0 has 10 timed elements in this HTML file. Smaller sub-compositions keep timelines easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move coherent scene groups into separate .html files under compositions/ and mount them from the parent with data-composition-src so the timeline stays easier to inspect, revise, and validate."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s1\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s1",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s2\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s2",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s3\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s3",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s4\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s4",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s5\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s5",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s6\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s6",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s7\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s7",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s8\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s8",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s9\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s9",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "font_face_local_only",
+        "severity": "warning",
+        "message": "@font-face 'zssans' only names a font installed on this machine (src: local()). A local render uses the installed copy; a cloud render or another machine has none and falls back to a different font.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add a url() source to the font file (.woff2) inside the project, or use a Google Fonts family, so every render draws the same glyphs."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s1\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s1",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s1\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s2\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s2",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s2\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s3\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s3",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s3\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s4\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s4",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s4\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s5\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s5",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s5\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s6\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s6",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s6\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s7\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s7",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s7\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s8\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s8",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s8\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s9\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s9",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s9\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      }
+    ],
+    "filesScanned": 1
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "duration": 55.26,
+    "samples": [
+      3.07,
+      9.21,
+      15.35,
+      21.49,
+      27.63,
+      33.77,
+      39.91,
+      46.05,
+      52.19
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 0,
+    "truncated": false
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 5,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "contrast_aa_failure",
+        "severity": "warning",
+        "message": "Contrast is 3.62:1; WCAG AA requires 4.5:1.",
+        "text": "1/9",
+        "fg": "rgb(101,110,128)",
+        "bg": "rgb(10,19,36)",
+        "ratio": 3.62,
+        "requiredRatio": 4.5,
+        "suggestedColor": "rgb(118,126,142)",
+        "large": false,
+        "selector": "div > section:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2) > b",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1783.609375,
+          "y": 58.5,
+          "width": 32.390625,
+          "height": 17
+        },
+        "time": 3.07,
+        "times": [
+          3.07
+        ]
+      },
+      {
+        "code": "contrast_aa_failure",
+        "severity": "warning",
+        "message": "Contrast is 3.62:1; WCAG AA requires 4.5:1.",
+        "text": "3/9",
+        "fg": "rgb(101,110,128)",
+        "bg": "rgb(10,19,36)",
+        "ratio": 3.62,
+        "requiredRatio": 4.5,
+        "suggestedColor": "rgb(118,126,142)",
+        "large": false,
+        "selector": "div > section:nth-of-type(3) > div:nth-of-type(1) > span:nth-of-type(2) > b",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1783.609375,
+          "y": 58.5,
+          "width": 32.390625,
+          "height": 17
+        },
+        "time": 15.35,
+        "times": [
+          15.35
+        ]
+      },
+      {
+        "code": "contrast_aa_failure",
+        "severity": "warning",
+        "message": "Contrast is 3.62:1; WCAG AA requires 4.5:1.",
+        "text": "5/9",
+        "fg": "rgb(101,110,128)",
+        "bg": "rgb(10,19,36)",
+        "ratio": 3.62,
+        "requiredRatio": 4.5,
+        "suggestedColor": "rgb(118,126,142)",
+        "large": false,
+        "selector": "div > section:nth-of-type(5) > div:nth-of-type(1) > span:nth-of-type(2) > b",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1783.609375,
+          "y": 58.5,
+          "width": 32.390625,
+          "height": 17
+        },
+        "time": 27.63,
+        "times": [
+          27.63
+        ]
+      },
+      {
+        "code": "contrast_aa_failure",
+        "severity": "warning",
+        "message": "Contrast is 3.62:1; WCAG AA requires 4.5:1.",
+        "text": "7/9",
+        "fg": "rgb(101,110,128)",
+        "bg": "rgb(10,19,36)",
+        "ratio": 3.62,
+        "requiredRatio": 4.5,
+        "suggestedColor": "rgb(118,126,142)",
+        "large": false,
+        "selector": "div > section:nth-of-type(7) > div:nth-of-type(1) > span:nth-of-type(2) > b",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1783.609375,
+          "y": 58.5,
+          "width": 32.390625,
+          "height": 17
+        },
+        "time": 39.91,
+        "times": [
+          39.91
+        ]
+      },
+      {
+        "code": "contrast_aa_failure",
+        "severity": "warning",
+        "message": "Contrast is 3.62:1; WCAG AA requires 4.5:1.",
+        "text": "8/9",
+        "fg": "rgb(101,110,128)",
+        "bg": "rgb(10,19,36)",
+        "ratio": 3.62,
+        "requiredRatio": 4.5,
+        "suggestedColor": "rgb(118,126,142)",
+        "large": false,
+        "selector": "div > section:nth-of-type(8) > div:nth-of-type(1) > span:nth-of-type(2) > b",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1783.609375,
+          "y": 58.5,
+          "width": 32.390625,
+          "height": 17
+        },
+        "time": 52.19,
+        "times": [
+          52.19
+        ]
+      }
+    ],
+    "enabled": true,
+    "samples": [
+      3.07,
+      15.35,
+      27.63,
+      39.91,
+      52.19
+    ],
+    "checked": 38,
+    "passed": 33
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 45 text elements stay under it for 0.5 s or more, the smallest \"ZHISHOU\" at 15 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "ZHISHOU",
+        "selector": "#s1 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 180.03,
+          "y": 62,
+          "width": 97.13,
+          "height": 15
+        },
+        "time": 0,
+        "times": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          4.99,
+          4.99,
+          4.99,
+          4.99,
+          4.99,
+          4.99,
+          10.977,
+          10.977,
+          10.977,
+          10.977,
+          10.977,
+          17.339,
+          17.339,
+          17.339,
+          17.339,
+          17.339,
+          25.073,
+          25.073,
+          25.073,
+          25.073,
+          25.073,
+          31.809,
+          31.809,
+          31.809,
+          31.809,
+          31.809,
+          38.919,
+          38.919,
+          38.919,
+          38.919,
+          38.919,
+          45.53,
+          45.53,
+          45.53,
+          45.53,
+          45.53,
+          52.391,
+          52.391,
+          52.391,
+          52.391
+        ],
+        "fontPx": 15,
+        "floorPx": 28,
+        "seconds": 4.99,
+        "elements": [
+          {
+            "selector": "#s1 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "#s2 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 45.53,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s9 > div:nth-of-type(1) > span:nth-of-type(1) > em:nth-of-type(1)",
+            "text": "ZHISHOU",
+            "fontPx": 15,
+            "time": 52.391,
+            "seconds": 2.745
+          },
+          {
+            "selector": "#s1 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "1/9",
+            "fontPx": 17,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "#s2 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "2/9",
+            "fontPx": 17,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "3/9",
+            "fontPx": 17,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "4/9",
+            "fontPx": 17,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "5/9",
+            "fontPx": 17,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "6/9",
+            "fontPx": 17,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "7/9",
+            "fontPx": 17,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "8/9",
+            "fontPx": 17,
+            "time": 45.53,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s9 > div:nth-of-type(1) > span:nth-of-type(2) > b:nth-of-type(1)",
+            "text": "9/9",
+            "fontPx": 17,
+            "time": 52.391,
+            "seconds": 2.745
+          },
+          {
+            "selector": "#s1 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "电视端",
+            "fontPx": 19,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "figure.dev.land > figcaption:nth-of-type(1)",
+            "text": "电视",
+            "fontPx": 19,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "figure.dev.port > figcaption:nth-of-type(1)",
+            "text": "手机",
+            "fontPx": 19,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "电视端 · 答题页",
+            "fontPx": 19,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "手机端 · 口令页",
+            "fontPx": 19,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "电视端 · 锁定态",
+            "fontPx": 19,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "手机端 · 休息页",
+            "fontPx": 19,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "手机端 · 家长模式",
+            "fontPx": 19,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+            "text": "电视端 · 家长设置",
+            "fontPx": 19,
+            "time": 45.53,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s1 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "#s2 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 45.53,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s9 > div:nth-of-type(1) > span:nth-of-type(1)",
+            "text": "知守",
+            "fontPx": 22,
+            "time": 52.391,
+            "seconds": 2.745
+          },
+          {
+            "selector": "#s1 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "这事儿，你管得住吗？",
+            "fontPx": 26,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "#s2 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "电视上装一个，手机上装一个",
+            "fontPx": 26,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不是锁屏，是出一道题",
+            "fontPx": 26,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "答案就在时间里",
+            "fontPx": 26,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "只有一次机会",
+            "fontPx": 26,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不是提醒，是强制",
+            "fontPx": 26,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "孩子那边看不到这些",
+            "fontPx": 26,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不破坏游戏体验",
+            "fontPx": 26,
+            "time": 45.53,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s9 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "用知识守护孩子",
+            "fontPx": 26,
+            "time": 52.391,
+            "seconds": 2.745
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 443
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

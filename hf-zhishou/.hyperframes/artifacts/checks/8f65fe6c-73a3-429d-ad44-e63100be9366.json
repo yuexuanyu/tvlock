@@ -1,0 +1,911 @@
+{
+  "ok": true,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 21,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "duplicate_media_discovery_risk",
+        "severity": "warning",
+        "message": "Detected 2 matching img entries with the same source/start/duration.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Avoid duplicated media nodes that can be discovered twice during compilation."
+      },
+      {
+        "code": "timeline_track_too_dense",
+        "severity": "warning",
+        "message": "Track 0 has 10 timed elements in this HTML file. Smaller sub-compositions keep timelines easier to read, iterate on, and diff.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move coherent scene groups into separate .html files under compositions/ and mount them from the parent with data-composition-src so the timeline stays easier to inspect, revise, and validate."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s1\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s1",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s2\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s2",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s3\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s3",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s4\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s4",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s5\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s5",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s6\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s6",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s7\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s7",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s8\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s8",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "timed_element_missing_clip_class",
+        "severity": "warning",
+        "message": "<section id=\"s9\"> has timing attributes but no class=\"clip\". The runtime still hides it outside its time range, but Studio and the GSAP clip-ownership rules use .clip to recognise a clip, so leaving it off makes the element harder to edit and to lint.",
+        "selector": "#s9",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add class=\"clip\" to the element so Studio and the linter can recognise it as a clip."
+      },
+      {
+        "code": "font_face_local_only",
+        "severity": "warning",
+        "message": "@font-face 'zssans' only names a font installed on this machine (src: local()). A local render uses the installed copy; a cloud render or another machine has none and falls back to a different font.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add a url() source to the font file (.woff2) inside the project, or use a Google Fonts family, so every render draws the same glyphs."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s1\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s1",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s1\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s2\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s2",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s2\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s3\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s3",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s3\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s4\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s4",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s4\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s5\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s5",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s5\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s6\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s6",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s6\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s7\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s7",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s7\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s8\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s8",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s8\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      },
+      {
+        "code": "nested_structure_needs_subcomposition",
+        "severity": "warning",
+        "message": "<section id=\"s9\"> is a timeline element that contains nested <div>. The timeline shows one row per top-level element, and the root composition is built only from sub-compositions.",
+        "selector": "#s9",
+        "dataAttributes": {},
+        "sourceFile": "/Users/yxy/Projects/tvlock/hf-zhishou/index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Move <section id=\"s9\"> and its contents into a sub-composition file and mount it with data-composition-src."
+      }
+    ],
+    "filesScanned": 1
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 9,
+    "findings": [
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 3.07,
+        "selector": "#s1 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 952,
+          "top": 242.5,
+          "right": 1072.41,
+          "bottom": 282.5,
+          "width": 120.41,
+          "height": 40
+        },
+        "containerSelector": "#s1 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 934,
+          "top": 298.5,
+          "right": 1814,
+          "bottom": 793.5,
+          "width": 880,
+          "height": 495
+        },
+        "overflow": {
+          "top": 56
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 952,
+          "y": 242.5,
+          "width": 120.41,
+          "height": 40
+        },
+        "firstSeen": 3.07,
+        "lastSeen": 3.07,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          3.07
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 9.21,
+        "selector": "figure.dev.land > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 986,
+          "top": 347.5,
+          "right": 1073.84,
+          "bottom": 385.5,
+          "width": 87.84,
+          "height": 38
+        },
+        "containerSelector": "figure.dev.land",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 972,
+          "top": 399.5,
+          "right": 1492,
+          "bottom": 692.5,
+          "width": 520,
+          "height": 293
+        },
+        "overflow": {
+          "top": 52
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 986,
+          "y": 347.5,
+          "width": 87.84,
+          "height": 38
+        },
+        "firstSeen": 9.21,
+        "lastSeen": 9.21,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          9.21
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 9.21,
+        "selector": "figure.dev.port > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 1540,
+          "top": 268,
+          "right": 1627.84,
+          "bottom": 306,
+          "width": 87.84,
+          "height": 38
+        },
+        "containerSelector": "figure.dev.port",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 1526,
+          "top": 320,
+          "right": 1776,
+          "bottom": 772,
+          "width": 250,
+          "height": 452
+        },
+        "overflow": {
+          "top": 52
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1540,
+          "y": 268,
+          "width": 87.84,
+          "height": 38
+        },
+        "firstSeen": 9.21,
+        "lastSeen": 9.21,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          9.21
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 15.35,
+        "selector": "#s3 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 952,
+          "top": 242.5,
+          "right": 1215.2,
+          "bottom": 282.5,
+          "width": 263.2,
+          "height": 40
+        },
+        "containerSelector": "#s3 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 934,
+          "top": 298.5,
+          "right": 1814,
+          "bottom": 793.5,
+          "width": 880,
+          "height": 495
+        },
+        "overflow": {
+          "top": 56
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 952,
+          "y": 242.5,
+          "width": 263.2,
+          "height": 40
+        },
+        "firstSeen": 15.35,
+        "lastSeen": 15.35,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          15.35
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 21.49,
+        "selector": "#s4 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 1157,
+          "top": 105,
+          "right": 1420.2,
+          "bottom": 145,
+          "width": 263.2,
+          "height": 40
+        },
+        "containerSelector": "#s4 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 1139,
+          "top": 161,
+          "right": 1609,
+          "bottom": 931,
+          "width": 470,
+          "height": 770
+        },
+        "overflow": {
+          "top": 56
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1157,
+          "y": 105,
+          "width": 263.2,
+          "height": 40
+        },
+        "firstSeen": 21.49,
+        "lastSeen": 21.49,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          21.49
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 27.63,
+        "selector": "#s5 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 952,
+          "top": 242.5,
+          "right": 1215.2,
+          "bottom": 282.5,
+          "width": 263.2,
+          "height": 40
+        },
+        "containerSelector": "#s5 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 934,
+          "top": 298.5,
+          "right": 1814,
+          "bottom": 793.5,
+          "width": 880,
+          "height": 495
+        },
+        "overflow": {
+          "top": 56
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 952,
+          "y": 242.5,
+          "width": 263.2,
+          "height": 40
+        },
+        "firstSeen": 27.63,
+        "lastSeen": 27.63,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          27.63
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 33.77,
+        "selector": "#s6 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 1157,
+          "top": 105,
+          "right": 1420.2,
+          "bottom": 145,
+          "width": 263.2,
+          "height": 40
+        },
+        "containerSelector": "#s6 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 1139,
+          "top": 161,
+          "right": 1609,
+          "bottom": 931,
+          "width": 470,
+          "height": 770
+        },
+        "overflow": {
+          "top": 56
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1157,
+          "y": 105,
+          "width": 263.2,
+          "height": 40
+        },
+        "firstSeen": 33.77,
+        "lastSeen": 33.77,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          33.77
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 39.91,
+        "selector": "#s7 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 1156.91,
+          "top": 104.82,
+          "right": 1451.03,
+          "bottom": 144.84,
+          "width": 294.12,
+          "height": 40.02
+        },
+        "containerSelector": "#s7 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 1138.91,
+          "top": 160.85,
+          "right": 1609.09,
+          "bottom": 931.15,
+          "width": 470.19,
+          "height": 770.31
+        },
+        "overflow": {
+          "top": 56.03
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 1156.91,
+          "y": 104.82,
+          "width": 294.12,
+          "height": 40.02
+        },
+        "firstSeen": 39.91,
+        "lastSeen": 39.91,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          39.91
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 46.05,
+        "selector": "#s8 > div:nth-of-type(2) > figure:nth-of-type(1) > figcaption:nth-of-type(1)",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": 950.23,
+          "top": 241.23,
+          "right": 1245.46,
+          "bottom": 281.39,
+          "width": 295.23,
+          "height": 40.17
+        },
+        "containerSelector": "#s8 > div:nth-of-type(2) > figure:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 932.15,
+          "top": 297.46,
+          "right": 1815.85,
+          "bottom": 794.54,
+          "width": 883.7,
+          "height": 497.08
+        },
+        "overflow": {
+          "top": 56.23
+        },
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 950.23,
+          "y": 241.23,
+          "width": 295.23,
+          "height": 40.17
+        },
+        "firstSeen": 46.05,
+        "lastSeen": 52.19,
+        "occurrences": 2,
+        "heldMs": 0,
+        "times": [
+          46.05,
+          52.19
+        ]
+      }
+    ],
+    "duration": 55.26,
+    "samples": [
+      3.07,
+      9.21,
+      15.35,
+      21.49,
+      27.63,
+      33.77,
+      39.91,
+      46.05,
+      52.19
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 9,
+    "truncated": false
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      3.07,
+      15.35,
+      27.63,
+      39.91,
+      52.19
+    ],
+    "checked": 23,
+    "passed": 23
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 8 text elements stay under it for 0.5 s or more, the smallest \"这事儿，你管得住吗？\" at 26 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "这事儿，你管得住吗？",
+        "selector": "#s1 > div:nth-of-type(3) > div:nth-of-type(1)",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 138,
+          "y": 236,
+          "width": 275.61,
+          "height": 26
+        },
+        "time": 0,
+        "times": [
+          0,
+          4.99,
+          10.977,
+          17.339,
+          25.073,
+          31.809,
+          38.919,
+          45.53
+        ],
+        "fontPx": 26,
+        "floorPx": 28,
+        "seconds": 4.99,
+        "elements": [
+          {
+            "selector": "#s1 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "这事儿，你管得住吗？",
+            "fontPx": 26,
+            "time": 0,
+            "seconds": 4.99
+          },
+          {
+            "selector": "#s2 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "电视上装一个，手机上装一个",
+            "fontPx": 26,
+            "time": 4.99,
+            "seconds": 5.863
+          },
+          {
+            "selector": "#s3 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不是锁屏，是出一道题",
+            "fontPx": 26,
+            "time": 10.977,
+            "seconds": 6.362
+          },
+          {
+            "selector": "#s4 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "答案就在时间里",
+            "fontPx": 26,
+            "time": 17.339,
+            "seconds": 7.609
+          },
+          {
+            "selector": "#s5 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "只有一次机会",
+            "fontPx": 26,
+            "time": 25.073,
+            "seconds": 6.736
+          },
+          {
+            "selector": "#s6 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不是提醒，是强制",
+            "fontPx": 26,
+            "time": 31.809,
+            "seconds": 6.986
+          },
+          {
+            "selector": "#s7 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "孩子那边看不到这些",
+            "fontPx": 26,
+            "time": 38.919,
+            "seconds": 6.612
+          },
+          {
+            "selector": "#s8 > div:nth-of-type(3) > div:nth-of-type(1)",
+            "text": "不破坏游戏体验",
+            "fontPx": 26,
+            "time": 45.53,
+            "seconds": 6.736
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 443
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

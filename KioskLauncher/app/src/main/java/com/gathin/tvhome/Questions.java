@@ -254,6 +254,22 @@ public final class Questions {
             // 唯一的 null 出口：题库真的一个题都没有（资源事故），由答题页画明确的错误页。
             return null;
         }
+        // 2.2.12（借鉴 StudyOnTV 的间隔重复）：错题优先复习。
+        // 口径：本轮还没出过题时必定先复习一道错题（把上一轮的坑填上）；
+        // 中途只按 1/4 概率插一道，避免连出三道错题把孩子劝退。
+        // 追问题（knowledge != null）不抢——那是「刚答错，先弄懂同一个考点」的路径，
+        // 让错题本插进来反而会把同知识点的连贯讲解打断。
+        if (knowledge == null || knowledge.isEmpty()) {
+            boolean roundStart = usedThisRound == null || usedThisRound.isEmpty();
+            if (roundStart || RANDOM.nextInt(4) == 0) {
+                Q review = wrongReview(ctx, gate, usedThisRound);
+                if (review != null) {
+                    android.util.Log.i("GateDiag", "REVIEW picked " + review.id
+                            + " (wrong book " + gate.wrongIds().size() + ")");
+                    return review;
+                }
+            }
+        }
         if (knowledge != null && !knowledge.isEmpty()) {
             Q fresh = randomFrom(sameKnowledge(ctx, gate, knowledge, usedThisRound, true));
             if (fresh != null) return fresh;
@@ -270,6 +286,26 @@ public final class Questions {
         if (q == null) q = randomFrom(wholeBank(ctx, usedThisRound));
         if (q == null) q = randomFrom(bank);
         return q;
+    }
+
+    /** 错题本里抽一道（题库里找不到的 id 直接跳过，题库更新后不会卡住）。 */
+    private static Q wrongReview(Context ctx, GateState gate, List<Q> usedThisRound) {
+        List<String> ids = gate.wrongIds();
+        if (ids.isEmpty()) {
+            return null;
+        }
+        List<Q> cand = new ArrayList<>();
+        for (String id : ids) {
+            Q q = findById(ctx, id);
+            if (q == null) continue;
+            if (usedThisRound != null && contains(usedThisRound, q.id)) continue;
+            // 错题也要守题库来源：家长选了「只练我导入的」时不该冒出系统题。
+            String src = gate.bankSource();
+            if ("system".equals(src) && q.user) continue;
+            if ("user".equals(src) && !q.user) continue;
+            cand.add(q);
+        }
+        return randomFrom(cand);
     }
 
     /** 绕过全部档案过滤的题库（只保留 used 去重），配置写错时的最后一道保险。 */

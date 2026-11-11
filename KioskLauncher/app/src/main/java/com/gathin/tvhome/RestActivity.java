@@ -68,6 +68,9 @@ public class RestActivity extends Activity {
     private int phase;
     private long totalMs;
     private boolean restDone;
+    /** 2.2.12：本页是「今天的时间用完了」而不是用眼休息（同一套布局与口令流程，两种语义）。 */
+    public static final String EXTRA_DAYOVER = "dayover";
+    private boolean dayOver;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -78,7 +81,8 @@ public class RestActivity extends Activity {
         blocking = true;
         GateState gate = GateState.get(this);
         gate.refresh();
-        if (!gate.restDue()) {
+        dayOver = getIntent().getBooleanExtra(EXTRA_DAYOVER, false);
+        if (!dayOver && !gate.restDue()) {
             // 休息时长设成 0 / 休息周期设成 0 都表示关掉：别弹一个做不完的休息页。
             gate.releaseRest();
             blocking = false;
@@ -86,7 +90,7 @@ public class RestActivity extends Activity {
             return;
         }
         // restMinutes 的单位是分钟；下限 1 分钟（③④ 段共 34 秒，不能出现负倒计时）。
-        totalMs = Math.max(60_000L, (long) gate.restMinutes() * 60_000L);
+        totalMs = dayOver ? 0L : Math.max(60_000L, (long) gate.restMinutes() * 60_000L);
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -116,7 +120,9 @@ public class RestActivity extends Activity {
         sp.topMargin = dp(24);
         root.addView(small, sp);
 
-        playGuide();
+        if (!dayOver) {
+            playGuide();
+        }
         // g36：常驻底部的「家长放行（输入口令）」。
         // 用户原话：「休息眼睛的界面有家长放行按钮 点击输入口令可以继续看」——
         // 所以它必须从第 ① 段就存在，而不是等到倒计时结束才出现；权限上也不该比
@@ -147,7 +153,17 @@ public class RestActivity extends Activity {
                 root.postDelayed(parentBtn::requestFocus, 200L);
             }
         });
-        startPhase1();
+        if (dayOver) {
+            // 2.2.12：日限页——大字说明「今天用完了」，不跑休息倒计时；
+            // 家长放行 = 手动加 30 分钟额度（跨天自动清零），而不是取消这一轮休息。
+            big.setText("今天的时间用完了");
+            small.setText("明天再来吧　·　家长可以放行 30 分钟");
+            parentBtn.setText("家长放行（再加 30 分钟）");
+            Log.i("GateDiag", "DAYOVER page shown today=" + gate.todayWatchedMinutes()
+                    + "min limit=" + gate.dailyLimitMinutes() + "min");
+        } else {
+            startPhase1();
+        }
     }
 
     /**
@@ -381,6 +397,17 @@ public class RestActivity extends Activity {
         if (matched) {
             Log.i("GateDiag", "REST parent release ok (parent pin)");
             dialog.dismiss();
+            if (dayOver) {
+                // 2.2.12：日限页放行 = 加 30 分钟额度，然后直接关页回原来的片。
+                gate.addDailyGrantMs(30L * 60_000L);
+                Log.i("GateDiag", "DAYOVER grant +30min -> left="
+                        + (gate.dailyLeftMs() / 60_000L) + "min");
+                restDone = true;
+                blocking = false;
+                cancelTimers();
+                finish();
+                return;
+            }
             gate.releaseRest();
             restDone = true;
             blocking = false;

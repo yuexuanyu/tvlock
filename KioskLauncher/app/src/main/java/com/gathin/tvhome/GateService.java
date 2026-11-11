@@ -124,7 +124,13 @@ public class GateService extends Service {
                             + " " + gate.describe());
                     lastRestDue = restDue;
                 }
-                if (due && away && !quizVisible && !restVisible && gate.allowQuizTrigger(away)) {
+                if (gate.dailyLimitDue()) {
+                    // 2.2.12：每日总量用完就不再弹题（弹了也放行不了），直接进日限页。
+                    // 只在离开桌面时拉，避免站在自家桌面上反复闪页。
+                    if (away && !quizVisible && !restVisible) {
+                        openDayOver(gate, front);
+                    }
+                } else if (due && away && !quizVisible && !restVisible && gate.allowQuizTrigger(away)) {
                     openQuiz(gate, front);
                 } else if (!due && gate.restDue() && away && !quizVisible && !restVisible
                         && gate.allowRestTrigger(away)) {
@@ -488,6 +494,17 @@ public class GateService extends Service {
                 // g39：去掉 CLEAR_TOP —— 它会把拦截页塞回 HOME task 并清栈，finish() 后
                 // 回到桌面而不是原视频 App。配合 taskAffinity="" 让拦截页待在独立 task，
                 // 结束后由系统自然回退到播放页，Activity 栈与进度原封不动。
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
+    /** 2.2.12：每日总量用完的拦截页（复用 RestActivity 的布局与口令流程）。 */
+    private void openDayOver(GateState gate, String front) {
+        gate.setReturnPkg(front);
+        gate.setReturnTask(frontTaskId(front));
+        android.util.Log.i("GateDiag", "DAYOVER due -> 拉日限页 today="
+                + gate.todayWatchedMinutes() + "min limit=" + gate.dailyLimitMinutes() + "min");
+        startActivity(new Intent(this, RestActivity.class)
+                .putExtra(RestActivity.EXTRA_DAYOVER, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
     }
 

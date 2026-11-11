@@ -54,6 +54,8 @@ public final class GateState {
      *  默认值就是家里在用的值：10 分钟答 5 道，30 分钟休息 10 分钟。
      *  这样即使没人用 ADB 下发配置，电视的行为也是对的。 */
     private int watchMinutes = 10;
+    /** 2.2.12：每天最多看多少分钟（0 = 不限）。与 watchMinutes 是两本账：一个管节奏，一个管总量。 */
+    private int dailyLimitMinutes = 0;
     private int questionsPerRound = 5;
     /** 历史字段：只保留 getter/clamp 与管理端兼容，放行判定不用它。 */
     private int passPercent = 100;
@@ -602,6 +604,104 @@ public final class GateState {
         return true;
     }
 
+    /**
+     * 2.2.12（借鉴 StudyOnTV 的「错题加练」）：错题本。
+     *
+     * <p>口径：答错入池、答对出池、最多存 {@link #WRONG_CAP} 条；存的是题库 id，
+     * 不看知识点——同一个知识点换个问法孩子照样会错，id 才是那道题本身。
+     * 只存 id 不存题面，题库更新后对不上的 id 在抽题时自然被过滤掉。
+     */
+    private static final int WRONG_CAP = 60;
+
+    public java.util.List<String> wrongIds() {
+        String raw = prefs.getString("wrong_ids", "");
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return out;
+        }
+        for (String id : raw.split(",")) {
+            id = id.trim();
+            if (!id.isEmpty()) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /** 答错：入池；已在池里就保持原顺序（不重复、不刷新）。 */
+    public void noteWrong(String id) {
+        if (id == null || id.isEmpty()) {
+            return;
+        }
+        java.util.List<String> ids = wrongIds();
+        if (ids.contains(id)) {
+            return;
+        }
+        ids.add(id);
+        while (ids.size() > WRONG_CAP) {
+            ids.remove(0);
+        }
+        prefs.edit().putString("wrong_ids", android.text.TextUtils.join(",", ids)).commit();
+        android.util.Log.i("GateDiag", "WRONGBOOK +1 -> " + ids.size() + " (" + id + ")");
+    }
+
+    /** 答对：出池。返回是否真的移除了（给日志/统计用）。 */
+    public boolean clearWrong(String id) {
+        if (id == null || id.isEmpty()) {
+            return false;
+        }
+        java.util.List<String> ids = wrongIds();
+        if (!ids.remove(id)) {
+            return false;
+        }
+        prefs.edit().putString("wrong_ids", android.text.TextUtils.join(",", ids)).commit();
+        android.util.Log.i("GateDiag", "WRONGBOOK -1 -> " + ids.size() + " (" + id + ")");
+        return true;
+    }
+
+    public void clearWrongBook() {
+        prefs.edit().remove("wrong_ids").commit();
+    }
+
+    /**
+     * 2.2.12（借鉴 StudyOnTV 的「每天最多看」）：每日总时长上限。
+     *
+     * <p>口径与「每看 N 分钟弹题」是两本账：那个管节奏（弹不弹），这个管总量（还能不能看）。
+     * 上限到了不再弹题——弹题也放行不了，只会让孩子反复撞墙；直接进「今天的时间用完了」页。
+     * {@code 0} = 不限。家长放行一次加 30 分钟额度（{@code daily_grant_ms}），跨天自动清零。
+     */
+    public int dailyLimitMinutes() {
+        return dailyLimitMinutes;
+    }
+
+    public void setDailyLimitMinutes(int m) {
+        dailyLimitMinutes = clamp(m, 0, 720);
+    }
+
+    /** 家长今天额外放行的额度（毫秒）。跨天由 rollDay() 清零。 */
+    public long dailyGrantMs() {
+        return prefs.getLong("daily_grant_ms", 0L);
+    }
+
+    public void addDailyGrantMs(long ms) {
+        prefs.edit().putLong("daily_grant_ms", dailyGrantMs() + Math.max(0, ms)).commit();
+    }
+
+    /** 今天还能看多少毫秒；不限时返回 Long.MAX_VALUE。 */
+    public long dailyLeftMs() {
+        int limit = dailyLimitMinutes();
+        if (limit <= 0) {
+            return Long.MAX_VALUE;
+        }
+        long cap = limit * 60_000L + dailyGrantMs();
+        return Math.max(0L, cap - prefs.getLong("today_ms", 0L));
+    }
+
+    /** 每日总量是否已经用完（用完了就不该再弹题，弹了也放行不了）。 */
+    public boolean dailyLimitDue() {
+        return dailyLeftMs() <= 0L;
+    }
+
     /** g46：题库来源。all = 系统 + 我导入；system = 只用系统；user = 只练我导入的。 */
     private String bankSource = "all";
 
@@ -873,6 +973,7 @@ public final class GateState {
     private void loadConfig() {
         SharedPreferences cfg = app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE);
         watchMinutes = readInt(cfg, "watch_minutes", watchMinutes, 1, 600);
+        dailyLimitMinutes = readInt(cfg, "daily_limit_minutes", dailyLimitMinutes, 0, 720);
         questionsPerRound = readInt(cfg, "questions_per_round", questionsPerRound,
                 MIN_QUESTIONS_PER_ROUND, MAX_QUESTIONS_PER_ROUND);
         passPercent = readInt(cfg, "pass_percent", passPercent, 1, 100);
@@ -930,6 +1031,7 @@ public final class GateState {
             }
             JSONObject j = new JSONObject(new String(buf, Charset.forName("UTF-8")));
             watchMinutes = clamp(j.optInt("watch_minutes", watchMinutes), 1, 600);
+            dailyLimitMinutes = clamp(j.optInt("daily_limit_minutes", dailyLimitMinutes), 0, 720);
             questionsPerRound = clamp(j.optInt("questions_per_round", questionsPerRound),
                     MIN_QUESTIONS_PER_ROUND, MAX_QUESTIONS_PER_ROUND);
             passPercent = clamp(j.optInt("pass_percent", passPercent), 1, 100);
@@ -1171,10 +1273,17 @@ public final class GateState {
     }
 
     private void rollDay(long credited) {
+        // 2.2.12：跨天把「家长额外放行的额度」清掉，否则昨天的 30 分钟会顺延到今天。
         String today = LanServer.today();
         String stored = prefs.getString("today_day", "");
-        long base = today.equals(stored) ? prefs.getLong("today_ms", 0L) : 0L;
-        prefs.edit().putString("today_day", today).putLong("today_ms", base + credited).commit();
+        boolean newDay = !today.equals(stored);
+        long base = newDay ? 0L : prefs.getLong("today_ms", 0L);
+        SharedPreferences.Editor e = prefs.edit()
+                .putString("today_day", today).putLong("today_ms", base + credited);
+        if (newDay) {
+            e.putLong("daily_grant_ms", 0L);   // 2.2.12：跨天额度清零
+        }
+        e.commit();
     }
 
     /** 答错≥2 次且还没连对 2 次的知识点，家长端显示"薄弱点"，出题时优先。 */
