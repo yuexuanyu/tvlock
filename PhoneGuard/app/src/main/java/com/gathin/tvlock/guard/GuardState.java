@@ -507,13 +507,36 @@ public final class GuardState {
                 .apply();
     }
 
-    /** 答对一轮：本轮清零、休息计时清零、今日答题 +1（这里记的是轮次，统计用）。 */
+    /**
+     * 上次「账已结清」的墙钟时刻（毫秒）。
+     *
+     * <p>为什么需要它：进程被 MIUI 杀掉后重启，`lastTickAt` 从 0 开始，被冻住/被杀掉
+     * 那几分钟的观看就整段丢了 —— 家长看到的仍然是「随便用、不计时」。所以在每次
+     * 计时落账后把墙钟写进 prefs，服务启动时用使用情况事件把「上次落账 → 现在」
+     * 的亮屏时长补记回来（同样封顶 15 分钟，并跳过 1 分钟以内的正常重启）。
+     */
+    public static long lastTickWall(Context ctx) {
+        return prefs(ctx).getLong("last_tick_wall", 0L);
+    }
+
+    public static void setLastTickWall(Context ctx, long wallMs) {
+        prefs(ctx).edit().putLong("last_tick_wall", wallMs).apply();
+    }
+
+    /**
+     * 答对一轮：本轮清零、今日答题 +1（这里记的是轮次，统计用）。
+     *
+     * <p><b>2.2.20：不再清零休息计时。</b>原来这里把 {@code rest_acc_ms} 也归零，
+     * 而默认规则是「亮屏 3 分钟弹一轮题」——每轮都清零，45 分钟的休息阈值
+     * <b>永远到不了</b>，休息功能等于死代码（真机 09:57 实测：答完一轮，
+     * 「下次休息」始终从 45 分钟重新数起）。休息数的是「连续用眼时长」，
+     * 只应在真的休息过之后归零（{@link #resetRest}），与答题轮次无关。
+     */
     public static void completeRound(Context ctx) {
         rollDay(ctx);
         SharedPreferences p = prefs(ctx);
         p.edit()
                 .putLong(K_USED_MS, 0L)
-                .putLong(K_REST_MS, 0L)
                 .putInt(K_TODAY_QA, p.getInt(K_TODAY_QA, 0) + 1)
                 .apply();
     }
@@ -522,11 +545,10 @@ public final class GuardState {
         prefs(ctx).edit().putLong(K_REST_MS, 0L).apply();
     }
 
-    /** 临时放行一轮：只清本轮累计和休息累计，不动今日统计。 */
+    /** 临时放行一轮：只清本轮累计，不动今日统计，**也不清休息计时**（放行的是答题，不是眼睛）。 */
     public static void releaseRound(Context ctx) {
         prefs(ctx).edit()
                 .putLong(K_USED_MS, 0L)
-                .putLong(K_REST_MS, 0L)
                 .apply();
     }
 

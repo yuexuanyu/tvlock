@@ -50,6 +50,10 @@ public class GuardService extends Service {
     private int tickCount;
     private volatile boolean remoteBusy;
     private long lastTickAt;
+    /** 本次连续熄屏的起点（墙钟）；0 表示屏幕是亮的。 */
+    private long screenOffAt;
+    /** 墙钟落盘节流计数（每 12 tick ≈ 1 分钟写一次 prefs）。 */
+    private int wallWrites;
     private int diagTicks;
     /** 上一次 tick 的墙钟时刻，用于冻结后回算亮屏时长。 */
     private long lastWallMs;
@@ -81,6 +85,7 @@ public class GuardService extends Service {
             }, "cfg-sync").start();
         }
         QuizSync.requestSync(this, false);
+        catchUpAfterRestart();
         handler.post(ticker);
         // 看门狗：国产 ROM（小米 MIUI 等）会杀后台服务，杀掉后计时就停了，孩子能一直刷抖音不弹题。
         // 用 AlarmManager 每 5 分钟把自己拉起来一次；系统杀进程时 onDestroy 不一定跑，
@@ -135,6 +140,33 @@ public class GuardService extends Service {
         }
     };
 
+    /**
+     * 进程被杀后重启的补记（2.2.20）。
+     *
+     * <p>真机现象：MIUI 把服务冻死/杀掉，重启后 {@code lastTickAt} 归零，冻结那几分钟
+     * 既不计入「已用」也不推进「距下次休息」——家长看到的就是「随便用、根本不限时」。
+     * 冻结期间的 {@code SIGSTOP} 已被系统判死（真机 75 秒时进程消失、看门狗 09:54:19 拉起），
+     * 所以跨重启必须落盘：用 prefs 里的 `last_tick_wall` 到现在的**亮屏区间**补账。
+     * <p>跳过 1 分钟以内的重启（正常 stop/start、升级安装），避免重复计数。
+     */
+    private void catchUpAfterRestart() {
+        long last = GuardState.lastTickWall(this);
+        long now = GuardState.now();
+        long gap = now - last;
+        // 未同意隐私 / 开关关着 / 时钟回拨 / 首次安装：都不补。
+        if (last <= 0L || gap < 60_000L || gap > 24L * 3_600_000L
+                || ConsentSync.needsConsent(this) || !GuardState.enabled(this)) {
+            GuardState.setLastTickWall(this, now);
+            return;
+        }
+        long screenOn = GameWatcher.screenOnMs(this, last, now);
+        long delta = screenOn >= 0L ? Math.min(screenOn, MAX_CATCHUP_MS) : Math.min(gap, MAX_CATCHUP_MS);
+        GuardState.addUsedMs(this, delta);
+        GuardState.setLastTickWall(this, now);
+        Log.i("Guard", "重启补记 空档 " + (gap / 1000) + "s，补记 " + (delta / 1000) + "s"
+                + (screenOn >= 0L ? "（亮屏回算）" : "（按间隔回退）"));
+    }
+
     private void onTick() {
         // 2.2.8：分两种时间用，别混。
         //   now     —— 墙钟口径（游戏起止、结算），必须用可信时钟，改系统时间不算数；
@@ -156,6 +188,10 @@ public class GuardService extends Service {
         }
         lastTickAt = tickAt;
         lastWallMs = now;
+        // 每分钟落一次盘即可：跨重启补记只需要「上次结清时刻」的近似值。
+        if (++wallWrites % 12 == 0) {
+            GuardState.setLastTickWall(this, now);
+        }
 
         // 每 12 个 tick（约 1 分钟）打一行状态：售后排障时不用连电脑猜结构，
         // 直接看 logcat 就知道是「没同意隐私 / 开关关了 / 计时没走 / 前台不认识」。
@@ -194,7 +230,19 @@ public class GuardService extends Service {
             return;                       // 免打扰
         }
         if (pm != null && !pm.isInteractive()) {
+            // 熄屏也算休息：连续熄屏 ≥5 分钟就把休息计时清零（孩子确实放下手机了）。
+            // 不这样做的话，一天里断断续续的碎片使用会一直攒着，最终在家长没预期的时刻弹休息页。
+            if (screenOffAt == 0L) {
+                screenOffAt = now;
+            }
             return;                       // 屏幕熄灭
+        }
+        if (screenOffAt > 0L) {
+            if (now - screenOffAt >= 5L * 60_000L) {
+                GuardState.resetRest(this);
+                Log.i("Guard", "熄屏 " + ((now - screenOffAt) / 60_000L) + " 分钟，休息计时清零");
+            }
+            screenOffAt = 0L;
         }
         if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
             return;                       // 答题/休息中，不计时
