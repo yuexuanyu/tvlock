@@ -258,6 +258,16 @@
              所以配置走显式广播；将来局域网控制端也落到这里。 -->
         <!-- 2.1.6：PackageInstaller 的安装结果回执（成功/取消/签名冲突/空间不足）。
              不导出，只接收本应用自己 PendingIntent 的广播。 -->
+        <!-- g50：闸门看门狗。闹钟每 10 分钟唤醒一次，把被系统杀掉的 GateService 叫回来。
+             不导出：只有本应用自己排的 PendingIntent 会打到它。 -->
+        <receiver
+            android:name=".GuardWatchdog$WatchdogReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.gathin.tvhome.WATCHDOG" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".UpdateResultReceiver"
             android:exported="false" />

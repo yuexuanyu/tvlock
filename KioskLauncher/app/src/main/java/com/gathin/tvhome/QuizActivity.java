@@ -576,7 +576,9 @@ public class QuizActivity extends Activity {
         skipRow.addView(skipNotLearned);
         root.addView(skipRow);
 
-        TextView foot = small("不会就选下面两个　·　长按菜单键可家长放行");
+        // g50：真机（MiTV-MFTR0）上**长按**菜单键会被系统侧边栏抢走，家长根本进不来；
+        // 代码里本来就只认 ACTION_UP 的**短按**，所以提示必须写短按，别再误导家长试长按。
+        TextView foot = small("不会就选下面两个　·　按菜单键可家长放行");
         root.addView(foot);
         root.post(() -> {
             if (!optionViews.isEmpty()) {

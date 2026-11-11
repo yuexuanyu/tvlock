@@ -732,17 +732,46 @@ public final class GateState {
         return c[1].isEmpty() ? 0 : (c[1].charAt(0) - '0');
     }
 
-    /** 当前分钟的候选口令：前 1 分钟 / 当前分钟 / 后 1 分钟，各一个字符串（1~2 位）。 */
+    /**
+     * 当前分钟的候选口令：前 1 分钟 / 当前分钟 / 后 1 分钟。
+     *
+     * <p>g50：每个时刻给两种写法——**规范写法**（和 49 → "94"，和 50 → "05"，交付卡与
+     * 家长手册都按这个印）与**去前导零写法**（"05" → "5"）。
+     *
+     * <p>为什么必须加：真机上家长看到「按时间倒过来」就去按自己心里的数，
+     * 和正好以 0 结尾时（每小时有 6 个这样的分钟：:00 / :10 / :20 / :30 / :40 / :50，
+     * 加上 9/19 点这种特殊和值更密）屏幕上是 "05"，他按 "5" —— 旧逻辑
+     * {@link #pinPrefix} 找不到任何以 "5" 开头的候选，**一次就判错并锁死**，
+     * 表现就是「我就按了一次就说不对」。手机端 2.2.19 已按同一口径修好，
+     * 这里保持两端一致：文档仍写 "05"，输入侧两种写法都认。
+     *
+     * <p>前 3 个位置保持「前/当前/后」的规范写法不变（{@link #datePin()} 依赖 c[1]）。
+     */
     public String[] pinCandidates() {
         long base = TrustedClock.now();
-        String[] out = new String[PIN_TOLERANCE_DELTAS.length];
-        for (int i = 0; i < PIN_TOLERANCE_DELTAS.length; i++) {
+        int n = PIN_TOLERANCE_DELTAS.length;
+        String[] out = new String[n * 2];
+        for (int i = 0; i < n; i++) {
             java.util.Calendar c = java.util.Calendar.getInstance();
             c.setTimeInMillis(base + PIN_TOLERANCE_DELTAS[i]);
-            out[i] = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
+            String canonical = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
                     c.get(java.util.Calendar.MINUTE));
+            out[i] = canonical;
+            out[i + n] = relaxedPin(canonical);
         }
         return out;
+    }
+
+    /** 去掉前导零的写法（"05" → "5"）；全零串原样返回，避免出现空候选。 */
+    static String relaxedPin(String s) {
+        if (s == null || s.isEmpty()) {
+            return s;
+        }
+        int i = 0;
+        while (i < s.length() - 1 && s.charAt(i) == '0') {
+            i++;
+        }
+        return s.substring(i);
     }
 
     /** 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。 */

@@ -154,6 +154,10 @@ public class GateService extends Service {
             registerReceiver(wakeReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
         } catch (RuntimeException ignored) {
         }
+        // g50：闹钟心跳。服务被系统杀掉（force-stop / 内存回收 / 固件清进程）之后，
+        // 靠这条闹钟在 10 分钟内把闸门服务拉回来，不必等孩子按 HOME。
+        // 真机依据见 GuardWatchdog 的类注释（10:35 force-stop 后闸门彻底哑掉）。
+        GuardWatchdog.arm(this);
         // 家长端：电视自己当局域网服务器，手机扫码改规则、导题库
         lan = new LanServer(this);
         lan.start();
@@ -167,6 +171,23 @@ public class GateService extends Service {
         } catch (Throwable t) {
             android.util.Log.w("GateDiag", "题库同步启动失败（不影响答题，用内置题库）", t);
         }
+        // g51：开机把题库真读一遍并记一行日志。
+        // 目的有二：① `bank=` 这行诊断以前只在有人打开答题页后才非 0，售后看到 bank=0
+        // 会误判成"题库空了"（真机 2.2.9 上就这么误判过一次）；② 题库资产缺失/损坏
+        // 会让孩子"永远答不完题"＝整机锁死，必须在开机时就暴露，而不是等现场投诉。
+        // 解析 2400 多题要几十毫秒，放子线程，别占主线程。
+        new Thread(() -> {
+            try {
+                int n = Questions.all(this).size();
+                if (n <= 0) {
+                    android.util.Log.e("GateDiag", "题库为空：答题功能不可用，检查 assets 与同步");
+                } else {
+                    android.util.Log.i("GateDiag", "题库 " + n + " 题");
+                }
+            } catch (Throwable t) {
+                android.util.Log.e("GateDiag", "题库加载失败", t);
+            }
+        }, "bank-warmup").start();
         // g32：服务被内存回收/深待机重启时**不**主动拉回桌面。
         // 旧版 onCreate 无条件 postDelayed(wakeCheck, 2000)，进程一重启就把
         // 正在看的视频 App / 正在操作的系统设置压回桌面，是"视频 App 闪退"
