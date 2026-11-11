@@ -175,31 +175,45 @@ public final class GuardState {
     public static String[] pinCandidates(long baseMs) {
         long base = Math.abs(now() - baseMs) > 120_000L ? now() : baseMs;
         long[] deltas = new long[]{-60_000L, 0L, 60_000L};
-        String[] out = new String[deltas.length];
-        for (int i = 0; i < deltas.length; i++) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (long d : deltas) {
             java.util.Calendar c = java.util.Calendar.getInstance();
-            c.setTimeInMillis(base + deltas[i]);
-            out[i] = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
+            c.setTimeInMillis(base + d);
+            String pin = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
                     c.get(java.util.Calendar.MINUTE));
+            if (!out.contains(pin)) {
+                out.add(pin);
+            }
+            // 同一时刻的「省略前导零」写法也接受：家长按 5 或按 0、5 都放行。
+            String loose = relaxed(pin);
+            if (loose != null && !out.contains(loose)) {
+                out.add(loose);
+            }
         }
-        return out;
+        return out.toArray(new String[0]);
     }
 
     /**
-     * 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "5"。
+     * 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。
      *
-     * <p>2.4.1 修正：**去掉前导零**。原来 50 → "05"，家长按常理只按一个 5，
-     * {@link #pinPrefix} 判 false，一次输入就直接锁 10 分钟——这正是真机上
-     * 「我点一次就说不对」的根因。去零后答案恒为 1~2 位且无歧义。
+     * <p>**保留前导零**，与电视端 {@code GateState.reverseSum}、家长交付卡、知识库完全一致
+     * （04 端统一口径：16:34 → 50 → 05）。「点一次就说不对」不是零的问题，是**输入歧义**：
+     * 家长看到文档写 05 会按 0、5；凭直觉补算会只按 5。所以歧义在**接受输入时**消除 ——
+     * {@link #pinCandidates(long)} 对同一个时刻同时给出 "05" 与 "5" 两种可接受写法，
+     * 家长按哪一种都放行，而规则说明、交付卡、电视端一个字都不用改。
      */
     static String reverseSum(int hour, int minute) {
         String s = String.valueOf(hour + minute);
-        String r = new StringBuilder(s).reverse().toString();
+        return new StringBuilder(s).reverse().toString();
+    }
+
+    /** 一位写法：去掉前导零（"05" → "5"）；本身没有前导零就返回 null。 */
+    private static String relaxed(String pin) {
         int i = 0;
-        while (i < r.length() - 1 && r.charAt(i) == '0') {
+        while (i < pin.length() - 1 && pin.charAt(i) == '0') {
             i++;
         }
-        return r.substring(i);
+        return i == 0 ? null : pin.substring(i);
     }
 
     /** 输入是否完整命中某个候选（1~2 位）。 */

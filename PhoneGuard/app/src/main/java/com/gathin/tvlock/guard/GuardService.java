@@ -50,6 +50,7 @@ public class GuardService extends Service {
     private int tickCount;
     private volatile boolean remoteBusy;
     private long lastTickAt;
+    private int diagTicks;
     /** 上一次 tick 的墙钟时刻，用于冻结后回算亮屏时长。 */
     private long lastWallMs;
     private PowerManager pm;
@@ -155,6 +156,17 @@ public class GuardService extends Service {
         }
         lastTickAt = tickAt;
         lastWallMs = now;
+
+        // 每 12 个 tick（约 1 分钟）打一行状态：售后排障时不用连电脑猜结构，
+        // 直接看 logcat 就知道是「没同意隐私 / 开关关了 / 计时没走 / 前台不认识」。
+        if (++diagTicks % 12 == 0) {
+            Log.i("Guard", "状态 开关=" + GuardState.enabled(this)
+                    + " 待同意=" + ConsentSync.needsConsent(this)
+                    + " 已用=" + (GuardState.usedMs(this) / 60_000L) + "min"
+                    + " 本轮剩=" + (GuardState.leftMs(this) / 1000L) + "s"
+                    + " 识别前台=" + ((GameWatcher.foreground(this) == null)
+                            ? "?" : GameWatcher.foreground(this).pkg));
+        }
 
         // P0-2：未获监护人同意前，不处理儿童个人信息（不计时、不识别游戏、不弹题）。
         if (ConsentSync.needsConsent(this)) {

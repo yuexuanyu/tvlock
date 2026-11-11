@@ -76,6 +76,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
         GuardState.clearLegacyPin(this);
+        // 先铺占位页，再走门禁。
+        // 为什么：口令卡是独立悬浮窗，可能被系统回收、被 onUserLeaveHint 收起、或用户按返回键
+        // 取消；以前 MainActivity 在 buildUi() 之前没有任何内容视图，卡一消失就是**纯白屏**
+        // （真机 2.2.13 家长原话「取消直接白屏了」）。占位页不含任何配置信息，孩子看到也无害。
+        showGatePlaceholder();
         // P0-2 合规闸门：监护人知情同意（首次 / 隐私政策更新后必弹），通过后才进口令门禁。
         ensureConsent(this::enterGate);
     }
@@ -659,6 +664,42 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    /**
+     * 用户按 Home / 切到别的 App：口令卡是独立悬浮窗，不随 Activity 消失，
+     * 必须主动收起，否则它会一直浮在系统桌面上（真机实测：按 Home 后卡片还盖在豆包上面）。
+     * 用 onUserLeaveHint 而不是 onStop —— onStop 在「卡片弹出导致 Activity 失去焦点」时也会来，
+     * 拿它收卡会把刚到手的口令卡秒删，留下白屏。
+     */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        PinGate.closeIfShowing();
+        finish();
+    }
+
+    /** 门禁期间显示的中性占位页（不含任何配置信息，仅防白屏）。 */
+    private void showGatePlaceholder() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(Ui.BG);
+        TextView name = new TextView(this);
+        name.setText("答题锁");
+        name.setTextSize(20);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setTextColor(Ui.INK);
+        name.setGravity(Gravity.CENTER);
+        box.addView(name);
+        TextView sub = new TextView(this);
+        sub.setText("家长验证中…");
+        sub.setTextSize(13);
+        sub.setTextColor(Ui.SUB);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(10), 0, 0);
+        box.addView(sub);
+        setContentView(box);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -1103,8 +1144,8 @@ public class MainActivity extends Activity {
             }
         }
         if (pinModeInfo != null) {
-            pinModeInfo.setText("口令＝把屏幕上时间的「时 + 分」之和倒过来输入（如 16:34 → 50 → 05；07:42 → 49 → 94），每分钟变一次；"
-                    + "输错 1 次即锁定，锁定时长＝观看阈值。规则印在《家长交付卡》上。");
+            pinModeInfo.setText("口令＝把屏幕上时间的「时 + 分」之和倒过来输入（如 16:34 → 50 → 05；07:42 → 49 → 94），每分钟变一次（倒过来若有前导 0，按不按都算）；"
+                    + "输错 1 次即锁定，锁定时长＝max(10 分钟, 观看阈值)。规则印在《家长交付卡》上。");
             pinModeInfo.setTextColor(Ui.SUB);
         }
         refreshDevices();

@@ -59,6 +59,27 @@ public final class PinGate {
         return b.toString();
     }
 
+    /**
+     * 当前正在显示的口令卡。存在的唯一目的：让宿主（MainActivity）在离开页面时
+     * 主动收掉它 —— 口令卡是 TYPE_APPLICATION_OVERLAY 窗口，不随 Activity 生命周期
+     * 消失，家长按 Home 去用别的 App 时，这张卡会**浮在所有应用上面**。
+     */
+    private static AlertDialog current;
+
+    /** 关掉当前口令卡（不触发 onOk / onCancel 的业务动作）。 */
+    public static void closeIfShowing() {
+        AlertDialog d = current;
+        current = null;
+        if (d != null) {
+            try {
+                if (d.isShowing()) {
+                    d.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     public static void verify(Context ctx, Runnable onOk) {
         verify(ctx, onOk, null);
     }
@@ -214,6 +235,12 @@ public final class PinGate {
             dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         }
         dlg.show();
+        current = dlg;
+        dlg.setOnDismissListener(d -> {
+            if (current == dlg) {
+                current = null;
+            }
+        });
         // 关掉淡入淡出：动画期间 Activity 若被 finish，窗口移除会被打断 → 幽灵卡。
         dlg.setOnCancelListener(d -> {
             if (dlg.isShowing()) {

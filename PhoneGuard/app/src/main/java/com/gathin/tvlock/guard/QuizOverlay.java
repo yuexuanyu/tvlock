@@ -204,19 +204,22 @@ public final class QuizOverlay {
             }
 
             box.addView(new View(app), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 28)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 20)));
 
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-            // ── 底部提示（答错时改成「正确答案是 X」） ──
+            // ── 反馈条：紧贴选项下方 ──
+            // 为什么不在屏幕最底：孩子点完选项，视线正落在选项区（屏幕上半），
+            // 提示放最底等于没提示 —— 2.2.14 回归时实测到这一点。
+            // 默认是灰字说明，答错时变成红底白字「正确答案是 36」，颜色/位置双重强调。
             hintTxt = new TextView(app);
             hintTxt.setText("答对 " + need + " 道才能继续使用手机");
             hintTxt.setTextColor(Ui.SUB);
-            hintTxt.setTextSize(13);
+            hintTxt.setTextSize(14);
             hintTxt.setGravity(Gravity.CENTER);
-            hintTxt.setPadding(0, Ui.dp(app, 16), 0, 0);
+            hintTxt.setPadding(Ui.dp(app, 14), Ui.dp(app, 12), Ui.dp(app, 14), Ui.dp(app, 12));
             box.addView(hintTxt, matchWrap());
+
+            box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
             // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
             TextView bypass = new TextView(app);
@@ -271,6 +274,8 @@ public final class QuizOverlay {
         progressTxt.setText("还差 " + (need - correct) + " 道");
         questionTxt.setText(q.text);
         hintTxt.setTextColor(Ui.SUB);
+        hintTxt.setTextSize(14);
+        hintTxt.setBackground(null);
         hintTxt.setText("答对 " + need + " 道才能继续使用手机");
         for (int i = 0; i < 4; i++) {
             opts[i].setText(q.options[i]);
@@ -307,11 +312,14 @@ public final class QuizOverlay {
             opts[which].setBackground(Ui.round(Ui.RED, 18, app));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, app));
             if (hintTxt != null) {
-                hintTxt.setTextColor(Ui.BAD_TXT);
+                hintTxt.setBackground(Ui.round(0xFFFFE3E6, 14, app));
+                hintTxt.setTextColor(0xFFB3323F);
+                hintTxt.setTextSize(17);
                 hintTxt.setText("正确答案是 " + q.options[q.answer] + "，下一题加油");
             }
             idx++;
-            UI.postDelayed(() -> render(app), 1100);
+            // 1.6 秒：1.1 秒时孩子刚看清红绿标色就换题了，等于没学到
+            UI.postDelayed(() -> render(app), 1600);
         }
     }
 
