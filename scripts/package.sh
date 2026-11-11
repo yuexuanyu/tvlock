@@ -43,6 +43,8 @@ import os, sys, hashlib, zipfile
 root, out, version = sys.argv[1], sys.argv[2], sys.argv[3]
 top = "tvlock-" + version                       # 顶层目录：纯 ASCII
 EXCLUDE_DIRS = {"build", ".gradle", "__pycache__", ".idea", "logs", ".git",
+                # 2.2.12：视频工程（HyperFrames 素材/渲染产物、Remotion 的 node_modules）不是客户交付物
+                "hf-zhishou", "video", "renders", "out",
                 # g48：tools/ 是售后侧工具（发码器、题库签名服务、授权码生成器），绝不随包发客户
                 "tools", "keys",
                 # 本机渲染工具链（LibreOffice Kit 177MB）：不是交付物，绝不入包
