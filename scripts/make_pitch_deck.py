@@ -115,6 +115,43 @@ def header(slide, kicker, title, sub=None):
              [(sub, 14, SUB, False)])
 
 
+def native_table(slide, x, y, w, h, rows, col_widths):
+    """PPT Master 口径：数据/对照关系用**原生表格**，不是一堆文本框拼出来的假表。
+    原生表格在 PowerPoint 里能改列宽、改单元格、套表格样式，才是「可编辑」的深度。"""
+    shape = slide.shapes.add_table(len(rows), len(rows[0]), x, y, w, h)
+    tbl = shape.table
+    for ci, cw in enumerate(col_widths):
+        tbl.columns[ci].width = cw
+    for ri, row in enumerate(rows):
+        for ci, val in enumerate(row):
+            cell = tbl.cell(ri, ci)
+            cell.text = val
+            cell.margin_left = Inches(0.14)
+            cell.margin_right = Inches(0.14)
+            cell.margin_top = Inches(0.06)
+            cell.margin_bottom = Inches(0.06)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = (
+                PRIMARY_DK if ri == 0 else
+                (RGBColor.from_string("FAFCFF") if ri % 2 == 0 else WHITE))
+            for para in cell.text_frame.paragraphs:
+                para.line_spacing = 1.1
+                for run in para.runs:
+                    f = run.font
+                    f.name = FONT
+                    f.size = Pt(12 if ri == 0 else 12.5)
+                    f.bold = (ri == 0)
+                    f.color.rgb = WHITE if ri == 0 else INK
+                    rPr = run._r.get_or_add_rPr()
+                    for tag in ("a:ea", "a:cs"):
+                        el = rPr.find(qn(tag))
+                        if el is None:
+                            el = rPr.makeelement(qn(tag), {})
+                            rPr.append(el)
+                        el.set("typeface", FONT)
+    return shape
+
+
 def notes(slide, s):
     slide.notes_slide.notes_text_frame.text = s
 
@@ -266,23 +303,18 @@ def build(out):
         ("进过一次家长设置，60 秒内不能再进", "防的是「家长刚离开，孩子马上重开」"),
         ("时间以网络校时为准（手机端已上线，电视端同步中）", "把手机时间改掉，也算不出正确口令"),
     ]
-    y = Inches(2.2)
-    rect(s, MARGIN, y, CONTENT_W, Inches(0.42), fill=SOFT, line=None, radius=0.02)
-    text(s, MARGIN + Inches(0.3), y + Inches(0.1), Inches(7.4), Inches(0.3),
-         [("机制", 12, PRIMARY_DK, True)])
-    text(s, MARGIN + Inches(7.9), y + Inches(0.1), Inches(3.4), Inches(0.3),
-         [("为什么这样孩子破不了", 12, PRIMARY_DK, True)])
-    y += Inches(0.42)
-    for i, (a, b) in enumerate(rows):
-        if i % 2 == 0:
-            rect(s, MARGIN, y, CONTENT_W, Inches(0.76), fill=RGBColor.from_string("FAFCFF"), line=None)
-        text(s, MARGIN + Inches(0.3), y + Inches(0.1), Inches(7.3), Inches(0.56),
-             [(a, 13.5, INK, False)], line_spacing=1.12)
-        text(s, MARGIN + Inches(7.9), y + Inches(0.1), Inches(3.6), Inches(0.56),
-             [(b, 12, SUB, False)], line_spacing=1.12)
-        y += Inches(0.76)
-    text(s, MARGIN, Inches(6.62), CONTENT_W, Inches(0.5),
-         [("说清楚：这不是密码学意义上的加密，是「防顺手蒙」的轻量机制。家里有人懂命令行，本来就能卸载。",
+    # 2.3.3：换成原生表格（PPT Master 口径），顺手把每条压到一行，别写成文字墙。
+    table_rows = [("机制", "为什么孩子破不了")] + [
+        ("口令每分钟变一次（时+分之和倒序）", "屏上只有时间，规则印在交付卡"),
+        ("试错 1 次，错了立即锁定", "没有「连错 5 次」的试探余地"),
+        ("锁定 = 家长设的观看阈值", "不是 30 秒，熬不过去"),
+        ("进过设置，60 秒内不能再进", "防家长刚走孩子就重开"),
+        ("时间以网络校时为准", "改手机时间也算不出"),
+    ]
+    native_table(s, MARGIN, Inches(2.25), CONTENT_W, Inches(3.9),
+                 table_rows, [Inches(6.9), Inches(4.6)])
+    text(s, MARGIN, Inches(6.35), CONTENT_W, Inches(0.5),
+         [("说清楚：这是防顺手蒙的轻量机制，不是密码学加密。家里有人懂命令行，本来就能卸载。",
            11.5, SUB, False)])
     notes(s, "这一页是全场最硬的。家长问「孩子会不会破解」时，直接翻到这里，一条一条念。"
              "最后一句要主动说，主动交代边界比被问出来可信。")
@@ -325,20 +357,20 @@ def build(out):
     rect(s, MARGIN, Inches(2.3), Inches(6.1), Inches(2.5), fill=WHITE, line=SOFT_LINE, radius=0.06)
     text(s, MARGIN + Inches(0.42), Inches(2.55), Inches(5.3), Inches(2.2), [
         ("怎么触发", 15, INK, True),
-        ("连续看满设定时长（如 30 分钟）→ 全屏休息页", 12.5, INK, False),
-        ("暂停时长由家长预先设定，电视自己倒计时，不用家长喊。", 12.5, INK, False),
+        ("看满设定时长 → 全屏休息页", 12.5, INK, False),
+        ("家长预设时长，电视自己倒计时", 12.5, INK, False),
         ("", 8, SUB, False),
         ("怎么调", 15, INK, True),
-        ("「每看 X 分钟休息 Y 分钟」，两个数都由家长定。", 12.5, INK, False),
+        ("「每看 X 分钟 / 休息 Y 分钟」都由家长定", 12.5, INK, False),
     ], line_spacing=1.35)
     rect(s, MARGIN + Inches(6.5), Inches(2.3), CONTENT_W - Inches(6.5), Inches(2.5),
          fill=RGBColor.from_string("FFF9F2"), line=RGBColor.from_string("FFE3C2"), radius=0.06)
     text(s, MARGIN + Inches(6.9), Inches(2.58), CONTENT_W - Inches(7.3), Inches(1.9), [
-        ("为什么我们不说「护眼」", 14, RGBColor.from_string("C77A18"), True),
-        ("面向未成年人的功效宣称，没有医疗器械资质不能做。", 12.5, INK, False),
-        ("我们能承诺的是：到点就停、按家长设定的节奏停。", 12.5, INK, False),
+        ("为什么不说「护眼」", 14, RGBColor.from_string("C77A18"), True),
+        ("未成年人功效宣称需医疗器械资质", 12.5, INK, False),
+        ("我们承诺：到点就停、按设定节奏停", 12.5, INK, False),
         ("", 6, SUB, False),
-        ("同样不说「提高成绩」——口算题是顺手加的，不是卖点。", 12.5, SUB, False),
+        ("也不说「提高成绩」——口算题不是卖点", 12.5, SUB, False),
     ], line_spacing=1.4)
     text(s, MARGIN, Inches(5.08), CONTENT_W, Inches(0.8), [
         ("同样地：不承诺「防止孩子看电视」，只承诺「按家长设定的节奏暂停」。",
