@@ -55,6 +55,13 @@ public final class QuizOverlay {
     private static TextView hintTxt;
     private static View[] dots;
     private static Button[] opts;
+    /** 2.3.2：上次 show() 失败的原因，供自检页显示。 */
+    private static String lastError = "";
+
+    /** 上一次弹页失败的原因（空=没有失败记录）。 */
+    public static String lastError() {
+        return lastError;
+    }
 
     public static boolean isShowing() {
         return root != null;
@@ -78,6 +85,14 @@ public final class QuizOverlay {
         try {
             wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
             if (wm == null) {
+                lastError = "拿不到 WindowManager（系统异常）";
+                return false;
+            }
+            // 提前判权限：addView 抛的 BadTokenException 文案对家长没有意义，
+            // 这里换成一句能照做的（去设置里开「显示在其他应用上层」）。
+            if (android.os.Build.VERSION.SDK_INT >= 23
+                    && !android.provider.Settings.canDrawOverlays(app)) {
+                lastError = "没有悬浮窗权限：设置 → 应用 → 答题锁 → 显示在其他应用上层";
                 return false;
             }
             need = overrideNeed > 0 ? overrideNeed : GuardState.questionsPerRound(app);
@@ -246,12 +261,21 @@ public final class QuizOverlay {
             lp.gravity = Gravity.TOP | Gravity.START;
 
             wm.addView(box, lp);
+            lastError = "";
             root = box;
             render(app);
             android.util.Log.i("Guard", "overlay shown");
             return true;
         } catch (Throwable t) {
             android.util.Log.w("Guard", "overlay addView failed", t);
+            // 2.3.2：把异常类型留下来。MIUI 上最常见的是 BadTokenException（权限被回收）
+            // 和 WindowManager$BadTokenException 的变体，家长看到类型就知道该去开权限。
+            String n = t.getClass().getSimpleName();
+            if (n.contains("BadToken")) {
+                lastError = "悬浮窗权限被系统回收（设置 → 显示在其他应用上层，重新打开）";
+            } else {
+                lastError = "答题页创建失败：" + n + " " + (t.getMessage() == null ? "" : t.getMessage());
+            }
             root = null;
             return false;
         }

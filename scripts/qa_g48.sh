@@ -63,7 +63,7 @@ awk '/public static boolean camOn/,/^    }/' "$G/GuardState.java" | grep -q 'fal
 has "$B" "tasks-vision" && ok "依赖 MediaPipe tasks-vision" || no "缺 tasks-vision"
 has "$B" "camera-lifecycle" && ok "依赖 CameraX" || no "缺 CameraX"
 # 20 版本号
-awk '/versionName/' "$B" | grep -qE "2\.(3\.[0-9]+)" && ok "版本 2.3.x" || no "版本号异常"
+awk '/versionName/' "$B" | grep -qE "2\.3\.[0-9]+" && ok "版本 2.3.x" || no "版本号异常"
 
 echo "── 2.3.1 常驻通知显示剩余时长 ──"
 has "$G/GuardService.java" "private String notiText()" && ok "有 notiText 动态正文" || no "缺动态正文"
@@ -71,7 +71,22 @@ has "$G/GuardService.java" "休息眼睛还剩" && ok "显示休息剩余" || no
 has "$G/GuardService.java" "还能看" && ok "显示观看剩余" || no "缺观看剩余"
 has "$G/GuardService.java" "private void refreshNotification()" && ok "有节流刷新" || no "缺节流刷新"
 has "$G/GuardService.java" "setOnlyAlertOnce(true)" && ok "不重复响铃" || no "通知会反复响"
-has "$B" "versionName '2.3.1'" && ok "版本 2.3.1" || no "版本号未升"
+
+
+echo "── 2.3.2 自检页 + OTA 健壮性 ──"
+has "$G/SelfCheck.java" "static List<Item> run(Activity act)" && ok "自检项生成" || no "缺 SelfCheck.run"
+for k in 悬浮窗权限 通知权限 使用情况访问 服务运行 免打扰 上次弹页失败; do
+  has "$G/SelfCheck.java" "$k" && ok "自检覆盖：$k" || no "自检缺：$k"
+done
+has "$G/GuardService.java" "GuardState.heartbeat(this)" && ok "服务心跳落盘" || no "缺心跳"
+has "$G/QuizOverlay.java" "lastError = \"没有悬浮窗权限" && ok "弹页前显式判权限" || no "缺权限预判"
+has "$G/GuardService.java" "GuardState.setQuizFailReason" && ok "记录弹页失败原因" || no "没记录失败原因"
+has "$G/MainActivity.java" "renderSelfCheck()" && ok "设置页渲染自检" || no "设置页没接自检"
+has "$G/Updater.java" 'c.setRequestProperty("Range"' && ok "OTA 断点续传" || no "OTA 缺续传"
+has "$G/Updater.java" "setReadTimeout(60_000)" && ok "OTA 读超时 60s" || no "OTA 超时没调"
+has "$G/Updater.java" "setProgress(100, pct, false)" && ok "OTA 进度进通知栏" || no "OTA 无进度"
+has "$G/Updater.java" 'return "签名不一致' && ok "校验失败分项上报" || no "校验失败仍笼统"
+has "$B" "versionName '2.3.2'" && ok "版本 2.3.2" || no "版本号未升"
 
 echo
 echo "通过 $pass / 失败 $fail"

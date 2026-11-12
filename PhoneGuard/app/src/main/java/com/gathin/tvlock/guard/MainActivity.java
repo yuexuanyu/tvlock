@@ -44,6 +44,8 @@ public class MainActivity extends Activity {
     private TextView statusPill;
     private View heroFill;
     private TextView permView;
+    /** 2.3.2 自检区容器（点在 refresh() 里重建）。 */
+    private LinearLayout selfCheckBox;
     private EditText minutesEdit;
     private EditText questionsEdit;
     private EditText restEveryEdit;
@@ -324,6 +326,59 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 2.3.2：重建自检列表。每次 refresh() 都跑一遍，成本可忽略（纯内存判断）。 */
+    private void renderSelfCheck() {
+        if (selfCheckBox == null) {
+            return;
+        }
+        selfCheckBox.removeAllViews();
+        java.util.List<SelfCheck.Item> items = SelfCheck.run(this);
+        for (SelfCheck.Item it : items) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            row.setBackground(Ui.round(it.ok ? Ui.CARD : 0xFFFFF1F3, 12, this));
+
+            TextView dot = new TextView(this);
+            dot.setText(it.ok ? "✓" : "✗");
+            dot.setTextSize(15);
+            dot.setTypeface(Typeface.DEFAULT_BOLD);
+            dot.setTextColor(it.ok ? Ui.GOOD_TXT : Ui.BAD_TXT);
+            dot.setPadding(0, 0, dp(8), 0);
+            row.addView(dot);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(it.name);
+            name.setTextSize(14);
+            name.setTextColor(Ui.INK);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            col.addView(name);
+            TextView detail = new TextView(this);
+            detail.setText(it.detail);
+            detail.setTextSize(12);
+            detail.setTextColor(it.ok ? Ui.SUB : Ui.BAD_TXT);
+            detail.setLineSpacing(dp(2), 1f);
+            col.addView(detail);
+            row.addView(col, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (it.action != null && !it.ok) {
+                Button go = Ui.chip(this, "去开", false, null);
+                go.setTextSize(12);
+                go.setOnClickListener(v -> SelfCheck.open(this, it.action));
+                row.addView(go);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            row.setLayoutParams(lp);
+            selfCheckBox.addView(row);
+        }
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
@@ -435,6 +490,18 @@ public class MainActivity extends Activity {
         root.addView(deviceBox);
 
         root.addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
+
+        // ── 自检（2.3.2）：家长自己就能看出「为什么不提醒」 ──
+        root.addView(Ui.header(this, "自检（为什么不提醒）"));
+        TextView selfTip = new TextView(this);
+        selfTip.setTextSize(12);
+        selfTip.setTextColor(Ui.SUB);
+        selfTip.setText("逐项检查；红的点一下就能跳到对应的系统设置。改完回来自动刷新。");
+        selfTip.setPadding(dp(4), 0, dp(4), dp(8));
+        root.addView(selfTip);
+        selfCheckBox = new LinearLayout(this);
+        selfCheckBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(selfCheckBox);
 
         // ── 权限 ──
         root.addView(Ui.header(this, "权限"));
@@ -1189,6 +1256,7 @@ public class MainActivity extends Activity {
                 + (usage ? "✓ 使用情况访问已允许（能判断孩子在看什么、累计多久）"
                         : "✗ 使用情况访问未允许（统计不到时长，等于没管控，必须开）"));
         permView.setTextColor(overlay && usage ? Ui.GOOD_TXT : Ui.BAD_TXT);
+        renderSelfCheck();
 
         boolean paused = GuardState.paused(this);
         pauseBtn.setText(paused

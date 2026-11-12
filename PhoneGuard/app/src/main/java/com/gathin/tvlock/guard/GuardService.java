@@ -204,6 +204,9 @@ public class GuardService extends Service {
         // 每分钟落一次盘即可：跨重启补记只需要「上次结清时刻」的近似值。
         if (++wallWrites % 12 == 0) {
             GuardState.setLastTickWall(this, now);
+            // 2.3.2：心跳。家长在自检页看到「X 秒前」就能判断服务到底有没有在跑，
+            // 不用连电脑看 logcat——这是「从来不提醒」最常见的第一层原因。
+            GuardState.heartbeat(this);
         }
 
         // 每 12 个 tick（约 1 分钟）打一行状态：售后排障时不用连电脑猜结构，
@@ -347,6 +350,10 @@ public class GuardService extends Service {
                     return;   // 家长正在 App 里改设置，别用自己的答题页挡住他
                 }
                 if (!QuizOverlay.show(this)) {
+                    // 2.3.2：把失败原因留下来，家长在自检页能看到「为什么没弹」。
+                    String why = QuizOverlay.lastError();
+                    GuardState.setQuizFailReason(this,
+                            why.isEmpty() ? "答题页没弹出来（原因未知，多半是悬浮窗权限被系统回收）" : why);
                     notifyQuiz();
                 }
             }

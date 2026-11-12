@@ -119,41 +119,173 @@ public final class Updater {
         }
     }
 
+    /**
+     * 下载 + 校验 + 拉起安装（2.3.2 重写）。
+     *
+     * <p>真机事故：22MB 的包走 Tailscale Funnel，实测下行只有 66KB/s，而旧版设了
+     * {@code setReadTimeout(30000)}——一旦网络抖一下或者手机切到 4G，就超时失败，
+     * 而且失败后什么都不留，用户只看到「更新失败」。现在改成：
+     * <ul>
+     *   <li>读超时 60 秒（慢链路容忍度翻倍）；</li>
+     *   <li>断点续传：用 {@code Range} 从已下载长度接着下，最多重试 2 次；</li>
+     *   <li>进度写进通知栏（旧版全程无反馈，像卡死）；</li>
+     *   <li>失败原因分开报（HTTP / 超时 / 校验哪一项不过），不再统一「失败」。</li>
+     * </ul>
+     */
     private static void download(Activity act, String url, String vn, String sha256) {
         android.util.Log.i("OTA", "download start " + url);
         new Thread(() -> {
-            try {
-                File out = new File(act.getCacheDir(), "update.apk");
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(10000);
-                c.setReadTimeout(30000);
-                if (c.getResponseCode() != 200) {
-                    toast(act, "下载失败：HTTP " + c.getResponseCode());
-                    return;
-                }
-                try (InputStream in = c.getInputStream();
-                     FileOutputStream fo = new FileOutputStream(out)) {
-                    byte[] b = new byte[65536];
-                    int n;
-                    while ((n = in.read(b)) > 0) {
-                        fo.write(b, 0, n);
+            File out = new File(act.getCacheDir(), "update.apk");
+            // 续传：上次下到一半的文件留着，接着下（换个版本号就删掉重来）
+            File mark = new File(act.getCacheDir(), "update.apk.vn");
+            String oldVn = readSmall(mark);
+            if (!vn.equals(oldVn) && out.exists() && !out.delete()) {
+                android.util.Log.w("OTA", "旧包删不掉，忽略");
+            }
+            writeSmall(mark, vn);
+
+            String lastErr = null;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    if (fetchOnce(act, url, out, attempt)) {
+                        android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
+                        break;
+                    }
+                    lastErr = null;   // fetchOnce 返回 false 表示「已经下完」，跳出循环
+                    break;
+                } catch (Exception e) {
+                    lastErr = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    android.util.Log.w("OTA", "download attempt " + (attempt + 1) + " failed", e);
+                    if (attempt == 2) {
+                        break;
+                    }
+                    notifyProgress(act, "网络不稳，正在重试（" + (attempt + 2) + "/3）", -1);
+                    try {
+                        Thread.sleep(2000L);
+                    } catch (InterruptedException ignored) {
                     }
                 }
-                android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
-
-                // P0-4：安装前校验，不过则删包拒绝。
-                if (!verifyApk(out, act, sha256)) {
-                    out.delete();
-                    android.util.Log.w("OTA", "verify failed, rejected update");
-                    toast(act, "安装包校验失败，已拒绝更新");
-                    return;
-                }
-                act.runOnUiThread(() -> install(act, out));
-            } catch (Exception e) {
-                android.util.Log.w("OTA", "download failed", e);
-                toast(act, "下载失败：" + e.getMessage());
             }
+            if (lastErr != null || !out.exists() || out.length() == 0) {
+                notifyProgress(act, "下载失败，可稍后重试", -1);
+                toast(act, "下载失败：" + (lastErr == null ? "没有拿到数据" : lastErr));
+                return;
+            }
+
+            // P0-4：安装前校验，不过则删包拒绝。
+            String verifyErr = verifyApk(out, act, sha256);
+            if (verifyErr != null) {
+                out.delete();
+                android.util.Log.w("OTA", "verify failed: " + verifyErr);
+                notifyProgress(act, "安装包校验失败", -1);
+                toast(act, "安装包校验失败：" + verifyErr);
+                return;
+            }
+            notifyProgress(act, "下载完成，准备安装", -1);
+            act.runOnUiThread(() -> install(act, out));
         }, "ota-download").start();
+    }
+
+    /**
+     * 下一次（或续传）。
+     *
+     * @return true 表示本次调用把整个文件下完了；false 表示已经完整（无需再下）
+     */
+    private static boolean fetchOnce(Activity act, String url, File out, int attempt)
+            throws Exception {
+        long have = out.exists() ? out.length() : 0L;
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        // 60 秒：旧值 30 秒在 66KB/s 的链路上撑不住
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(60_000);
+        if (have > 0) {
+            c.setRequestProperty("Range", "bytes=" + have + "-");
+        }
+        int code = c.getResponseCode();
+        boolean resuming = (code == HttpURLConnection.HTTP_PARTIAL);
+        if (code != HttpURLConnection.HTTP_OK && !resuming) {
+            throw new IllegalStateException("HTTP " + code);
+        }
+        long total = -1L;
+        if (resuming) {
+            String cr = c.getHeaderField("Content-Range");
+            int slash = cr == null ? -1 : cr.lastIndexOf('/');
+            if (slash > 0) {
+                try {
+                    total = Long.parseLong(cr.substring(slash + 1).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } else {
+            have = 0L;
+            total = c.getContentLength();
+        }
+        android.util.Log.i("OTA", "downloading from " + have + " / total=" + total
+                + (resuming ? " (resume)" : " (fresh)"));
+        try (InputStream in = c.getInputStream();
+             FileOutputStream fo = new FileOutputStream(out, resuming)) {
+            byte[] b = new byte[65536];
+            long done = have;
+            int n;
+            long lastNotify = 0L;
+            while ((n = in.read(b)) > 0) {
+                fo.write(b, 0, n);
+                done += n;
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastNotify > 1000L) {
+                    lastNotify = nowMs;
+                    int pct = total > 0 ? (int) (done * 100 / total) : -1;
+                    notifyProgress(act, "正在下载 " + (done / 1048576) + " / "
+                            + (total > 0 ? (total / 1048576) + " MB" : "? MB")
+                            + (pct >= 0 ? "（" + pct + "%）" : ""), pct);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** 下载进度挂在常驻通知之外的单条通知上（不占用答题锁那条）。 */
+    private static void notifyProgress(Activity act, String text, int pct) {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) act.getSystemService(Activity.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            String ch = "ota";
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new android.app.NotificationChannel(
+                        ch, "应用更新", android.app.NotificationManager.IMPORTANCE_LOW));
+            }
+            android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(act, ch)
+                    : new android.app.Notification.Builder(act);
+            b.setContentTitle("答题锁更新").setContentText(text)
+                    .setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(pct >= 0)
+                    .setOnlyAlertOnce(true);
+            if (pct >= 0) {
+                b.setProgress(100, pct, false);
+            }
+            nm.notify(1009, b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String readSmall(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.min(64, f.length())];
+            int n = in.read(b);
+            return n <= 0 ? "" : new String(b, 0, n, "UTF-8").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void writeSmall(File f, String s) {
+        try (FileOutputStream o = new FileOutputStream(f)) {
+            o.write(s.getBytes("UTF-8"));
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -163,7 +295,7 @@ public final class Updater {
      *  3) 若服务端给了 sha256，则文件哈希必须匹配（防下载被篡改 / MITM）。
      * 三项全过才允许弹出系统安装。
      */
-    private static boolean verifyApk(File apk, Activity act, String expectSha256) {
+    private static String verifyApk(File apk, Activity act, String expectSha256) {
         try {
             PackageManager pm = act.getPackageManager();
             String pkg = act.getPackageName();
@@ -171,31 +303,31 @@ public final class Updater {
             PackageInfo ai = pm.getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNATURES);
             if (ai == null || ai.packageName == null) {
                 android.util.Log.w("OTA", "verify: cannot read apk");
-                return false;
+                return "读不出安装包（下载不完整或文件损坏）";
             }
             if (!ai.packageName.equals(pkg)) {
                 android.util.Log.w("OTA", "verify: package mismatch " + ai.packageName);
-                return false;
+                return "包名不符（期望本应用）：" + ai.packageName;
             }
             PackageInfo ii = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
             if (ii == null) {
-                return false;
+                return "读不到已装应用的信息";
             }
             Signature[] a = signs(ai);
             Signature[] b = signs(ii);
             if (a == null || b == null || !sameSigners(a, b)) {
                 android.util.Log.w("OTA", "verify: signature mismatch");
-                return false;
+                return "签名不一致（不是我们发的包）";
             }
             if (expectSha256 != null && !expectSha256.isEmpty()
                     && !expectSha256.equalsIgnoreCase(sha256Of(apk))) {
                 android.util.Log.w("OTA", "verify: sha256 mismatch");
-                return false;
+                return "文件校验不一致（下载被截断或被改动，请重试）";
             }
-            return true;
+            return null;
         } catch (Throwable t) {
             android.util.Log.w("OTA", "verify exception", t);
-            return false;
+            return "校验异常：" + t.getClass().getSimpleName();
         }
     }
 

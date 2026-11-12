@@ -58,6 +58,10 @@ public final class GuardState {
     private static final String K_CAM_POSTURE = "cam_posture";
     private static final String K_CAM_WALK = "cam_walk";
     private static final String K_CAM_EAT = "cam_eat";
+    /** 2.3.2 自检：服务心跳（每 tick 落盘），用来判断「服务到底活没活」。 */
+    private static final String K_HB = "svc_heartbeat";
+    /** 2.3.2 自检：最近一次答题页弹失败的原因。 */
+    private static final String K_QUIZ_FAIL = "quiz_fail_reason";
 
     /** 服务端根地址（账号配置、题库都挂在它下面）。 */
     public static final String DEFAULT_SERVER =
@@ -156,6 +160,25 @@ public final class GuardState {
 
     public static void setCamEat(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_CAM_EAT, on).apply();
+    }
+
+    // ── 2.3.2 自检（家长能自己看出卡在哪一条）────────────
+    public static void heartbeat(Context ctx) {
+        prefs(ctx).edit().putLong(K_HB, now()).apply();
+    }
+
+    /** 距离上次心跳多少毫秒；0 = 从没跑过。 */
+    public static long heartbeatAgoMs(Context ctx) {
+        long hb = prefs(ctx).getLong(K_HB, 0L);
+        return hb <= 0L ? -1L : Math.max(0L, now() - hb);
+    }
+
+    public static void setQuizFailReason(Context ctx, String reason) {
+        prefs(ctx).edit().putString(K_QUIZ_FAIL, reason == null ? "" : reason).apply();
+    }
+
+    public static String quizFailReason(Context ctx) {
+        return prefs(ctx).getString(K_QUIZ_FAIL, "");
     }
 
     // ── 家长口令 ──────────────────────────────────────────
