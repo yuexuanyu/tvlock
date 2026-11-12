@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# 把手机端（guard 频道）或运维助手（console）的新 APK 发到服务器，供 App 内 OTA。
+#
+# 为什么单独写这个：服务端的 /admin/publish-app 已在，但没有客户端 UI（运维助手的「发布」
+# 按钮只发电视包 tv 频道）。所以手机端发版只能走这条命令行。
+#
+# 用法：
+#   TVLOCK_ADMIN_TOKEN=xxxxxx ./scripts/publish_guard_ota.sh guard apk/答题锁-phone-2.3.0-vc25-arm64.apk
+#   TVLOCK_ADMIN_TOKEN=xxxxxx ./scripts/publish_guard_ota.sh console apk/运维助手-2.3.0.apk
+#
+# 口令来源：家长设置 → 手机管理地址 ?t= 后面那 6 位（或服务器 env 的 TVLOCK_ADMIN_TOKEN）。
+set -euo pipefail
+CHANNEL="${1:?用法: publish_guard_ota.sh <guard|console|tv> <apk>}"
+APK="${2:?缺 APK 路径}"
+SERVER="${TVLOCK_SERVER:-https://erazer-msfv41qq.tail77240e.ts.net}"
+TOKEN="${TVLOCK_ADMIN_TOKEN:-}"
+
+[ -f "$APK" ] || { echo "找不到 APK：$APK" >&2; exit 1; }
+[ -n "$TOKEN" ] || { echo "缺 TVLOCK_ADMIN_TOKEN（不要写进仓库，用环境变量传）" >&2; exit 1; }
+case "$CHANNEL" in guard|console|tv) ;; *) echo "频道只能是 guard / console / tv" >&2; exit 1 ;; esac
+
+# 服务端上限 30MB，超了会 400；这里先本地拦一次，省得传一半被拒
+SIZE=$(stat -f%z "$APK")
+LIMIT=$((30 * 1024 * 1024))
+if [ "$SIZE" -le 102400 ] || [ "$SIZE" -gt "$LIMIT" ]; then
+  echo "APK 大小 $((SIZE / 1048576))MB 不在服务端允许范围（100KB–30MB）" >&2
+  exit 1
+fi
+
+# versionCode / versionName 优先从参数或环境变量取。
+# 为什么不再从 APK 里读：本机没有 Android SDK 的 build-tools（无 aapt2），
+# 之前那版 ls 通配符失败后 AAPT 变空、脚本静默退出，白排查半天。
+# 现在允许显式传：publish_guard_ota.sh <channel> <apk> [vc] [vn]
+NAME="$(basename "$APK")"
+VC="${3:-${TVLOCK_APP_CODE:-}}"
+VN="${4:-${TVLOCK_APP_NAME:-}}"
+if [ -z "$VC" ] || [ -z "$VN" ]; then
+  echo "缺版本号。用法：publish_guard_ota.sh <guard|console|tv> <apk> <versionCode> <versionName>" >&2
+  echo "例：publish_guard_ota.sh guard apk/guard-phone-2.3.0.apk 25 2.3.0" >&2
+  exit 1
+fi
+# 文件名必须是 ASCII：服务端正则 [A-Za-z0-9._-]{1,80}\.apk，中文名直接 400
+case "$NAME" in
+  *[!A-Za-z0-9._-]*) echo "文件名只能用 ASCII 字母数字 . _ -（当前：$NAME）" >&2; exit 1 ;;
+esac
+
+echo "→ $CHANNEL  $NAME  v$VN (vc$VC)  $((SIZE / 1024)) KB"
+curl -sS --max-time 600 -X POST "$SERVER/admin/publish-app" \
+  -H "X-Admin-Token: $TOKEN" \
+  -H "Content-Type: application/vnd.android.package-archive" \
+  -H "X-App-Channel: $CHANNEL" \
+  -H "X-App-File: $NAME" \
+  -H "X-App-Name: $VN" \
+  -H "X-App-Code: $VC" \
+  --data-binary @"$APK" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+if d.get("ok"):
+    print("✓ 已发布  v%s (vc%s)" % (d.get("version_name"), d.get("version_code")))
+    print("  url    ", d.get("url"))
+    print("  sha256 ", d.get("sha256"))
+    print("  手机端打开 App → 设置 → 检查更新，即可拉到")
+else:
+    print("✗ 失败:", d); sys.exit(1)'
