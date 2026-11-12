@@ -58,6 +58,9 @@ public class GuardService extends Service {
     /** 上一次 tick 的墙钟时刻，用于冻结后回算亮屏时长。 */
     private long lastWallMs;
     private PowerManager pm;
+    /** 上次刷新的通知文本；相同就不 update，避免每 5 秒闪一次通知栏。 */
+    private String lastNotiText;
+    private String lastNotiTitle;
 
     @Override
     public void onCreate() {
@@ -65,7 +68,11 @@ public class GuardService extends Service {
         // 2.2.12：手机端只认时间动态口令，清掉老版本留下的固定口令
         GuardState.clearLegacyPin(this);
         createChannel();
-        startForeground(NOTI_ID, buildNotification("答题锁运行中", "亮屏使用到点会弹题"));
+        // 2.3.1：常驻通知直接显示「还能看多久 / 该歇了」，不再是一句静态说明。
+        // 静态文案对家长没有任何价值；剩余时长放在通知栏，不看手机也能一眼知道。
+        String boot = notiTitle() + "｜" + notiText();
+        lastNotiText = notiText();
+        startForeground(NOTI_ID, buildNotification(notiTitle(), lastNotiText));
         pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         handler = new Handler(Looper.getMainLooper());
         lastTickAt = SystemClock.elapsedRealtime();
@@ -135,6 +142,12 @@ public class GuardService extends Service {
                 onTick();
             } catch (Throwable t) {
                 android.util.Log.w("Guard", "tick failed", t);
+            }
+            // 通知栏跟着状态走：onTick 里有一堆提前 return，统一放在这里刷，
+            // 免得每条分支都写一次（漏一条就变成「数字卡住不动」）。
+            try {
+                refreshNotification();
+            } catch (Throwable ignored) {
             }
             handler.postDelayed(this, TICK_MS);
         }
@@ -420,13 +433,98 @@ public class GuardService extends Service {
         nm.createNotificationChannel(ch);
     }
 
+    /**
+     * 2.3.1：常驻通知第一行——一句话说清「现在是什么状态」。
+     *
+     * <p>为什么要有这一行：家长抱怨「从来不提醒」，很多时候是「提醒了但没人看见」，
+     * 或者悬浮窗权限掉了、答题页弹不出来只剩一条通知。常驻通知里直接写剩余秒数，
+     * 家长抬头看一眼就知道计时在不在走。
+     */
+    private String notiTitle() {
+        if (ConsentSync.needsConsent(this)) {
+            return "答题锁 · 待同意隐私说明";
+        }
+        if (!GuardState.enabled(this)) {
+            return "答题锁 · 已关闭";
+        }
+        if (GuardState.paused(this)) {
+            return "答题锁 · 免打扰还剩 " + GuardState.pausedLeftMinutes(this) + " 分钟";
+        }
+        if (pm != null && !pm.isInteractive()) {
+            return "答题锁 · 熄屏不计时";
+        }
+        if (QuizOverlay.isShowing()) {
+            return "答题锁 · 答题中";
+        }
+        if (RestOverlay.isShowing()) {
+            return "答题锁 · 正在休息";
+        }
+        return "答题锁 · 守护中";
+    }
+
+    /** 常驻通知第二行：还能看多久 + 还有多久强制休息。 */
+    private String notiText() {
+        StringBuilder sb = new StringBuilder();
+        long left = GuardState.leftMs(this);
+        if (left <= 0L) {
+            sb.append("这一轮看完了，答对 ")
+                    .append(GuardState.questionsPerRound(this)).append(" 道才能继续");
+        } else {
+            sb.append("还能看 ").append(mmss(left));
+        }
+        long restLeft = GuardState.restLeftMs(this);
+        if (restLeft >= 0L) {
+            sb.append("　·　");
+            sb.append(restLeft <= 0L ? "该休息眼睛了" : ("休息眼睛还剩 " + mmss(restLeft)));
+        }
+        long used = GuardState.usedMs(this) / 60_000L;
+        sb.append("　·　已用 ").append(used).append(" 分钟");
+        return sb.toString();
+    }
+
+    /** 毫秒 → 「12 分 03 秒」；不足 1 分钟只给秒，避免出现「0 分 05 秒」。 */
+    private static String mmss(long ms) {
+        long total = Math.max(0L, ms + 999L) / 1000L;
+        long m = total / 60L;
+        long sec = total % 60L;
+        return m > 0L ? (m + " 分 " + (sec < 10 ? "0" + sec : String.valueOf(sec)) + " 秒")
+                : (sec + " 秒");
+    }
+
+    /** 文本变了才更新；每 5 秒无条件 update 会让通知栏一直闪，也费电。 */
+    private void refreshNotification() {
+        String t = notiText();
+        String title = notiTitle();
+        if (t.equals(lastNotiText) && title.equals(lastNotiTitle)) {
+            return;
+        }
+        lastNotiText = t;
+        lastNotiTitle = title;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        try {
+            nm.notify(NOTI_ID, buildNotification(title, t));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private Notification buildNotification(String title, String text) {
-        return new Notification.Builder(this, CH_ID)
+        Notification.Builder b = new Notification.Builder(this, CH_ID)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setOngoing(true)
-                .build();
+                // 常驻通知点了能进 App：家长从通知栏直接看统计，不用在桌面找图标。
+                .setContentIntent(PendingIntent.getActivity(this, 11,
+                        new Intent(this, MainActivity.class)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                // 不响不震不亮屏：这是状态栏，不是提醒。
+                .setOnlyAlertOnce(true)
+                .setPriority(Notification.PRIORITY_LOW);
+        return b.build();
     }
 
     @Override

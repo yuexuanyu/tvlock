@@ -63,7 +63,15 @@ awk '/public static boolean camOn/,/^    }/' "$G/GuardState.java" | grep -q 'fal
 has "$B" "tasks-vision" && ok "依赖 MediaPipe tasks-vision" || no "缺 tasks-vision"
 has "$B" "camera-lifecycle" && ok "依赖 CameraX" || no "缺 CameraX"
 # 20 版本号
-has "$B" "versionName '2.3.0'" && ok "版本 2.3.0" || no "版本号未升"
+awk '/versionName/' "$B" | grep -qE "2\.(3\.[0-9]+)" && ok "版本 2.3.x" || no "版本号异常"
+
+echo "── 2.3.1 常驻通知显示剩余时长 ──"
+has "$G/GuardService.java" "private String notiText()" && ok "有 notiText 动态正文" || no "缺动态正文"
+has "$G/GuardService.java" "休息眼睛还剩" && ok "显示休息剩余" || no "缺休息剩余"
+has "$G/GuardService.java" "还能看" && ok "显示观看剩余" || no "缺观看剩余"
+has "$G/GuardService.java" "private void refreshNotification()" && ok "有节流刷新" || no "缺节流刷新"
+has "$G/GuardService.java" "setOnlyAlertOnce(true)" && ok "不重复响铃" || no "通知会反复响"
+has "$B" "versionName '2.3.1'" && ok "版本 2.3.1" || no "版本号未升"
 
 echo
 echo "通过 $pass / 失败 $fail"

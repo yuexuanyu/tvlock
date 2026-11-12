@@ -27,6 +27,14 @@ if [ "$SIZE" -le 102400 ] || [ "$SIZE" -gt "$LIMIT" ]; then
   exit 1
 fi
 
+# 顺带把 SDK 里的 aapt2 找出来（本机 SDK 不在默认位置，见 scripts/build_guard.sh 的 find_sdk）
+SDK_DIR=""
+for d in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" "$HOME/Projects/tvlock/toolchain/sdk" \
+         "$HOME/Documents/QwenWorkCN/2026-11-03/mw0o23fdj0sl840d/toolchain/sdk"; do
+  [ -n "$d" ] && [ -d "$d/build-tools" ] && SDK_DIR="$d" && break
+done
+AAPT="$(ls -d "$SDK_DIR"/build-tools/*/aapt2 2>/dev/null | tail -1)"
+
 # versionCode / versionName 优先从参数或环境变量取。
 # 为什么不再从 APK 里读：本机没有 Android SDK 的 build-tools（无 aapt2），
 # 之前那版 ls 通配符失败后 AAPT 变空、脚本静默退出，白排查半天。
@@ -34,6 +42,14 @@ fi
 NAME="$(basename "$APK")"
 VC="${3:-${TVLOCK_APP_CODE:-}}"
 VN="${4:-${TVLOCK_APP_NAME:-}}"
+# 没传版本号时，用 aapt2 从 APK 里读（比文件名可靠）
+if { [ -z "$VC" ] || [ -z "$VN" ]; } && [ -x "${AAPT:-}" ]; then
+  # 注意不能写 `| head -1`：pipefail 下 aapt2 的 SIGPIPE 会让整个脚本 141 静默退出。
+  BAD="$(timeout 30 "$AAPT" dump badging "$APK" 2>/dev/null || true)"
+  if [ -z "$VC" ]; then VC="$(printf '%s\n' "$BAD" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)"; fi
+  if [ -z "$VN" ]; then VN="$(printf '%s\n' "$BAD" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)"; fi
+  echo "(read from APK: v$VN / vc$VC)"
+fi
 if [ -z "$VC" ] || [ -z "$VN" ]; then
   echo "缺版本号。用法：publish_guard_ota.sh <guard|console|tv> <apk> <versionCode> <versionName>" >&2
   echo "例：publish_guard_ota.sh guard apk/guard-phone-2.3.0.apk 25 2.3.0" >&2
