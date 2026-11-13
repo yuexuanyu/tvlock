@@ -86,7 +86,58 @@ has "$G/Updater.java" 'c.setRequestProperty("Range"' && ok "OTA 断点续传" ||
 has "$G/Updater.java" "setReadTimeout(60_000)" && ok "OTA 读超时 60s" || no "OTA 超时没调"
 has "$G/Updater.java" "setProgress(100, pct, false)" && ok "OTA 进度进通知栏" || no "OTA 无进度"
 has "$G/Updater.java" 'return "签名不一致' && ok "校验失败分项上报" || no "校验失败仍笼统"
-has "$B" "versionName '2.3.2'" && ok "版本 2.3.2" || no "版本号未升"
+awk '/versionName/' "$B" | grep -qE "2\.3\.[0-9]+" && ok "版本 2.3.x" || no "版本号异常"
+
+echo "── 2.3.3 崩溃上报 / 四栏 / 通知 / 假死自愈 ──"
+has "$G/AppCrash.java" "void install(Context ctx)" && ok "崩溃处理器可安装" || no "缺 AppCrash.install"
+has "$G/AppCrash.java" "public static String pending" && ok "崩溃栈可读出" || no "缺 pending"
+has "$G/RemoteSync.java" 'o.put("crash", crash)' && ok "崩溃随状态上报" || no "未上报崩溃"
+has "$G/RemoteSync.java" "AppCrash.drain(ctx)" && ok "上报成功才清" || no "缺 drain"
+has "$G/GuardService.java" "AppCrash.install(this)" && ok "服务启动即装处理器" || no "未安装"
+has "$G/CameraGuardService.java" "AppCrash.recordHandled(this, \"CameraGuardService" && ok "相机服务失败不崩" || no "相机服务仍会崩"
+has "$G/PostureMonitor.java" "LifecycleRegistry.createUnsafe" && ok "修掉 LifecycleRegistry 主线程崩溃" || no "仍用 new LifecycleRegistry"
+has "$G/GuardService.java" "ensureTickerAlive" && ok "ticker 假死自愈" || no "缺自愈"
+has "$G/GuardService.java" "BigTextStyle" && ok "通知一行+展开详情" || no "通知未做一行"
+has "$G/TabBar.java" "TAB_DATA" && ok "底部四栏容器" || no "缺 TabBar"
+has "$G/MainActivity.java" "tabBar.goBack()" && ok "返回键先回首栏" || no "返回键未接管"
+has "$G/Updater.java" "public static void checkQuiet" && ok "静默检查新版" || no "缺静默检查"
+has "$G/MainActivity.java" "showChangelog" && ok "版本说明入口" || no "缺版本说明"
+SERVER="server/remote_server.py"
+grep -q "admin_phone_status" "$SERVER" && ok "服务端崩溃查看接口" || no "缺 /admin/phone-status"
+
+echo "── 2.3.4 四栏真正分页 ──"
+M="$G/MainActivity.java"
+# 标题与内容必须落在同一栏：page 赋值要出现在 header 之前
+python3 - "$M" <<'PYEOF' && ok "四栏分区归属正确" || no "分区归属错乱"
+import re, sys
+s = open(sys.argv[1]).read()
+i = s.index("    private void buildUi() {")
+j = s.index("    /**\n     * 用户按 Home")
+body = s[i:j]
+cur = "TAB_DATA"; out = {}
+for line in body.split("\n"):
+    m = re.search(r"page = TabBar\.(TAB_\w+);", line)
+    if m:
+        cur = m.group(1); continue
+    h = re.search(r'Ui\.header\(this, "([^"]+)"\)', line)
+    if h:
+        out.setdefault(cur, []).append(h.group(1))
+want = {
+    "TAB_DATA": {"详细状态"},
+    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","距离与姿势提醒（摄像头）","游戏管控"},
+    "TAB_APP": {"账号","远程管理","关于","说明"},
+    "TAB_DIAG": {"自检（为什么不提醒）","权限","题库"},
+}
+for k, v in want.items():
+    if set(out.get(k, [])) != v:
+        print("MISMATCH", k, set(out.get(k, [])), "!=", v)
+        sys.exit(1)
+sys.exit(0)
+PYEOF
+grep -q "不需要历史" "$M" 2>/dev/null; ! grep -q 'Ui.header(this, "答题记录")' "$M" && ok "已移除答题记录" || no "答题记录仍在"
+grep -q 'LABELS = {"数据", "配置", "我的", "诊断"}' "$G/TabBar.java" && ok "栏目名含「我的」" || no "栏目名未改"
+[ -f PhoneGuard/app/src/main/assets/privacy.txt ] && ok "隐私政策随包" || no "缺 privacy.txt"
+grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
 
 echo
 echo "通过 $pass / 失败 $fail"

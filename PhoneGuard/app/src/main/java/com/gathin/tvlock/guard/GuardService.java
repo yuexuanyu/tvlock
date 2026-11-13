@@ -61,10 +61,14 @@ public class GuardService extends Service {
     /** 上次刷新的通知文本；相同就不 update，避免每 5 秒闪一次通知栏。 */
     private String lastNotiText;
     private String lastNotiTitle;
+    /** 已用分钟数（每变一次刷新一次，保证「N 分钟」不卡住）。 */
+    private long lastBucket = -1;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        // 2.3.3：崩溃取证。必须在任何可能崩的初始化之前装。
+        AppCrash.install(this);
         // 2.2.12：手机端只认时间动态口令，清掉老版本留下的固定口令
         GuardState.clearLegacyPin(this);
         createChannel();
@@ -145,6 +149,7 @@ public class GuardService extends Service {
             }
             // 通知栏跟着状态走：onTick 里有一堆提前 return，统一放在这里刷，
             // 免得每条分支都写一次（漏一条就变成「数字卡住不动」）。
+            lastTickerWall = GuardState.now();
             try {
                 refreshNotification();
             } catch (Throwable ignored) {
@@ -420,6 +425,8 @@ public class GuardService extends Service {
         Notification.Builder b = new Notification.Builder(this, CH_ID)
                 .setContentTitle(title)
                 .setContentText(text)
+                // 展开态（下拉通知栏）：完整三行，平时只占一行
+                .setStyle(new Notification.BigTextStyle().bigText(text + "\n" + notiDetail()))
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setAutoCancel(true)
                 .setPriority(Notification.PRIORITY_HIGH);
@@ -469,23 +476,38 @@ public class GuardService extends Service {
         return "答题锁 · 守护中";
     }
 
-    /** 常驻通知第二行：还能看多久 + 还有多久强制休息。 */
+    /**
+     * 常驻通知正文：**只显示最近的那个倒计时，一行放得下**（2.3.3）。
+     *
+     * <p>原来一行塞了「还能看 X 分 Y 秒 · 休息眼睛还剩 Z 分 · 已用 N 分钟」，
+     * 真机上被系统折成两行还截断，家长看到的就是尾巴。现在二选一：
+     * 哪个先到就报哪个，其余信息收进展开态。
+     */
     private String notiText() {
-        StringBuilder sb = new StringBuilder();
         long left = GuardState.leftMs(this);
+        long restLeft = GuardState.restLeftMs(this);
         if (left <= 0L) {
-            sb.append("这一轮看完了，答对 ")
-                    .append(GuardState.questionsPerRound(this)).append(" 道才能继续");
-        } else {
-            sb.append("还能看 ").append(mmss(left));
+            return "该答题了 · 答对 " + GuardState.questionsPerRound(this) + " 道";
         }
+        // 两者都有时，报「更近的那个」
+        boolean quizFirst = restLeft < 0L || left <= restLeft;
+        if (quizFirst) {
+            return "还能看 " + mmss(left) + "，之后要答题";
+        }
+        return "还能看 " + mmss(restLeft) + "，之后要休息眼睛";
+    }
+
+    /** 展开后的详情（下拉通知栏才看到），三行说清全部状态。 */
+    private String notiDetail() {
+        long used = GuardState.usedMs(this) / 60_000L;
+        StringBuilder sb = new StringBuilder();
+        sb.append("今天已用 ").append(used).append(" 分钟");
         long restLeft = GuardState.restLeftMs(this);
         if (restLeft >= 0L) {
-            sb.append("　·　");
-            sb.append(restLeft <= 0L ? "该休息眼睛了" : ("休息眼睛还剩 " + mmss(restLeft)));
+            sb.append("\n休息眼睛：").append(restLeft <= 0L ? "该休息了" : mmss(restLeft) + "后");
         }
-        long used = GuardState.usedMs(this) / 60_000L;
-        sb.append("　·　已用 ").append(used).append(" 分钟");
+        long left = GuardState.leftMs(this);
+        sb.append("\n答题：").append(left <= 0L ? "待答" : mmss(left) + "后");
         return sb.toString();
     }
 
@@ -498,15 +520,51 @@ public class GuardService extends Service {
                 : (sec + " 秒");
     }
 
+    /**
+     * 2.3.3 假死自愈：ticker 是 Handler 驱动的，MIUI 冻结/CPU 休眠后可能不再回调，
+     * 表现就是「通知里的秒数不动了」——用户真机看到「一直显示剩 35 秒」。
+     *
+     * <p>这里记录「上次 tick 的墙钟」，看门狗闹钟（1 分钟一次）在 onStartCommand 里
+     * 检查：超过 3 分钟没 tick 过，说明 handler 链断了，直接重建 ticker + 重发通知。
+     * 这样即使进程活着但 handler 卡死，也能自己爬起来，孩子用的时候一直在管控。
+     */
+    private static final long STALL_MS = 3L * 60_000L;
+    private long lastTickerWall;
+
+    private void ensureTickerAlive() {
+        long now = GuardState.now();
+        if (lastTickerWall == 0L) {
+            lastTickerWall = now;
+            return;
+        }
+        if (now - lastTickerWall > STALL_MS) {
+            android.util.Log.w("Guard", "ticker 卡死 " + ((now - lastTickerWall) / 1000)
+                    + "s，重建");
+            AppCrash.recordHandled(this, "GuardService.ticker 卡死自愈", null);
+            if (handler != null) {
+                handler.removeCallbacks(ticker);
+            }
+            lastTickAt = SystemClock.elapsedRealtime();
+            lastWallMs = now;
+            lastTickerWall = now;
+            lastNotiText = null;      // 强制重发通知
+            lastNotiTitle = null;
+            lastBucket = -1;
+            handler.post(ticker);
+            refreshNotification();
+        }
+    }
+
     /** 文本变了才更新；每 5 秒无条件 update 会让通知栏一直闪，也费电。 */
     private void refreshNotification() {
         String t = notiText();
         String title = notiTitle();
-        if (t.equals(lastNotiText) && title.equals(lastNotiTitle)) {
+        if (t.equals(lastNotiText) && title.equals(lastNotiTitle) && usedBucket() == lastBucket) {
             return;
         }
         lastNotiText = t;
         lastNotiTitle = title;
+        lastBucket = usedBucket();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) {
             return;
@@ -517,10 +575,16 @@ public class GuardService extends Service {
         }
     }
 
+    private long usedBucket() {
+        return GuardState.usedMs(this) / 60_000L;
+    }
+
     private Notification buildNotification(String title, String text) {
         Notification.Builder b = new Notification.Builder(this, CH_ID)
                 .setContentTitle(title)
                 .setContentText(text)
+                // 展开态（下拉通知栏）：完整三行，平时只占一行
+                .setStyle(new Notification.BigTextStyle().bigText(text + "\n" + notiDetail()))
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setOngoing(true)
                 // 常驻通知点了能进 App：家长从通知栏直接看统计，不用在桌面找图标。
@@ -536,6 +600,13 @@ public class GuardService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // 2.3.3：每次被看门狗拉起（或收到任何启动请求）都验一次 ticker 是否还活着。
+        // 进程在、handler 死了的情况系统不会重启服务，只能靠这里自己发现。
+        try {
+            ensureTickerAlive();
+        } catch (Throwable t) {
+            android.util.Log.w("Guard", "自愈检查失败", t);
+        }
         return START_STICKY;
     }
 

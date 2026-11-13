@@ -2,6 +2,7 @@ package com.gathin.tvlock.guard;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
@@ -87,6 +88,74 @@ public final class Updater {
                 }
             }
         }, "ota-check").start();
+    }
+
+    /**
+     * 2.3.3：后台静默检查 —— 发现有新版就发一条通知，家长点通知进来再决定装不装。
+     *
+     * <p>为什么不用对话框：App 一启动就弹「发现新版本」很烦，而且家长可能正急着改规则。
+     * 通知栏留一条，点进去才走下载流程，这也符合我们「不打断」的一贯取舍。
+     * 频控：6 小时内不重复提醒同一版本（存在 prefs，卸载才清）。
+     */
+    public static void checkQuiet(Context ctx, String channel, int currentVc) {
+        Context app = ctx.getApplicationContext();
+        android.content.SharedPreferences sp =
+                app.getSharedPreferences("ota_quiet", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        if (now - sp.getLong("last_check", 0L) < 6L * 3600_000L) {
+            return;
+        }
+        sp.edit().putLong("last_check", now).apply();
+        new Thread(() -> {
+            try {
+                JSONObject j = fetch(channel);
+                if (j == null) {
+                    return;
+                }
+                int vc = j.optInt("version_code", 0);
+                String vn = j.optString("version_name", "");
+                if (vc <= currentVc) {
+                    return;
+                }
+                // 同一版本只通知一次
+                if (sp.getInt("notified_vc", 0) >= vc) {
+                    return;
+                }
+                sp.edit().putInt("notified_vc", vc).apply();
+                notifyUpdate(app, vn, vc);
+            } catch (Throwable ignored) {
+            }
+        }, "ota-quiet").start();
+    }
+
+    private static void notifyUpdate(Context ctx, String vn, int vc) {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager)
+                    ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            String ch = "ota_alert";
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new android.app.NotificationChannel(
+                        ch, "版本更新", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+            }
+            Intent open = new Intent(ctx, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra("ota_open", true);
+            android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(ctx, ch)
+                    : new android.app.Notification.Builder(ctx);
+            b.setContentTitle("答题锁有新版本 " + vn)
+                    .setContentText("点这里更新，装上才有最新的修复")
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setAutoCancel(true)
+                    .setContentIntent(android.app.PendingIntent.getActivity(ctx, 21, open,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                                    | android.app.PendingIntent.FLAG_IMMUTABLE));
+            nm.notify(1010, b.build());
+        } catch (Throwable ignored) {
+        }
     }
 
     private static JSONObject fetch(String channel) {

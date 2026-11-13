@@ -46,6 +46,13 @@ public class MainActivity extends Activity {
     private TextView permView;
     /** 2.3.2 自检区容器（点在 refresh() 里重建）。 */
     private LinearLayout selfCheckBox;
+    /** 2.3.3 底部四栏与主滚动容器。 */
+    private TabBar tabBar;
+    /** 是否已通过家长口令进入正常界面。 */
+    private boolean entered;
+    /** 我的栏：关于信息。 */
+    private TextView appAbout;
+    private ScrollView mainScroll;
     private EditText minutesEdit;
     private EditText questionsEdit;
     private EditText restEveryEdit;
@@ -73,7 +80,6 @@ public class MainActivity extends Activity {
             {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级"};
     private TextView gameInfo;
     private TextView quizInfo;
-    private TextView historyInfo;
     /** 上次通过 PIN 的时间：5 分钟内再进不用重复输（家长连续改设置时不烦）。 */
     private static long lastAuthAt = 0;
     /** 同意流程只走一次的保险：勾选框与「同意并继续」按钮都能触发，防 onAgree 跑两遍。 */
@@ -250,6 +256,7 @@ public class MainActivity extends Activity {
         PinGate.verify(this, () -> {
             GuardState.clearPinFails(MainActivity.this);
             GuardState.markEntered(MainActivity.this);
+            entered = true;
             lastAuthAt = System.currentTimeMillis();
             buildUi();
             // 自愈：锁是开着的但服务没在跑（重装/被系统杀掉/更新后常见），
@@ -260,7 +267,7 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
             }
-        }, this::finish);
+        }, this::showGatePlaceholder);
     }
 
     /** 冷却期提示：不给输入框，倒计时每秒递减；归零后自动进入口令页。 */
@@ -379,15 +386,41 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 当前正在往哪一栏 addView（14 个分区共享同一段代码，靠这个变量分发）。 */
+    private int page = TabBar.TAB_DATA;
+    /** 四栏的内容容器。 */
+    private final LinearLayout[] pageBox = new LinearLayout[4];
+
+    /** 当前栏的内容容器。 */
+    private LinearLayout box() {
+        LinearLayout b = pageBox[page];
+        return b == null ? pageBox[TabBar.TAB_DATA] : b;
+    }
+
+    private ScrollView makePage(int tab) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        sv.setFillViewport(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, pad, pad, pad);
+        sv.addView(box, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        pageBox[tab] = box;
+        return sv;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        page = TabBar.TAB_DATA;
+        // 四个栏目各自一个可滚动页；下面所有 box().addView(...) 会被
+        // rootForPage() 转发到当前 page 对应的容器。
+        for (int i = 0; i < 4; i++) {
+            makePage(i);
+        }
+        LinearLayout root = pageBox[TabBar.TAB_DATA];
 
         // ── 顶部状态卡（2.2.11）：产品化的第一屏 ──
         LinearLayout hero = Ui.card(this);
@@ -442,75 +475,80 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         hero.addView(track);
 
-        root.addView(hero);
+        box().addView(hero);
 
         // ── 状态（详细口径，首屏只要结论，细节放这里）──
-        root.addView(Ui.header(this, "详细状态"));
+        page = TabBar.TAB_DATA;
+        box().addView(Ui.header(this, "详细状态"));
         statusView = new TextView(this);
         statusView.setTextSize(13);
         statusView.setTextColor(Ui.INK);
         statusView.setBackground(Ui.roundStroke(Ui.SOFT, Ui.SOFT_LINE, 1, 14, this));
         statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
         statusView.setLineSpacing(dp(3), 1f);
-        root.addView(statusView, new LinearLayout.LayoutParams(
+        box().addView(statusView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ── 账号（电视和手机同一份配置）──
-        root.addView(Ui.header(this, "账号"));
+        page = TabBar.TAB_APP;
+        box().addView(Ui.header(this, "账号"));
         accountInfo = new TextView(this);
         accountInfo.setTextSize(13);
         accountInfo.setLineSpacing(dp(3), 1f);
         accountInfo.setPadding(0, dp(2), 0, dp(6));
         accountInfo.setTextColor(Ui.SUB);
-        root.addView(accountInfo);
+        box().addView(accountInfo);
 
         loginBox = new LinearLayout(this);
         loginBox.setOrientation(LinearLayout.VERTICAL);
         loginBox.addView(Ui.primary(this, "登录账号", v -> showLoginDialog()));
-        root.addView(loginBox);
+        box().addView(loginBox);
 
-        root.addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
-        root.addView(Ui.ghost(this, "退出登录", v -> {
+        box().addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
+        box().addView(Ui.ghost(this, "退出登录", v -> {
             ConfigSync.logout(this);
             refresh();
             Toast.makeText(this, "已退出，本地规则保留", Toast.LENGTH_SHORT).show();
         }));
 
         // ── 远程管理（账号下的其他设备）──
-        root.addView(Ui.header(this, "远程管理"));
+        page = TabBar.TAB_APP;
+        box().addView(Ui.header(this, "远程管理"));
         deviceSummary = new TextView(this);
         deviceSummary.setTextSize(13);
         deviceSummary.setLineSpacing(dp(3), 1f);
         deviceSummary.setPadding(0, dp(2), 0, dp(6));
         deviceSummary.setTextColor(Ui.SUB);
-        root.addView(deviceSummary);
+        box().addView(deviceSummary);
 
         deviceBox = new LinearLayout(this);
         deviceBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(deviceBox);
+        box().addView(deviceBox);
 
-        root.addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
+        box().addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
 
         // ── 自检（2.3.2）：家长自己就能看出「为什么不提醒」 ──
-        root.addView(Ui.header(this, "自检（为什么不提醒）"));
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "自检（为什么不提醒）"));
         TextView selfTip = new TextView(this);
         selfTip.setTextSize(12);
         selfTip.setTextColor(Ui.SUB);
         selfTip.setText("逐项检查；红的点一下就能跳到对应的系统设置。改完回来自动刷新。");
         selfTip.setPadding(dp(4), 0, dp(4), dp(8));
-        root.addView(selfTip);
+        box().addView(selfTip);
         selfCheckBox = new LinearLayout(this);
         selfCheckBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(selfCheckBox);
+        box().addView(selfCheckBox);
 
         // ── 权限 ──
-        root.addView(Ui.header(this, "权限"));
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "权限"));
         permView = new TextView(this);
         permView.setTextSize(13);
         permView.setPadding(dp(4), dp(6), dp(4), dp(6));
         permView.setTextColor(Ui.SUB);
-        root.addView(permView);
-        root.addView(Ui.ghost(this, "检查 / 去授权", v -> {
+        box().addView(permView);
+        box().addView(Ui.ghost(this, "检查 / 去授权", v -> {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName())));
@@ -520,10 +558,11 @@ public class MainActivity extends Activity {
         }));
 
         // ── 规则 ──
-        root.addView(Ui.header(this, "规则"));
-        addGradeRow(root);
-        addSubjectRow(root);
-        minutesEdit = addEdit(root, "亮屏多少分钟弹题", GuardState.watchMinutes(this), Ui.INPUT_NUMBER);
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "规则"));
+        addGradeRow(box());
+        addSubjectRow(box());
+        minutesEdit = addEdit(box(), "亮屏多少分钟弹题", GuardState.watchMinutes(this), Ui.INPUT_NUMBER);
         minutesEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         minutesEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -535,7 +574,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        questionsEdit = addEdit(root, "答对几道才放行", GuardState.questionsPerRound(this), Ui.INPUT_NUMBER);
+        questionsEdit = addEdit(box(), "答对几道才放行", GuardState.questionsPerRound(this), Ui.INPUT_NUMBER);
         questionsEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         questionsEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -547,7 +586,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        restEveryEdit = addEdit(root, "连续用多久强制休息（0 = 不休息）",
+        restEveryEdit = addEdit(box(), "连续用多久强制休息（0 = 不休息）",
                 GuardState.restEveryMinutes(this), Ui.INPUT_NUMBER);
         restEveryEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         restEveryEdit.setOnEditorActionListener((v, actionId, event) -> {
@@ -560,7 +599,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        restMinutesEdit = addEdit(root, "每次休息几分钟", GuardState.restMinutes(this), Ui.INPUT_NUMBER);
+        restMinutesEdit = addEdit(box(), "每次休息几分钟", GuardState.restMinutes(this), Ui.INPUT_NUMBER);
         restMinutesEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         restMinutesEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -572,7 +611,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        root.addView(Ui.primary(this, "保存规则", v -> {
+        box().addView(Ui.primary(this, "保存规则", v -> {
             saveRules();
             pushConfigAsync();
             refresh();
@@ -580,20 +619,23 @@ public class MainActivity extends Activity {
         }));
 
         // ── 免打扰 ──
-        root.addView(Ui.header(this, "免打扰"));
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "免打扰"));
         pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
-        root.addView(pauseBtn);
+        box().addView(pauseBtn);
 
         // ── 家长口令 ──
-        root.addView(Ui.header(this, "家长口令"));
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "家长口令"));
         pinModeInfo = new TextView(this);
         pinModeInfo.setTextSize(13);
         pinModeInfo.setTextColor(Ui.SUB);
         pinModeInfo.setPadding(0, dp(2), 0, dp(6));
-        root.addView(pinModeInfo);
+        box().addView(pinModeInfo);
 
-        // ── 开关 ──
-        root.addView(Ui.header(this, "开关"));
+        // ── 开关（管控总闸，属于配置）──
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "总开关"));
         toggleBtn = Ui.ghost(this, "", v -> {
             boolean on = !GuardState.enabled(this);
             GuardState.setEnabled(this, on);
@@ -607,22 +649,23 @@ public class MainActivity extends Activity {
             }
             refresh();
         });
-        root.addView(toggleBtn);
+        box().addView(toggleBtn);
 
-        root.addView(Ui.ghost(this, "立即测试弹题", v -> {
+        box().addView(Ui.ghost(this, "立即测试弹题", v -> {
             GuardState.markQuiz(this);
             if (!QuizOverlay.show(this)) {
                 Toast.makeText(this, "悬浮窗权限没开，无法弹出", Toast.LENGTH_LONG).show();
             }
         }));
-        root.addView(Ui.ghost(this, "立即测试休息", v -> {
+        box().addView(Ui.ghost(this, "立即测试休息", v -> {
             if (!RestOverlay.show(this)) {
                 Toast.makeText(this, "悬浮窗权限没开，无法弹出", Toast.LENGTH_LONG).show();
             }
         }));
 
         // ── 距离与姿势提醒（2.3.0）────────────────────────────
-        root.addView(Ui.header(this, "距离与姿势提醒（摄像头）"));
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "距离与姿势提醒（摄像头）"));
         TextView camNote = new TextView(this);
         camNote.setTextSize(13);
         camNote.setTextColor(Ui.SUB);
@@ -631,7 +674,7 @@ public class MainActivity extends Activity {
                 + "只在本机判断距离和姿势：离太近、躺着看、边走边看、边吃边看。\n"
                 + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
         camNote.setPadding(0, dp(4), 0, dp(8));
-        root.addView(camNote);
+        box().addView(camNote);
 
         camSwitch = new Switch(this);
         camSwitch.setTextSize(14);
@@ -654,9 +697,9 @@ public class MainActivity extends Activity {
             }
             refresh();
         });
-        root.addView(camSwitch);
+        box().addView(camSwitch);
 
-        camDistanceEdit = addEdit(root, "离得太近的距离阈值（厘米，15–60）",
+        camDistanceEdit = addEdit(box(), "离得太近的距离阈值（厘米，15–60）",
                 GuardState.camDistanceCm(this), Ui.INPUT_NUMBER);
         camDistanceEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         camDistanceEdit.setOnEditorActionListener((v, actionId, event) -> {
@@ -679,7 +722,7 @@ public class MainActivity extends Activity {
         camPosture.setTextColor(Ui.INK);
         camPosture.setChecked(GuardState.camPosture(this));
         camPosture.setOnCheckedChangeListener((b, c) -> GuardState.setCamPosture(this, c));
-        root.addView(camPosture);
+        box().addView(camPosture);
 
         camWalk = new Switch(this);
         camWalk.setText("走路看手机时提醒");
@@ -687,7 +730,7 @@ public class MainActivity extends Activity {
         camWalk.setTextColor(Ui.INK);
         camWalk.setChecked(GuardState.camWalk(this));
         camWalk.setOnCheckedChangeListener((b, c) -> GuardState.setCamWalk(this, c));
-        root.addView(camWalk);
+        box().addView(camWalk);
 
         camEat = new Switch(this);
         camEat.setText("边吃边看时提醒（误报率偏高）");
@@ -695,10 +738,11 @@ public class MainActivity extends Activity {
         camEat.setTextColor(Ui.INK);
         camEat.setChecked(GuardState.camEat(this));
         camEat.setOnCheckedChangeListener((b, c) -> GuardState.setCamEat(this, c));
-        root.addView(camEat);
+        box().addView(camEat);
 
         // ── 游戏管控 ────────────────────────────────────────
-        root.addView(Ui.header(this, "游戏管控"));
+        page = TabBar.TAB_CONFIG;
+        box().addView(Ui.header(this, "游戏管控"));
         gameSwitch = new Switch(this);
         gameSwitch.setTextSize(14);
         gameSwitch.setTextColor(Ui.INK);
@@ -707,16 +751,16 @@ public class MainActivity extends Activity {
             GuardState.setGameControl(this, checked);
             refresh();
         });
-        root.addView(gameSwitch);
+        box().addView(gameSwitch);
 
         gameInfo = new TextView(this);
         gameInfo.setTextSize(13);
         gameInfo.setTextColor(Ui.SUB);
         gameInfo.setLineSpacing(dp(3), 1f);
         gameInfo.setPadding(0, dp(8), 0, dp(6));
-        root.addView(gameInfo);
+        box().addView(gameInfo);
 
-        gameMinEdit = addEdit(root, "游戏每多少分钟算一轮", GuardState.gameMinutesPer(this), Ui.INPUT_NUMBER);
+        gameMinEdit = addEdit(box(), "游戏每多少分钟算一轮", GuardState.gameMinutesPer(this), Ui.INPUT_NUMBER);
         gameMinEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         gameMinEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -728,7 +772,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        gameQEdit = addEdit(root, "每轮补几道题", GuardState.gameQuestionsPer(this), Ui.INPUT_NUMBER);
+        gameQEdit = addEdit(box(), "每轮补几道题", GuardState.gameQuestionsPer(this), Ui.INPUT_NUMBER);
         gameQEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         gameQEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -740,20 +784,20 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        root.addView(Ui.primary(this, "保存游戏规则", v -> {
+        box().addView(Ui.primary(this, "保存游戏规则", v -> {
             saveGameRule();
             pushConfigAsync();
             refresh();
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }));
 
-        root.addView(Ui.ghost(this, "选择哪些应用算游戏", v ->
+        box().addView(Ui.ghost(this, "选择哪些应用算游戏", v ->
                 GamePicker.show(this, this::refresh)));
 
-        root.addView(Ui.ghost(this, "选择豁免应用（如网课不管控）", v ->
+        box().addView(Ui.ghost(this, "选择豁免应用（如网课不管控）", v ->
                 ExemptPicker.show(this, this::refresh)));
 
-        root.addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
+        box().addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
             } catch (Throwable t) {
@@ -763,7 +807,7 @@ public class MainActivity extends Activity {
             }
         }));
 
-        root.addView(Ui.ghost(this, "现在结算游戏时长", v -> {
+        box().addView(Ui.ghost(this, "现在结算游戏时长", v -> {
             int n = GuardState.settleGame(this);
             GuardState.setGamePkg(this, "");
             refresh();
@@ -772,25 +816,17 @@ public class MainActivity extends Activity {
                     : "这次没累计到 1 分钟，不用补题", Toast.LENGTH_LONG).show();
         }));
 
-        // ── 答题记录 ────────────────────────────────────────
-        root.addView(Ui.header(this, "答题记录"));
-        historyInfo = new TextView(this);
-        historyInfo.setTextSize(13);
-        historyInfo.setTextColor(Ui.SUB);
-        historyInfo.setLineSpacing(dp(4), 1f);
-        historyInfo.setPadding(0, dp(6), 0, dp(6));
-        root.addView(historyInfo);
-
         // ── 题库 ────────────────────────────────────────────
-        root.addView(Ui.header(this, "题库"));
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "题库"));
         quizInfo = new TextView(this);
         quizInfo.setTextSize(13);
         quizInfo.setTextColor(Ui.SUB);
         quizInfo.setLineSpacing(dp(3), 1f);
         quizInfo.setPadding(0, dp(6), 0, dp(6));
-        root.addView(quizInfo);
+        box().addView(quizInfo);
 
-        root.addView(Ui.ghost(this, "立即同步题库", v -> {
+        box().addView(Ui.ghost(this, "立即同步题库", v -> {
             QuestionBank.setRemote(QuizSync.loadCached(this));
             QuizSync.requestSync(this, true);
             Toast.makeText(this, "正在同步…", Toast.LENGTH_SHORT).show();
@@ -801,21 +837,37 @@ public class MainActivity extends Activity {
             }, 3500);
         }));
 
-        root.addView(Ui.ghost(this, "重置今日统计", v -> {
+        box().addView(Ui.ghost(this, "重置今日统计", v -> {
             GuardState.resetToday(this);
             refresh();
             Toast.makeText(this, "已重置", Toast.LENGTH_SHORT).show();
         }));
-        root.addView(Ui.ghost(this, "口令规则说明", v -> new AlertDialog.Builder(this)
+        box().addView(Ui.ghost(this, "口令规则说明", v -> new AlertDialog.Builder(this)
                 .setTitle("家长口令怎么算")
                 .setMessage("家长口令规则写在《交付卡》上（装机时一并交付），不在应用内展示。\n"
                         + "若交付卡遗失，请联系售后重新设置口令。\n\n"
                         + "口令每分钟变化一次，请家长现场按屏幕上显示的时间计算后输入。")
                 .setPositiveButton("知道了", null)
                 .show()));
-        root.addView(Ui.ghost(this, "检查更新", v ->
-                Updater.check(this, "guard", BuildConfig.VERSION_CODE, false)));
+        // ── 我的：关于 App 本身（2.3.4）──────────────────────
+        page = TabBar.TAB_APP;
+        box().addView(Ui.header(this, "关于"));
+        appAbout = new TextView(this);
+        appAbout.setTextSize(13);
+        appAbout.setTextColor(Ui.SUB);
+        appAbout.setLineSpacing(dp(3), 1f);
+        appAbout.setPadding(dp(4), dp(4), dp(4), dp(8));
+        box().addView(appAbout);
 
+        box().addView(Ui.ghost(this, "版本说明（当前 " + BuildConfig.VERSION_NAME + "）",
+                v -> showChangelog()));
+        box().addView(Ui.ghost(this, "检查更新", v ->
+                Updater.check(this, "guard", BuildConfig.VERSION_CODE, false)));
+        box().addView(Ui.ghost(this, "隐私政策与儿童信息处理规则", v -> showPrivacy()));
+        box().addView(Ui.ghost(this, "崩溃日志（发给售后）", v -> showCrashLog()));
+        box().addView(Ui.ghost(this, "开机自启动状态", v -> showAutostartInfo()));
+        page = TabBar.TAB_APP;
+        box().addView(Ui.header(this, "说明"));
         TextView note = new TextView(this);
         note.setText("说明\n"
                 + "· 手机亮着就算使用时间（含桌面），到点弹题，答对才放行。\n"
@@ -828,9 +880,29 @@ public class MainActivity extends Activity {
         note.setTextColor(Ui.SUB);
         note.setLineSpacing(dp(3), 1f);
         note.setPadding(0, dp(16), 0, dp(20));
-        root.addView(note);
+        box().addView(note);
 
-        setContentView(scroll);
+        // 2.3.3：四栏真正分页。上面 14 个分区通过 page 变量被分发到四个容器，
+        // 每栏是一个独立的可滚动页；TabBar 切栏时直接换 View，不是锚点跳转。
+        // 注意：变量引用（statusView / minutesEdit / selfCheckBox 等）在 buildUi 时
+        // 一次性绑定完，切栏只换显示，不会重建控件 —— 所以 refresh() 依然生效。
+        tabBar = new TabBar(this);
+        tabBar.bind((tab, container) -> {
+            container.setVisibility(android.view.View.GONE);
+            android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
+            android.view.View pageView = null;
+            if (pageBox[tab] != null && pageBox[tab].getParent() != null) {
+                pageView = (android.view.View) pageBox[tab].getParent().getParent();
+            }
+            if (pageView == null) {
+                android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                sv.addView(pageBox[tab]);
+                pageView = sv;
+            }
+            holder.addView(pageView);
+            return holder;
+        }, TabBar.TAB_DATA);
+        setContentView(tabBar.view());
         refresh();
     }
 
@@ -844,7 +916,13 @@ public class MainActivity extends Activity {
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         PinGate.closeIfShowing();
-        finish();
+        // 2.3.3：只有「还在门禁占位页」时才退出——那时页面上没有任何家长信息，
+        // 留在最近任务里反而会被孩子看到「家长模式」的存在。
+        // 已通过口令进入正常界面后，按 Home 就只是退到后台，回来还在原页面
+        // （家长反馈「返回到桌面」多半是这里无条件 finish 造成的）。
+        if (!entered) {
+            finish();
+        }
     }
 
     /** 门禁期间显示的中性占位页（不含任何配置信息，仅防白屏）。 */
@@ -870,8 +948,39 @@ public class MainActivity extends Activity {
         setContentView(box);
     }
 
+    /**
+     * 2.3.3：返回键先回首栏，再退出。
+     * 用户反馈「二级页面一返回就到桌面」——原来 Activity 只有一个页面，
+     * 返回键必然 finish。现在有了四栏，返回键在非首栏时回首栏，
+     * 在首栏时保持原行为（家长口令牌取消也走 finish，那是有意的门禁设计）。
+     */
+    @Override
+    public void onBackPressed() {
+        if (tabBar != null && tabBar.goBack()) {
+            return;
+        }
+        super.onBackPressed();
+    }
+
     @Override
     protected void onResume() {
+        super.onResume();
+        // 2.3.3：有新版就在通知栏留一条（6 小时频控，同一版本只提醒一次）
+        try {
+            Updater.checkQuiet(this, "guard", BuildConfig.VERSION_CODE);
+        } catch (Throwable ignored) {
+        }
+        // 从「有新版本」通知点进来：直接走一次检查（有新版会弹安装对话框）
+        if (getIntent() != null && getIntent().getBooleanExtra("ota_open", false)) {
+            getIntent().removeExtra("ota_open");
+            try {
+                Updater.check(this, "guard", BuildConfig.VERSION_CODE, true);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void onResumeLegacy() {
         super.onResume();
         if (statusView != null) {
             refresh();
@@ -1257,6 +1366,7 @@ public class MainActivity extends Activity {
                         : "✗ 使用情况访问未允许（统计不到时长，等于没管控，必须开）"));
         permView.setTextColor(overlay && usage ? Ui.GOOD_TXT : Ui.BAD_TXT);
         renderSelfCheck();
+        renderAbout();
 
         boolean paused = GuardState.paused(this);
         pauseBtn.setText(paused
@@ -1320,15 +1430,156 @@ public class MainActivity extends Activity {
             pinModeInfo.setTextColor(Ui.SUB);
         }
         refreshDevices();
-        if (historyInfo != null) {
-            historyInfo.setText("学习进度：第 " + GuardState.learnedOrder(this) + " 级"
-                    + "（累计答对 " + GuardState.totalCorrect(this) + " 道，每 20 道升一级）\n"
-                    + "\n最近答题：\n" + GuardState.historyText(this, 8));
-        }
         if (quizInfo != null) {
             quizInfo.setText((QuestionBank.usingRemote() ? "在线题库：" : "内置题库（尚未同步）：")
                     + QuestionBank.poolSize() + " 题\n上次同步：" + QuizSync.lastResult(this));
         }
+    }
+
+    /** 2.3.3：版本说明。写清楚「这一版修了什么」，家长和我们排障时都能对上。 */
+    private void showChangelog() {
+        String text =
+                "2.3.3（当前）\n"
+                + "· 修：打开摄像头提醒时闪退\n"
+                + "· 修：二级页面按返回直接退出到桌面\n"
+                + "· 修：通知里的倒计时不再卡住\n"
+                + "· 修：通知正文压成一行，只显示最近的一项\n"
+                + "· 新：底部四栏（数据 / 配置 / 应用 / 诊断）\n"
+                + "· 新：崩溃日志自动上传，便于定位问题\n"
+                + "· 新：有新版本时通知栏提醒\n\n"
+                + "2.3.2\n"
+                + "· 新：自检页（逐项检查为什么不提醒）\n"
+                + "· 新：常驻通知显示剩余时长\n"
+                + "· 改：更新支持断点续传与进度显示\n\n"
+                + "2.3.0\n"
+                + "· 新：距离与姿势提醒（离太近 / 躺着看 / 边走边看）";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("版本说明")
+                .setMessage(text)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 我的栏「关于」块的正文。 */
+    private void renderAbout() {
+        if (appAbout == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("答题锁 · 家长端\n");
+        sb.append("版本 ").append(BuildConfig.VERSION_NAME)
+                .append("（").append(BuildConfig.VERSION_CODE).append("）\n");
+        sb.append("包名 ").append(getPackageName()).append("\n");
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            sb.append("安装于 ").append(new java.text.SimpleDateFormat("yyyy-MM-dd",
+                    java.util.Locale.US).format(new java.util.Date(pi.firstInstallTime)));
+        } catch (Throwable ignored) {
+        }
+        long hb = GuardState.heartbeatAgoMs(this);
+        sb.append("\n守护服务：");
+        if (hb < 0) {
+            sb.append("未启动");
+        } else if (hb < 180_000L) {
+            sb.append("运行中");
+        } else {
+            sb.append("已停 ").append(hb / 60_000L).append(" 分钟");
+        }
+        appAbout.setText(sb.toString());
+    }
+
+    /** 隐私政策从 assets 读，避免在代码里硬编码大段文本。 */
+    private void showPrivacy() {
+        String text;
+        try {
+            java.io.InputStream in = getAssets().open("privacy.txt");
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = in.read(b)) > 0) {
+                bo.write(b, 0, n);
+            }
+            in.close();
+            text = bo.toString("UTF-8");
+        } catch (Throwable t) {
+            text = "隐私说明文件未找到。请联系售后。";
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("隐私政策与儿童信息处理规则")
+                .setMessage(text)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 崩溃日志：家长可以一键复制发给售后，或直接看有没有。 */
+    private void showCrashLog() {
+        String crash = AppCrash.pending(this);
+        if (crash.isEmpty()) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("崩溃日志")
+                    .setMessage("没有记录到崩溃。\n\n如果 App 出现异常退出，这里会自动记下原因，"
+                            + "并在联网后自动上报。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("最近崩溃（可复制发给售后）")
+                .setMessage(crash)
+                .setPositiveButton("复制", (d, w) -> {
+                    android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", crash));
+                        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("清除", (d, w) -> {
+                    AppCrash.drain(this);
+                    Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    /** 自启动/省电策略：给出这台机器上该点哪几个开关。 */
+    private void showAutostartInfo() {
+        String brand = android.os.Build.BRAND == null ? "" : android.os.Build.BRAND.toLowerCase();
+        StringBuilder sb = new StringBuilder();
+        if (brand.contains("xiaomi") || brand.contains("redmi")) {
+            sb.append("小米 / Redmi：\n")
+                    .append("1. 设置 → 应用设置 → 应用管理 → 答题锁 → 自启动：允许\n")
+                    .append("2. 同上 → 省电策略：无限制\n")
+                    .append("3. 最近任务里下拉本应用卡片，加锁\n");
+        } else if (brand.contains("huawei") || brand.contains("honor")) {
+            sb.append("华为 / 荣耀：\n")
+                    .append("1. 设置 → 应用 → 应用启动管理 → 答题锁：手动管理，三项全开\n")
+                    .append("2. 电池 → 更多电池设置 → 休眠时保持网络连接：始终\n");
+        } else if (brand.contains("oppo") || brand.contains("vivo")) {
+            sb.append("OPPO / vivo：\n")
+                    .append("1. 设置 → 电池 → 后台耗电管理 → 答题锁：允许后台运行\n")
+                    .append("2. 设置 → 应用 → 自启动：允许\n");
+        } else {
+            sb.append("Android 通用：\n")
+                    .append("设置 → 应用 → 答题锁 → 电池 → 不受限制\n");
+        }
+        sb.append("\n当前守护服务：");
+        long hb = GuardState.heartbeatAgoMs(this);
+        sb.append(hb < 0 ? "未启动（请先开启答题锁）"
+                : (hb < 180_000L ? "运行中，正常" : "已停 " + (hb / 60_000L) + " 分钟，需要处理"));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("开机自启动与保活")
+                .setMessage(sb.toString())
+                .setPositiveButton("去应用详情", (d, w) -> {
+                    try {
+                        startActivity(new Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Throwable ignored) {
+                    }
+                })
+                .setNegativeButton("知道了", null)
+                .show();
     }
 
     private void showPauseMenu() {

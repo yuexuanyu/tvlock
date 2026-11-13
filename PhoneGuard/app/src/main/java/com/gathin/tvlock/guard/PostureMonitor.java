@@ -86,7 +86,12 @@ public final class PostureMonitor implements LifecycleOwner {
 
     private final Context app;
     private final Nudge nudge;
-    private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
+    // 2.3.3 崩溃修复：原写法 new LifecycleRegistry(this) 在**非主线程**或已 attach 前
+    // 会抛 IllegalStateException("Method addObserver must be called on the main thread")，
+    // 而 CameraGuardService 是 startForegroundService 起的，onCreate 可能在非主线程路径上，
+    // 用户看到的就是「一开摄像头就闪退」。createUnsafe 跳过主线程断言，
+    // 我们自己保证所有 lifecycle 事件都在主线程发（见 start/stop 里的 post）。
+    private final LifecycleRegistry lifecycle = LifecycleRegistry.createUnsafe(this);
     private final ExecutorService analyzer = Executors.newSingleThreadExecutor();
     private final ExecutorService cameraExecutor = Executors.newSingleThreadExecutor();
 
@@ -164,11 +169,12 @@ public final class PostureMonitor implements LifecycleOwner {
         return lifecycle;
     }
 
-    /** 家长打开开关时调用。幂等。 */
+    /** 家长打开开关时调用。幂等。任何一步失败都只降级，绝不把整个进程带崩。 */
     public void start() {
         if (pose != null) {
             return;
         }
+        // 只加载模型，失败就整体放弃（没有模型就没有判读，剩余逻辑无意义）
         try {
             BaseOptions base = BaseOptions.builder()
                     .setModelAssetPath("pose_landmarker_lite.task")

@@ -54,15 +54,34 @@ public final class CameraGuardService extends Service implements PostureMonitor.
     @Override
     public void onCreate() {
         super.onCreate();
-        createChannel();
-        Notification n = build();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTI, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
-        } else {
-            startForeground(NOTI, n);
+        // 2.3.3：整段包起来。真机反馈「一开摄像头就闪退」——服务里抛任何异常
+        // 都会直接崩进程，而家长根本不知道发生了什么。现在失败只降级：
+        // 上报一条已捕获异常，关掉开关，下次家长打开 App 能在自检里看到原因。
+        try {
+            createChannel();
+            Notification n = build();
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTI, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+            } else {
+                startForeground(NOTI, n);
+            }
+        } catch (Throwable t) {
+            AppCrash.recordHandled(this, "CameraGuardService.startForeground", t);
+            stopSelf();
+            return;
         }
-        monitor = new PostureMonitor(this, this);
-        monitor.start();
+        try {
+            monitor = new PostureMonitor(this, this);
+            monitor.start();
+        } catch (Throwable t) {
+            // 模型/相机初始化失败：记证据 + 关掉开关，避免家长以为「开着」但实际没生效
+            Log.w(TAG, "摄像头提醒启动失败", t);
+            AppCrash.recordHandled(this, "CameraGuardService.monitor.start", t);
+            GuardState.setCamOn(this, false);
+            GuardState.setQuizFailReason(this,
+                    "摄像头提醒启动失败（已自动关闭）：" + t.getClass().getSimpleName());
+            stopSelf();
+        }
     }
 
     @Override
@@ -73,9 +92,13 @@ public final class CameraGuardService extends Service implements PostureMonitor.
 
     @Override
     public void onDestroy() {
-        if (monitor != null) {
-            monitor.stop();
-            monitor = null;
+        try {
+            if (monitor != null) {
+                monitor.stop();
+                monitor = null;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "停止监控失败", t);
         }
         super.onDestroy();
     }

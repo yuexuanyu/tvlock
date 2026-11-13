@@ -1,0 +1,818 @@
+{
+ "total": 55.26,
+ "seg_start": {
+  "1": 0.0,
+  "2": 4.908,
+  "3": 10.872,
+  "4": 17.292,
+  "5": 24.96,
+  "6": 31.764,
+  "7": 38.808,
+  "8": 45.468,
+  "9": 52.272
+ },
+ "seg_cap": {
+  "1": "这事儿，你管得住吗？",
+  "2": "电视上装一个，手机上装一个",
+  "3": "看够时间，先答一道题",
+  "4": "口令每分钟变一次",
+  "5": "猜错一次，锁十分钟",
+  "6": "看久了，强制休息",
+  "7": "规则你定，孩子看不到",
+  "8": "游戏不打断，退出后一次答完",
+  "9": "知守 · 用知识守护孩子"
+ },
+ "shots": [
+  {
+   "seg": 1,
+   "img": "scene2",
+   "framing": "push",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.16,
+    "from_x": 0,
+    "to_x": -3,
+    "from_y": 0,
+    "to_y": 1
+   },
+   "beats": 3,
+   "cap": "晚上 9 点，动画片一集接一集",
+   "sfx": "whoosh",
+   "start": 0.0,
+   "len": 2.103
+  },
+  {
+   "seg": 1,
+   "img": "scene1",
+   "framing": "punch",
+   "cam": {
+    "from_scale": 1.28,
+    "to_scale": 1.02,
+    "from_x": 2,
+    "to_x": 0,
+    "from_y": -2,
+    "to_y": 0
+   },
+   "beats": 2,
+   "cap": "你一关，他就哭",
+   "sfx": "thump",
+   "start": 2.103,
+   "len": 1.402
+  },
+  {
+   "seg": 1,
+   "img": "scene2",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.04,
+    "to_scale": 1.04,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 2,
+   "cap": "这事儿，你管得住吗？",
+   "sfx": "click",
+   "start": 3.505,
+   "len": 1.402
+  },
+  {
+   "seg": 2,
+   "img": "scene2",
+   "framing": "pan",
+   "cam": {
+    "from_scale": 1.12,
+    "to_scale": 1.12,
+    "from_x": 5,
+    "to_x": -5,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "电视上装一个",
+   "sfx": "whoosh",
+   "start": 4.908,
+   "len": 1.988
+  },
+  {
+   "seg": 2,
+   "img": "p_quiz",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.1,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 2,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "手机上装一个",
+   "sfx": "paper",
+   "start": 6.896,
+   "len": 1.988
+  },
+  {
+   "seg": 2,
+   "img": "scene2",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.06,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "同一套规矩，自己会跑",
+   "sfx": "ding",
+   "start": 8.884,
+   "len": 1.988
+  },
+  {
+   "seg": 3,
+   "img": "scene1",
+   "framing": "push",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.22,
+    "from_x": 0,
+    "to_x": -2,
+    "from_y": 0,
+    "to_y": -3
+   },
+   "beats": 3,
+   "cap": "看够时间",
+   "sfx": "riser",
+   "start": 10.872,
+   "len": 1.926
+  },
+  {
+   "seg": 3,
+   "img": "scene1",
+   "framing": "punch",
+   "cam": {
+    "from_scale": 1.35,
+    "to_scale": 1.1,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 2,
+   "cap": "画面自己停下",
+   "sfx": "thump",
+   "start": 12.798,
+   "len": 1.284
+  },
+  {
+   "seg": 3,
+   "img": "p_quiz",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.08,
+    "to_scale": 1.02,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "先答一道题",
+   "sfx": "click",
+   "start": 14.082,
+   "len": 1.926
+  },
+  {
+   "seg": 3,
+   "img": "p_quiz",
+   "framing": "push",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.18,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 2,
+    "to_y": -1
+   },
+   "beats": 2,
+   "cap": "答不上来，就继续看不了",
+   "sfx": "paper",
+   "start": 16.008,
+   "len": 1.284
+  },
+  {
+   "seg": 4,
+   "img": "p_pin",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.12,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": -2,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "屏幕上只有时间",
+   "sfx": "whoosh",
+   "start": 17.292,
+   "len": 1.917
+  },
+  {
+   "seg": 4,
+   "img": "p_pin",
+   "framing": "punch",
+   "cam": {
+    "from_scale": 1.3,
+    "to_scale": 1.12,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": -4,
+    "to_y": -2
+   },
+   "beats": 3,
+   "cap": "规则印在交付卡上",
+   "sfx": "paper",
+   "start": 19.209,
+   "len": 1.917
+  },
+  {
+   "seg": 4,
+   "img": "p_pin",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.06,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "孩子猜不到",
+   "sfx": "click",
+   "start": 21.126,
+   "len": 1.917
+  },
+  {
+   "seg": 4,
+   "img": "scene4",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.1,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 1
+   },
+   "beats": 3,
+   "cap": "猜错一次，锁十分钟",
+   "sfx": "thump",
+   "start": 23.043,
+   "len": 1.917
+  },
+  {
+   "seg": 5,
+   "img": "scene5",
+   "framing": "punch",
+   "cam": {
+    "from_scale": 1.3,
+    "to_scale": 1.06,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "改手机时间也没用",
+   "sfx": "thump",
+   "start": 24.96,
+   "len": 2.268
+  },
+  {
+   "seg": 5,
+   "img": "scene4z",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.16,
+    "to_scale": 1.0,
+    "from_x": 2,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "它认网络时间",
+   "sfx": "ding",
+   "start": 27.228,
+   "len": 2.268
+  },
+  {
+   "seg": 5,
+   "img": "scene6",
+   "framing": "pan",
+   "cam": {
+    "from_scale": 1.1,
+    "to_scale": 1.1,
+    "from_x": -4,
+    "to_x": 4,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "锁定时长 = 家长设的观看时长",
+   "sfx": "click",
+   "start": 29.496,
+   "len": 2.268
+  },
+  {
+   "seg": 6,
+   "img": "p_rest",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.12,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 2,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "看久了，强制休息",
+   "sfx": "thump",
+   "start": 31.764,
+   "len": 2.113
+  },
+  {
+   "seg": 6,
+   "img": "p_rest",
+   "framing": "push",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.16,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": -2
+   },
+   "beats": 3,
+   "cap": "抬头、看远处、数到二十",
+   "sfx": "paper",
+   "start": 33.877,
+   "len": 2.113
+  },
+  {
+   "seg": 6,
+   "img": "p_rest",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.06,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 4,
+   "cap": "休息多久，家长自己调",
+   "sfx": "ding",
+   "start": 35.99,
+   "len": 2.818
+  },
+  {
+   "seg": 7,
+   "img": "p_stats",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.1,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": -2,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "规则你定",
+   "sfx": "whoosh",
+   "start": 38.808,
+   "len": 2.22
+  },
+  {
+   "seg": 7,
+   "img": "p_stats",
+   "framing": "pan",
+   "cam": {
+    "from_scale": 1.14,
+    "to_scale": 1.14,
+    "from_x": -4,
+    "to_x": 4,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "今天看了多久、答了几轮",
+   "sfx": "paper",
+   "start": 41.028,
+   "len": 2.22
+  },
+  {
+   "seg": 7,
+   "img": "scene7",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.06,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "孩子那边看不到这些",
+   "sfx": "click",
+   "start": 43.248,
+   "len": 2.22
+  },
+  {
+   "seg": 8,
+   "img": "scene7z",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.12,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "游戏不打断",
+   "sfx": "whoosh",
+   "start": 45.468,
+   "len": 2.268
+  },
+  {
+   "seg": 8,
+   "img": "scene3",
+   "framing": "push",
+   "cam": {
+    "from_scale": 1.0,
+    "to_scale": 1.14,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": -2
+   },
+   "beats": 3,
+   "cap": "时间和题数在后台攒着",
+   "sfx": "paper",
+   "start": 47.736,
+   "len": 2.268
+  },
+  {
+   "seg": 8,
+   "img": "scene3",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.08,
+    "to_scale": 1.0,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "退出游戏，一次答完",
+   "sfx": "ding",
+   "start": 50.004,
+   "len": 2.268
+  },
+  {
+   "seg": 9,
+   "img": "scene8",
+   "framing": "punch",
+   "cam": {
+    "from_scale": 1.4,
+    "to_scale": 1.06,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 2,
+   "cap": "",
+   "sfx": "riser",
+   "start": 52.272,
+   "len": 1.195
+  },
+  {
+   "seg": 9,
+   "img": "scene8",
+   "framing": "full",
+   "cam": {
+    "from_scale": 1.04,
+    "to_scale": 1.04,
+    "from_x": 0,
+    "to_x": 0,
+    "from_y": 0,
+    "to_y": 0
+   },
+   "beats": 3,
+   "cap": "知守 · 用知识守护孩子",
+   "sfx": "ding",
+   "start": 53.467,
+   "len": 1.793
+  }
+ ],
+ "fx": [
+  [
+   0.0,
+   "whoosh",
+   0.3
+  ],
+  [
+   0.06,
+   "click",
+   0.16
+  ],
+  [
+   2.103,
+   "thump",
+   0.3
+  ],
+  [
+   2.1630000000000003,
+   "click",
+   0.16
+  ],
+  [
+   3.505,
+   "click",
+   0.3
+  ],
+  [
+   3.565,
+   "click",
+   0.16
+  ],
+  [
+   4.908,
+   "whoosh",
+   0.3
+  ],
+  [
+   4.968,
+   "click",
+   0.16
+  ],
+  [
+   6.896,
+   "paper",
+   0.3
+  ],
+  [
+   6.9559999999999995,
+   "click",
+   0.16
+  ],
+  [
+   8.884,
+   "ding",
+   0.3
+  ],
+  [
+   8.944,
+   "click",
+   0.16
+  ],
+  [
+   10.872,
+   "riser",
+   0.3
+  ],
+  [
+   10.932,
+   "click",
+   0.16
+  ],
+  [
+   12.798,
+   "thump",
+   0.3
+  ],
+  [
+   12.858,
+   "click",
+   0.16
+  ],
+  [
+   14.082,
+   "click",
+   0.3
+  ],
+  [
+   14.142000000000001,
+   "click",
+   0.16
+  ],
+  [
+   16.008,
+   "paper",
+   0.3
+  ],
+  [
+   16.067999999999998,
+   "click",
+   0.16
+  ],
+  [
+   17.292,
+   "whoosh",
+   0.3
+  ],
+  [
+   17.352,
+   "click",
+   0.16
+  ],
+  [
+   19.209,
+   "paper",
+   0.3
+  ],
+  [
+   19.269,
+   "click",
+   0.16
+  ],
+  [
+   21.126,
+   "click",
+   0.3
+  ],
+  [
+   21.186,
+   "click",
+   0.16
+  ],
+  [
+   23.043,
+   "thump",
+   0.3
+  ],
+  [
+   23.102999999999998,
+   "click",
+   0.16
+  ],
+  [
+   24.96,
+   "thump",
+   0.3
+  ],
+  [
+   25.02,
+   "click",
+   0.16
+  ],
+  [
+   27.228,
+   "ding",
+   0.3
+  ],
+  [
+   27.288,
+   "click",
+   0.16
+  ],
+  [
+   29.496,
+   "click",
+   0.3
+  ],
+  [
+   29.555999999999997,
+   "click",
+   0.16
+  ],
+  [
+   31.764,
+   "thump",
+   0.3
+  ],
+  [
+   31.823999999999998,
+   "click",
+   0.16
+  ],
+  [
+   33.877,
+   "paper",
+   0.3
+  ],
+  [
+   33.937000000000005,
+   "click",
+   0.16
+  ],
+  [
+   35.99,
+   "ding",
+   0.3
+  ],
+  [
+   36.050000000000004,
+   "click",
+   0.16
+  ],
+  [
+   38.808,
+   "whoosh",
+   0.3
+  ],
+  [
+   38.868,
+   "click",
+   0.16
+  ],
+  [
+   41.028,
+   "paper",
+   0.3
+  ],
+  [
+   41.088,
+   "click",
+   0.16
+  ],
+  [
+   43.248,
+   "click",
+   0.3
+  ],
+  [
+   43.308,
+   "click",
+   0.16
+  ],
+  [
+   45.468,
+   "whoosh",
+   0.3
+  ],
+  [
+   45.528000000000006,
+   "click",
+   0.16
+  ],
+  [
+   47.736,
+   "paper",
+   0.3
+  ],
+  [
+   47.796,
+   "click",
+   0.16
+  ],
+  [
+   50.004,
+   "ding",
+   0.3
+  ],
+  [
+   50.064,
+   "click",
+   0.16
+  ],
+  [
+   52.272,
+   "riser",
+   0.3
+  ],
+  [
+   53.467,
+   "ding",
+   0.3
+  ],
+  [
+   53.527,
+   "click",
+   0.16
+  ]
+ ],
+ "silence": [
+  [
+   28.7022,
+   0.85
+  ],
+  [
+   52.272,
+   0.75
+  ]
+ ]
+}

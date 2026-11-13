@@ -56,6 +56,10 @@ public final class RemoteSync {
             if (!r.optBoolean("ok")) {
                 return null;
             }
+            // 上报成功才清崩溃记录：失败时留着下次再报，不能丢证据。
+            if (AppCrash.pending(ctx).length() > 0) {
+                AppCrash.drain(ctx);
+            }
             JSONObject cfg = r.optJSONObject("config");
             JSONArray cmds = r.optJSONArray("commands");
             if (cmds != null) {
@@ -154,6 +158,14 @@ public final class RemoteSync {
             o.put("grade", GuardState.grade(ctx));
             o.put("quiz_bank", QuestionBank.poolSize());
             o.put("ts", System.currentTimeMillis() / 1000L);
+            // 2.3.3：把上次留下的崩溃栈随状态一起报上去。服务端存进 phone_status，
+            // 开发端可以从 /admin/phone-status 拉取，不需要连手机。
+            String crash = AppCrash.pending(ctx);
+            if (!crash.isEmpty()) {
+                o.put("crash", crash);
+            }
+            o.put("heartbeat_ago_s", GuardState.heartbeatAgoMs(ctx) / 1000L);
+            o.put("cam_on", GuardState.camOn(ctx));
         } catch (Throwable ignored) {
         }
         return o;

@@ -1531,6 +1531,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/v1/privacy":
             return self.api_privacy()
         # 2.2.5：题库管理页（家长/我们自己加题用）
+        # 2.3.3：手机端崩溃日志查看。手机不在手上时，靠这条接口把栈取回来。
+        if p == "/admin/phone-status":
+            return self.admin_phone_status()
         if p == "/admin/questions":
             return self.page_admin_questions(u.query)
 
@@ -1688,6 +1691,45 @@ class Handler(BaseHTTPRequestHandler):
         STORE.set_resource(ver, json.dumps(payload, ensure_ascii=False), sig)
         self.log_message("resource released v=%d", ver)
         return self._json(200, {"ok": True, "version": ver})
+
+    def admin_phone_status(self):
+        """2.3.3：查看手机端上报的状态与崩溃栈。
+
+        手机端每 30 秒 poll 一次，把 status（含 crash 字段）写进 phone_status 表。
+        开发端一条 curl 就能拿到栈，不需要连手机、不需要 adb。
+
+        用法：
+          curl -H "X-Admin-Token: xxx" "https://<域名>/admin/phone-status"
+          curl -H "X-Admin-Token: xxx" "https://<域名>/admin/phone-status?only_crash=1"
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        q = parse_qs(urlparse(self.path).query)
+        only_crash = (q.get("only_crash") or [""])[0] == "1"
+        con = STORE._conn()
+        try:
+            rows = con.execute(
+                "SELECT account_id,status,updated FROM phone_status"
+                " ORDER BY updated DESC LIMIT 50").fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            try:
+                st = json.loads(r["status"] or "{}")
+            except Exception:
+                st = {}
+            crash = st.pop("crash", "")
+            if only_crash and not crash:
+                continue
+            out.append({
+                "account_id": r["account_id"],
+                "updated": r["updated"],
+                "age_minutes": int((time.time() - (r["updated"] or 0)) / 60),
+                "status": st,
+                "crash": crash,
+            })
+        return self._json(200, {"ok": True, "count": len(out), "phones": out})
 
     def admin_publish_apk(self):
         """2.1.16：手机运维助手一键发布电视新版。

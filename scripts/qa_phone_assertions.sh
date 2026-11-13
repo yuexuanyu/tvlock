@@ -36,7 +36,9 @@ echo "── 3. 界面：卡片式、无系统弹窗标题、无取消按钮"
 chk "PinGate 不再是裸 AlertDialog 标题栏"      "! grep -q 'setTitle(\"家长验证\")' $G/PinGate.java"
 chk "已移除「取消」按钮（返回键退出即 finish）" "! grep -q 'cancel.setText(\"取消\")' $G/PinGate.java"
 chk "返回键退出走 onCancel 回调而非白屏"       "grep -q 'setOnCancelListener' $G/PinGate.java"
-chk "MainActivity 门禁取消即 finish"           "grep -q 'this::finish' $G/MainActivity.java"
+# 2.3.3：取消口令不再 finish（那样会直接退回桌面），改成回到中性占位页
+chk "主界面门禁取消回占位页而非退出"              "grep -q 'this::showGatePlaceholder' $G/MainActivity.java"
+chk "按 Home 仅在未通过口令时退出"                "grep -q 'if (!entered)' $G/MainActivity.java"
 chk "锁定态柔红配色（不用刺眼正红）"           "grep -q 'LOCK_BG = Color.parseColor(\"#FFF0F2\")' $G/PinGate.java"
 
 echo "── 4. 计时与防冻结（「随便用、不限时长」的根因修复）"
