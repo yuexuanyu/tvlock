@@ -1405,6 +1405,10 @@ def esc(s):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = SERVER_VERSION
+    # 2.3.4：大文件上传偶尔会「收 0 字节然后一直挂着」——BaseHTTPRequestHandler 默认
+    # 不设 socket 超时，一次 read 卡住就永远卡住（threading server 也不会回收）。
+    # 设成 120s：足够传完 30MB（实测 350KB/s），又能把死连接踢掉而不是占着线程。
+    timeout = 120
 
     # ---------- 工具 ----------
     def _json(self, code, obj):
@@ -1762,10 +1766,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with open(tmp, "wb") as f:
                 left = n
+                stalled = 0
                 while left > 0:
                     b = self.rfile.read(min(65536, left))
                     if not b:
-                        break
+                        stalled += 1
+                        # 连续 3 次空读说明对端已经断开，别再挂线程
+                        if stalled >= 3:
+                            break
+                        continue
+                    stalled = 0
                     f.write(b)
                     h.update(b)
                     left -= len(b)
