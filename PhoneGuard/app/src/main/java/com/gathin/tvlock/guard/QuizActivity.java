@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -127,6 +128,11 @@ public class QuizActivity extends Activity {
         root.addView(new View(this), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
 
+        // 横竖屏按真实尺寸判断（必须在用到 land 之前算）
+        DisplayMetrics dm = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        boolean land = dm.widthPixels > dm.heightPixels;
+
         // ── 题目卡 ──
         LinearLayout qCard = new LinearLayout(this);
         qCard.setOrientation(LinearLayout.VERTICAL);
@@ -137,7 +143,7 @@ public class QuizActivity extends Activity {
 
         questionView = new TextView(this);
         questionView.setTextColor(Ui.INK);
-        questionView.setTextSize(30);
+        questionView.setTextSize(land ? 22 : 30);
         questionView.setTypeface(Typeface.DEFAULT_BOLD);
         questionView.setMaxLines(4);
         questionView.setEllipsize(TextUtils.TruncateAt.END);
@@ -150,8 +156,14 @@ public class QuizActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 18)));
 
         // ── 选项：2×2 网格，单手可及 ──
-        int cellH = Ui.dp(this, 78);
-        int gap = Ui.dp(this, 12);
+        // 2.3.3 适配：旧版写死 78dp，横屏（高度只有 360dp 左右）时两行选项
+        // 加上题干/进度/底部提示会超出屏幕，把「家长免答题」挤出可见区。
+        // 现在按真实可用高度与横竖屏算，并留 8dp 下限保证还能点。
+        int availH = dm.heightPixels - Ui.dp(this, land ? 40 : 110);
+        int cellH = Math.max(Ui.dp(this, 48),
+                Math.min(Ui.dp(this, land ? 56 : 78),
+                        (availH - Ui.dp(this, 200)) / 2));
+        int gap = Ui.dp(this, land ? 8 : 12);
         for (int row = 0; row < 2; row++) {
             LinearLayout rowBox = new LinearLayout(this);
             rowBox.setOrientation(LinearLayout.HORIZONTAL);

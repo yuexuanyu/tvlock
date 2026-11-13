@@ -95,7 +95,12 @@ public class RestActivity extends Activity {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        int pad = dp(56);
+        // 2.3.3 适配：56dp 是为 1080p 定的；720p / 小屏电视上四周各 56dp 会把
+        // 「休息好了 / 家长放行」两个按钮挤到屏幕外。按真实宽高的较小维度取 4%。
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int pad = Math.max(dp(20), Math.min(dp(56),
+                (int) (Math.min(dm.widthPixels, dm.heightPixels) * 0.04f)));
         root.setPadding(pad, pad, pad, pad);
         setContentView(root);
         // g40：半透明窗口下不再改系统 insets（HIDE_NAVIGATION/IMMERSIVE 会触发底层仍可见窗口
