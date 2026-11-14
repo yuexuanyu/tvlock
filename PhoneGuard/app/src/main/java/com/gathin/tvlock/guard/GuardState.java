@@ -90,6 +90,58 @@ public final class GuardState {
 
     public static void setWatchMinutes(Context ctx, int m) {
         prefs(ctx).edit().putInt(K_MINUTES, Math.max(1, Math.min(600, m))).apply();
+        markLocalEdit(ctx);
+    }
+
+    // ── 2.3.6：本地修改时间戳 ──────────────────────────────
+    // 问题：家长在手机上把阈值从 45 改成 3，30 秒内 ConfigSync.pull 会把服务端的
+    // 旧值 45 写回本地，家长看到的就是「改了没用」；锁定时长也跟着错。
+    // 解法：本地一改就记时间戳；拉服务端配置时，如果本地改得比服务端新，就跳过。
+    private static final String K_LOCAL_EDIT_AT = "local_edit_at";
+    /** 2.3.6：弹答题/休息前正在用的 App，放行后要回到它，而不是露出桌面。 */
+    private static final String K_RETURN_PKG = "return_pkg";
+
+    public static void setReturnPkg(Context ctx, String pkg) {
+        prefs(ctx).edit().putString(K_RETURN_PKG,
+                pkg == null ? "" : pkg.trim()).apply();
+    }
+
+    public static String returnPkg(Context ctx) {
+        String s = prefs(ctx).getString(K_RETURN_PKG, "");
+        return s == null ? "" : s;
+    }
+
+    /**
+     * 放行后把用户送回刚才那个 App。
+     *
+     * <p>为什么需要：真机反馈「答题放行后直接回到桌面」。原因是答题页是独立 Activity
+     * （或悬浮窗），关掉它之后没有任何东西顶上来，系统自然露出桌面。
+     * 这里记住弹页前的前台包名，放行时 relaunch 它。
+     * 拿不到包名（没授权使用情况访问）时安静失败，不报错、不假装成功。
+     */
+    public static void backToPreviousApp(Context ctx) {
+        String pkg = returnPkg(ctx);
+        if (pkg.isEmpty()) {
+            return;
+        }
+        try {
+            android.content.Intent i = ctx.getPackageManager()
+                    .getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                ctx.startActivity(i);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void markLocalEdit(Context ctx) {
+        prefs(ctx).edit().putLong(K_LOCAL_EDIT_AT, now()).apply();
+    }
+
+    public static long localEditAt(Context ctx) {
+        return prefs(ctx).getLong(K_LOCAL_EDIT_AT, 0L);
     }
 
     public static int questionsPerRound(Context ctx) {
@@ -375,7 +427,21 @@ public final class GuardState {
      * 而动态口令只有 1 位数字（10 种可能），30 秒的锁根本拦不住穷举。
      */
     public static long pinLockMs(Context ctx) {
-        return Math.max(10, watchMinutes(ctx)) * 60_000L;
+        // 2.3.6：锁定跟随**当前**配置，不再固定 10 分钟。
+        // 家长反馈「锁定时间没跟着配置变」——根因有三层：
+        //   ① 老代码 Math.max(10, w) 让 <10 分钟的配置一律按 10 分钟锁；
+        //   ② 规则保存后 30 秒内 ConfigSync.pull 会把服务端旧值写回本地，
+        //      锁定用的是「被回滚后的」阈值；
+        //   ③ 锁定那一刻才计算，家长改完配置如果没等同步就被锁，用的是旧值。
+        // 现在的口径：锁定分钟数 = 当前观看阈值，下限 3 分钟（不是 10）。
+        // 为什么下限是 3 而不是 1：1 位数口令只有 10 种可能，锁 1 分钟等于没有防线。
+        // 但 10 分钟对「按 3 分钟节奏用」的家庭又太重，3 分钟是折中。
+        return Math.max(3, watchMinutes(ctx)) * 60_000L;
+    }
+
+    /** 锁定时长（分钟），给界面提示用，和 pinLockMs 同源。 */
+    public static int pinLockMinutes(Context ctx) {
+        return (int) (pinLockMs(ctx) / 60_000L);
     }
 
     /** 口令锁还剩多少毫秒；0 = 没锁。 */

@@ -147,7 +147,20 @@ public final class ConfigSync {
     }
 
     /** 把服务端配置套到本地状态上。字段名与服务端 account_config 一致。 */
+    /**
+     * 应用服务端配置。
+     *
+     * <p>2.3.6：如果本地刚改过（{@link GuardState#localEditAt} 比服务端配置新），
+     * 就**跳过数值覆盖** —— 否则家长改完 30 秒内就被拉回旧值，表现为「改了不生效」。
+     * 年级/科目这类非数值项不受影响（它们由家长在列表里点选，同步覆盖风险低）。
+     */
     public static void apply(Context ctx, JSONObject cfg) {
+        long remoteAt = cfg.optLong("updated_at", 0L) * 1000L;
+        long localAt = GuardState.localEditAt(ctx);
+        // 服务端没给时间戳时保守处理：本地 5 分钟内改过就不覆盖数值
+        boolean keepLocal = localAt > 0L
+                && (remoteAt <= 0L || localAt > remoteAt)
+                && (GuardState.now() - localAt < 10L * 60_000L);
         try {
             String g = cfg.optString("grade", "");
             if (!g.isEmpty()) {
@@ -166,13 +179,13 @@ public final class ConfigSync {
                 GuardState.setSubjects(ctx, set);
                 QuestionBank.setSubjects(set);
             }
-            if (cfg.has("watch_minutes")) {
+            if (cfg.has("watch_minutes") && !keepLocal) {
                 GuardState.setWatchMinutes(ctx, cfg.optInt("watch_minutes"));
             }
-            if (cfg.has("questions_per_round")) {
+            if (cfg.has("questions_per_round") && !keepLocal) {
                 GuardState.setQuestionsPerRound(ctx, cfg.optInt("questions_per_round"));
             }
-            if (cfg.has("rest_every_minutes")) {
+            if (cfg.has("rest_every_minutes") && !keepLocal) {
                 GuardState.setRestEveryMinutes(ctx, cfg.optInt("rest_every_minutes"));
             }
             if (cfg.has("rest_minutes")) {

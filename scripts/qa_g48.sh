@@ -116,7 +116,9 @@ python3 - "$M" <<'PYEOF' && ok "四栏分区归属正确" || no "分区归属错
 import re, sys
 s = open(sys.argv[1]).read()
 i = s.index("    private void buildUi() {")
-j = s.index("    /**\n     * 用户按 Home")
+# 边界：下一个方法定义（不依赖具体注释文字，避免注释改动就把门禁弄坏）
+m = re.search(r"\n    (?:/\*\*|private|public|@Override)", s[i + 10:])
+j = i + 10 + m.start() if m else len(s)
 body = s[i:j]
 cur = "TAB_DATA"; out = {}
 for line in body.split("\n"):
@@ -142,6 +144,15 @@ grep -q "不需要历史" "$M" 2>/dev/null; ! grep -q 'Ui.header(this, "答题�
 grep -q 'LABELS = {"数据", "配置", "我的", "诊断"}' "$G/TabBar.java" && ok "栏目名含「我的」" || no "栏目名未改"
 [ -f PhoneGuard/app/src/main/assets/privacy.txt ] && ok "隐私政策随包" || no "缺 privacy.txt"
 grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
+
+echo "── 2.3.6 锁定跟随配置 / 返回策略 ──"
+has "$G/GuardState.java" "Math.max(3, watchMinutes(ctx))" && ok "手机锁定下限 3 分钟（非 10）" || no "手机锁定仍是 10 分钟下限"
+grep -q "Math.max(3, watchMinutes)" KioskLauncher/app/src/main/java/com/gathin/tvhome/GateState.java && ok "电视锁定下限 3 分钟" || no "电视锁定未同步"
+has "$G/GuardState.java" "markLocalEdit" && ok "本地修改时间戳" || no "缺时间戳"
+has "$G/ConfigSync.java" "keepLocal" && ok "同步不覆盖本地新值" || no "同步会覆盖本地"
+has "$G/GuardState.java" "backToPreviousApp" && ok "放行后回原应用" || no "放行后露桌面"
+has "$G/GuardService.java" "setReturnPkg" && ok "弹页前记住前台" || no "未记住前台"
+has "$G/MainActivity.java" "moveTaskToBack" && ok "首栏返回到后台" || no "首栏返回仍销毁"
 
 echo
 echo "通过 $pass / 失败 $fail"

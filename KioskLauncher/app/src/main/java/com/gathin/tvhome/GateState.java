@@ -1174,10 +1174,10 @@ public final class GateState {
 
     /** 2.1.2：口令输错一次后锁定的分钟数（= 当前「看多少分钟答题」阈值）。 */
     public int pinLockMinutes() {
-        // 必须与 pinLockMs() 同一口径：下限 10 分钟。
+        // 必须与 pinLockMs() 同一口径：下限 3 分钟。2.3.6 与手机端同步下调。
         // 曾经这里是 max(1, watchMinutes)，屏上提示「输错会锁定 1 分钟」，
         // 而真实锁 10 分钟 —— 家长会以为等 1 分钟就能重试，提示与实际不一致。
-        return Math.max(10, watchMinutes);
+        return Math.max(3, watchMinutes);
     }
 
     /** 今天累计看了多少分钟（跨天自动归零）。 */
@@ -1473,10 +1473,10 @@ public final class GateState {
 
     /** 锁定多久 = 当前「每看多少分钟出题」的时长，最少 1 分钟。 */
     private long pinLockMs() {
-        // 2.1.9：下限从 1 分钟提到 10 分钟。
-        // 原来锁定 = 观看阈值，阈值被设成 1 分钟时口令只锁 1 分钟 —— 家长输错一次
-        // 等一分钟就能重试，等于把「只有 1 次机会」这条防线废掉一半。
-        return Math.max(10, watchMinutes) * 60_000L;
+        // 2.3.6：锁定跟随当前观看阈值，下限 3 分钟（原来是 10 分钟硬下限）。
+        // 家长反馈「改小了配置锁定还是 10 分钟」——10 分钟下限把人挡住了。
+        // 3 分钟的理由：1 位数口令 10 种可能，1 分钟的锁挡不住穷举；3 分钟够。
+        return Math.max(3, watchMinutes) * 60_000L;
     }
 
     public boolean pinLocked() {

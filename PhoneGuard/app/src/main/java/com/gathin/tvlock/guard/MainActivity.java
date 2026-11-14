@@ -906,20 +906,27 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    /**
-     * 用户按 Home / 切到别的 App：口令卡是独立悬浮窗，不随 Activity 消失，
-     * 必须主动收起，否则它会一直浮在系统桌面上（真机实测：按 Home 后卡片还盖在豆包上面）。
-     * 用 onUserLeaveHint 而不是 onStop —— onStop 在「卡片弹出导致 Activity 失去焦点」时也会来，
-     * 拿它收卡会把刚到手的口令卡秒删，留下白屏。
+    /*
+     * ── 2.3.6 返回键与退出的完整规则（四类场景，别再混）────────────────
+     *
+     *  场景                          │ 按返回键              │ 按 Home / 切后台
+     *  ──────────────────────────────┼───────────────────────┼──────────────────
+     *  A 门禁占位页（还没输口令）     │ 退出（回原来的地方）   │ 退出（防孩子看到）
+     *  B 已进家长模式、在非首栏       │ 回首栏「数据」         │ 退后台，回来还在原栏
+     *  C 已进家长模式、在首栏         │ 退后台（不销毁）       │ 退后台，回来还在
+     *  D 答题页 / 休息页被放行        │ ——（浮层自己关）       │ 回原 App，不是桌面
+     *
+     *  历史坑：D 类曾经因为「放行后调用 finish 关的是家长页而不是浮层」，
+     *  导致孩子放行后直接被丢到桌面。现在浮层关闭只关自己，不动宿主 Activity。
      */
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        // 口令卡是独立悬浮窗，不随 Activity 消失（真机：按 Home 后卡片还盖在豆包上）
         PinGate.closeIfShowing();
-        // 2.3.3：只有「还在门禁占位页」时才退出——那时页面上没有任何家长信息，
-        // 留在最近任务里反而会被孩子看到「家长模式」的存在。
-        // 已通过口令进入正常界面后，按 Home 就只是退到后台，回来还在原页面
-        // （家长反馈「返回到桌面」多半是这里无条件 finish 造成的）。
+        // 场景 A：还没通过口令，页面上没有任何家长信息，退出更干净
+        // 场景 B/C：已进家长模式，只退后台，保留现场
         if (!entered) {
             finish();
         }
@@ -956,10 +963,17 @@ public class MainActivity extends Activity {
      */
     @Override
     public void onBackPressed() {
+        // 场景 A：门禁中按返回 = 退出
+        if (!entered) {
+            super.onBackPressed();
+            return;
+        }
+        // 场景 B：非首栏 → 回首栏
         if (tabBar != null && tabBar.goBack()) {
             return;
         }
-        super.onBackPressed();
+        // 场景 C：已在首栏 → 退到后台而不是销毁（下次点图标回来还是原页面）
+        moveTaskToBack(true);
     }
 
     @Override

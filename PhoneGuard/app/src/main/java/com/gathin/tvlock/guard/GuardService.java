@@ -330,7 +330,10 @@ public class GuardService extends Service {
                     // 欠题会被白白清零，孩子一次都不用答。
                     int total = GuardState.gameDebt(this);
                     int round = Math.min(total, MAX_QUIZ_PER_ROUND);
-                    if (QuizOverlay.show(this, round)) {
+                    GuardState.setReturnPkg(this,
+                        GameWatcher.foreground(this) == null ? ""
+                                : GameWatcher.foreground(this).pkg);
+                if (QuizOverlay.show(this, round)) {
                         GuardState.setGameDebt(this, total - round);
                     } else {
                         notifyQuizDebt(round);   // 弹不出来就留着，等下次
@@ -354,6 +357,9 @@ public class GuardService extends Service {
                 if (GameWatcher.selfInForeground(this)) {
                     return;   // 家长正在 App 里改设置，别用自己的答题页挡住他
                 }
+                GuardState.setReturnPkg(this,
+                        GameWatcher.foreground(this) == null ? ""
+                                : GameWatcher.foreground(this).pkg);
                 if (!QuizOverlay.show(this)) {
                     // 2.3.2：把失败原因留下来，家长在自检页能看到「为什么没弹」。
                     String why = QuizOverlay.lastError();

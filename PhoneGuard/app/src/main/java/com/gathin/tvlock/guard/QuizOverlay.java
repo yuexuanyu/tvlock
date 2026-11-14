@@ -246,6 +246,7 @@ public final class QuizOverlay {
             bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
                 GuardState.releaseRound(app);
                 hide();
+                GuardState.backToPreviousApp(app);
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
             box.addView(bypass, matchWrap());
