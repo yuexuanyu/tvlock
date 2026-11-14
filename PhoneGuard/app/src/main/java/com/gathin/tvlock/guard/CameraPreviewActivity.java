@@ -76,11 +76,32 @@ public class CameraPreviewActivity extends Activity implements PostureMonitor.Pr
 
         PostureMonitor m = PostureMonitor.current();
         if (m == null) {
-            verdictView.setText("摄像头提醒未运行\n请先在配置里打开「启用摄像头提醒」");
+            verdictView.setText("摄像头服务没在跑\n请到「配置 → 启用摄像头提醒」关掉再打开一次");
+            hintView.setText("如果开关已开但仍显示这句，说明服务启动失败；\n"
+                    + "请到「我的 → 崩溃日志」看具体原因。");
             return;
         }
         m.setPreview(this);
         verdictView.setText(m.lastVerdict().isEmpty() ? "等待第一帧…" : m.lastVerdict());
+        startDiagTick();
+    }
+
+    /** 2.4.3：每秒把「取帧链路状态」刷到 hint，黑屏时也能看出卡在哪一步。 */
+    private void startDiagTick() {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) {
+                    return;
+                }
+                PostureMonitor m = PostureMonitor.current();
+                if (m != null) {
+                    hintView.setText(m.diagnose()
+                            + "\n每秒 1 帧 · 画面只在本机处理，不保存不上传");
+                }
+                ui.postDelayed(this, 1000L);
+            }
+        });
     }
 
     @Override

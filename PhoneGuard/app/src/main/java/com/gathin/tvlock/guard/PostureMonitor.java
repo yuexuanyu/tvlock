@@ -107,9 +107,32 @@ public final class PostureMonitor implements LifecycleOwner {
     private volatile boolean poseOk = true;
     /** 当前运行中的实例（预览页要拿它挂回调）。null = 没在跑。 */
     private static volatile PostureMonitor CURRENT;
+    /** 预览诊断：黑屏时告诉家长卡在哪一步。 */
+    private volatile String diag = "未启动";
+    /** 最近一次成功取帧的墙钟时刻；0 = 一帧都没取到。 */
+    private volatile long lastFrameWall = 0L;
 
     public static PostureMonitor current() {
         return CURRENT;
+    }
+
+    /**
+     * 给预览页的诊断串：说清「黑屏」到底是哪一步没走通。
+     * 返回值直接显示在预览页，不再让家长对着一片黑猜。
+     */
+    public String diagnose() {
+        long age = lastFrameWall == 0L ? -1L
+                : System.currentTimeMillis() - lastFrameWall;
+        if (analysis == null) {
+            return diag + "｜取帧未启动（" + diag + "）";
+        }
+        if (age < 0L) {
+            return diag + "｜相机已绑定但一帧都没收到（检查相机权限/是否被别的应用占用）";
+        }
+        if (age > 10_000L) {
+            return diag + "｜已 " + (age / 1000L) + " 秒没有新帧（可能被系统暂停）";
+        }
+        return diag + "｜取帧正常（" + (age / 1000L) + " 秒前）";
     }
     /** 预览用的缩略图（由 onFrame 生成，onPose 消费）。 */
     private volatile Bitmap lastThumb;
@@ -203,7 +226,10 @@ public final class PostureMonitor implements LifecycleOwner {
 
     /** 家长打开开关时调用。幂等。任何一步失败都只降级，绝不把整个进程带崩。 */
     public void start() {
+        CURRENT = this;          // 2.4.3：任何失败路径下预览页都能查到状态
+        diag = "正在启动";
         if (pose != null) {
+            diag = "已运行";
             return;
         }
         // 只加载模型，失败就整体放弃（没有模型就没有判读，剩余逻辑无意义）
@@ -239,8 +265,9 @@ public final class PostureMonitor implements LifecycleOwner {
             Log.w(TAG, "姿态模型不可用，尝试下载", t);
             AppCrash.recordHandled(app, "PostureMonitor 模型加载", t);
             ModelAsset.startDownload(app);
+            diag = "模型加载失败（已尝试后台下载）";
             GuardState.setQuizFailReason(app,
-                    "距离与姿势提醒正在下载模型，稍后重新打开开关即可");
+                    "距离与姿势提醒：模型加载失败，请重开开关或重装 App");
             return;
         }
         sensors = (SensorManager) app.getSystemService(Context.SENSOR_SERVICE);
@@ -255,6 +282,7 @@ public final class PostureMonitor implements LifecycleOwner {
             startAccel();
         }
         CURRENT = this;
+        diag = "已运行（相机绑定中）";
         Log.i(TAG, "距离与姿势提醒已启动");
     }
 
@@ -323,8 +351,11 @@ public final class PostureMonitor implements LifecycleOwner {
                 provider.unbindAll();
                 provider.bindToLifecycle(PostureMonitor.this,
                         CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
+                diag = "已运行（相机已绑定）";
                 Log.i(TAG, "前置相机已绑定");
             } catch (Throwable t) {
+                diag = "相机绑定失败：" + (t.getMessage() == null
+                        ? t.getClass().getSimpleName() : t.getMessage());
                 Log.w(TAG, "相机绑定失败（可能没有权限或没有前置摄像头）", t);
                 analysis = null;
             }
@@ -343,6 +374,7 @@ public final class PostureMonitor implements LifecycleOwner {
         if (provider != null) {
             try {
                 provider.unbindAll();
+                diag = "已暂停（熄屏）";
             } catch (Throwable ignored) {
             }
             provider = null;
@@ -356,15 +388,43 @@ public final class PostureMonitor implements LifecycleOwner {
                 return;
             }
             lastFrameAt = now;
+            lastFrameWall = now;
             busy.set(true);
             Bitmap bmp = proxy.toBitmap();
-            // 预览：这里的原图最方便做缩略图（MPImage 取不回 Bitmap）
-            if (preview != null && bmp != null) {
+            // 2.4.3 修「预览全黑」：帧必须**在取帧处直接送出去**，
+            // 不能等 onPose（MediaPipe 异步回调）——没检测到人时 onPose 会直接
+            // return，预览页就一帧都收不到，ImageView 一直空着，看着就是全黑。
+            PreviewSink pvNow = preview;
+            if (pvNow != null && bmp != null) {
                 try {
+                    // 亮度自检：CameraX 的 RGBA_8888 + toBitmap() 在部分 MTK/展锐机型
+                    // 会返回一张全黑 Bitmap。这里抽样算均值，太黑就明确告诉用户
+                    // 「相机给了黑帧」，而不是让他以为预览坏了。
+                    int bw = bmp.getWidth(), bh = bmp.getHeight();
+                    int step = Math.max(1, Math.min(bw, bh) / 16);
+                    long lum = 0;
+                    int samples = 0;
+                    for (int yy = 0; yy < bh; yy += step) {
+                        for (int xx = 0; xx < bw; xx += step) {
+                            int c = bmp.getPixel(xx, yy);
+                            lum += ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF);
+                            samples++;
+                        }
+                    }
+                    int avg = samples == 0 ? 0 : (int) (lum / (samples * 3));
+                    if (avg < 8) {
+                        diag = "相机返回黑帧（亮度 " + avg + "）";
+                    }
                     int w = 360;
                     int h = Math.max(1, bmp.getHeight() * w / Math.max(1, bmp.getWidth()));
-                    lastThumb = Bitmap.createScaledBitmap(bmp, w, h, true);
-                } catch (Throwable ignored) {
+                    Bitmap thumb = Bitmap.createScaledBitmap(bmp, w, h, true);
+                    lastThumb = thumb;
+                    // 结论先沿用上一次的；模型出结果后 onPose 会再单独刷新文字
+                    pvNow.onFrame(thumb,
+                            lastVerdict.isEmpty() ? "正在检测…" : lastVerdict,
+                            poseOk);
+                } catch (Throwable t) {
+                    Log.w(TAG, "预览帧失败", t);
                 }
             }
             long ts = Math.max(now, lastTimestamp + 1);
@@ -383,13 +443,20 @@ public final class PostureMonitor implements LifecycleOwner {
 
     private void onPose(PoseLandmarkerResult result, MPImage image) {
         try {
-            if (result == null || result.landmarks().isEmpty()) {
+            if (result == null || result.landmarks().isEmpty()
+                    || result.landmarks().get(0) == null
+                    || result.landmarks().get(0).size() < 25) {
+                // 2.4.3：没人入镜时不能静默返回，否则预览永远显示上一句、
+                // 家长以为程序死了。明确告诉用户「没检测到人，把脸对准前摄」。
+                lastVerdict = "没检测到人，把脸对准前置摄像头";
+                poseOk = false;
+                PreviewSink pv0 = preview;
+                if (pv0 != null && lastThumb != null) {
+                    pv0.onFrame(lastThumb, lastVerdict, false);
+                }
                 return;
             }
             List<NormalizedLandmark> lm = result.landmarks().get(0);
-            if (lm == null || lm.size() < 25) {
-                return;
-            }
             long now = System.currentTimeMillis();
             String violation = null;      // 本次帧判定出的违规原因（null = 正常）
 
@@ -470,7 +537,7 @@ public final class PostureMonitor implements LifecycleOwner {
                 PostureBlockOverlay.hide();
             }
 
-            // 预览：把缩略图送出去（每帧一次；只有预览页打开时 preview 非空）
+            // 预览：帧已经在 onFrame 里送过了，这里只刷新判读文字
             PreviewSink pv = preview;
             if (pv != null && lastThumb != null) {
                 try {

@@ -67,7 +67,7 @@ awk '/public static boolean camOn/,/^    }/' "$G/GuardState.java" | grep -q 'fal
 has "$B" "tasks-vision" && ok "依赖 MediaPipe tasks-vision" || no "缺 tasks-vision"
 has "$B" "camera-lifecycle" && ok "依赖 CameraX" || no "缺 CameraX"
 # 20 版本号
-awk '/versionName/' "$B" | grep -qE "2\.3\.[0-9]+" && ok "版本 2.3.x" || no "版本号异常"
+awk '/versionName/' "$B" | grep -qE "2\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
 
 echo "── 2.3.1 常驻通知显示剩余时长 ──"
 has "$G/GuardService.java" "private String notiText()" && ok "有 notiText 动态正文" || no "缺动态正文"
@@ -90,7 +90,7 @@ has "$G/Updater.java" 'c.setRequestProperty("Range"' && ok "OTA 断点续传" ||
 has "$G/Updater.java" "setReadTimeout(30_000)" && ok "OTA 读超时 30s（有进展即续传）" || no "OTA 超时没调"
 has "$G/Updater.java" "setProgress(100, pct, false)" && ok "OTA 进度进通知栏" || no "OTA 无进度"
 has "$G/Updater.java" 'return "签名不一致' && ok "校验失败分项上报" || no "校验失败仍笼统"
-awk '/versionName/' "$B" | grep -qE "2\.3\.[0-9]+" && ok "版本 2.3.x" || no "版本号异常"
+awk '/versionName/' "$B" | grep -qE "2\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
 
 echo "── 2.3.3 崩溃上报 / 四栏 / 通知 / 假死自愈 ──"
 has "$G/AppCrash.java" "void install(Context ctx)" && ok "崩溃处理器可安装" || no "缺 AppCrash.install"
@@ -212,6 +212,13 @@ has "$G/PinGate.java" "dlgRef\[0\].dismiss()" && ok "返回能关掉口令卡" |
 has "$G/MainActivityGate.java" "isParentUiReallyVisible" && ok "家长界面用生命周期判定" || no "仍靠 UsageStats 猜前台"
 has "$G/GuardService.java" "MainActivityGate.isParentUiReallyVisible" && ok "弹题不再被 selfInForeground 静默吞掉" || no "看视频不弹题根因未修"
 has "$G/GuardService.java" "noteSkip" && ok "每条跳过路径留可查原因" || no "仍有静默拦截"
+
+echo "── 2.4.3 预览黑屏修复 ──"
+has "$G/PostureMonitor.java" "pvNow.onFrame(thumb" && ok "预览帧在取帧处直送（不等模型）" || no "预览仍依赖 onPose"
+has "$G/PostureMonitor.java" "没检测到人，把脸对准前置摄像头" && ok "无人入镜给出明确反馈" || no "无人时静默返回"
+has "$G/PostureMonitor.java" "public String diagnose()" && ok "取帧链路诊断接口" || no "黑屏无诊断"
+has "$G/PostureMonitor.java" "相机返回黑帧" && ok "黑帧亮度自检" || no "缺黑帧检测"
+has "$G/CameraPreviewActivity.java" "startDiagTick" && ok "预览页每秒显示诊断" || no "预览页仍是纯黑无提示"
 
 echo
 echo "通过 $pass / 失败 $fail"
