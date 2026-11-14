@@ -231,11 +231,11 @@ grep -q "IMPORTANCE_HIGH" "$G/GuardService.java" && ok "提醒渠道 HIGH（会�
 has "$G/GuardService.java" "setFullScreenIntent" && ok "到点全屏顶起答题页" || no "仍需下拉通知栏"
 
 echo "── 2.4.5 分块并发下载（单连接限速突破）──"
-has "$G/Updater.java" "PARTS = 8" && ok "8 路并发" || no "仍是单连接"
+has "$G/Updater.java" "PARTS = 8" && ok "8 路并发 worker" || no "仍是单连接"
 has "$G/Updater.java" "headLength" && ok "先取总长再分段" || no "缺总长探测"
-has "$G/Updater.java" "fetchPart" && ok "每段独立 Range 连接" || no "未分段"
+has "$G/Updater.java" "fetchPiece" && ok "小块池 + 独立 Range 连接" || no "未分块"
 has "$G/Updater.java" "partialBytes" && ok "按分段字节判断进展" || no "重试会误判零进展"
-has "$G/Updater.java" "update.apk.part" && ok "分段落盘可断点续传" || no "分段不落盘"
+has "$G/Updater.java" "update.apk.piece" && ok "小块落盘可断点续传" || no "小块不落盘"
 has "$G/Updater.java" "boolean ready = fetchOnce" && ok "外层按返回值决定是否重试" || no "分段失败会被误判成功"
 grep -q "旧分段清理\|旧版残留\|分段反复下载失败" "$G/Updater.java" && ok "换版本清理旧分段" || no "旧分段会串版本"
 
@@ -247,6 +247,11 @@ has "$G/GuardService.java" 'putExtra("force_rest", true)' && ok "休息通知带
 has "$G/PostureMonitor.java" "public boolean started()" && ok "服务能判定监控是否真启动" || no "失败仍显示开着"
 has "$G/CameraGuardService.java" "monitor.started()" && ok "启动失败自动关开关并留原因" || no "假开启状态"
 has "$G/PostureMonitor.java" "cam-crash-upload" && ok "相机失败即时上报栈" || no "要等 30 秒轮询"
+
+echo "── 2.4.7 慢链路自适应 ──"
+has "$G/Updater.java" "PIECE = 64L" && ok "小块 64KB（慢速期不被大段拖死）" || no "仍是大段"
+has "$G/Updater.java" "next.getAndIncrement" && ok "worker 抢占小块池" || no "固定分配"
+has "$G/Updater.java" "long lastSize = partialBytes(act)" && ok "进展按小块字节判定" || no "会误判零进展"
 
 echo
 echo "通过 $pass / 失败 $fail"

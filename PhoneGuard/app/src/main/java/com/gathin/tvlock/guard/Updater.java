@@ -213,9 +213,10 @@ public final class Updater {
                     android.util.Log.w("OTA", "旧包删不掉，忽略");
                 }
                 // 2.4.5：换版本必须清掉旧分段，否则会被当成新版续传用
-                for (int i = 0; i < PARTS; i++) {
-                    File p = new File(act.getCacheDir(), "update.apk.part" + i);
-                    if (p.exists()) {
+                File[] old = act.getCacheDir().listFiles(
+                        (d, name) -> name.startsWith("update.apk.piece"));
+                if (old != null) {
+                    for (File p : old) {
                         //noinspection ResultOfMethodCallIgnored
                         p.delete();
                     }
@@ -230,7 +231,8 @@ public final class Updater {
             //   · 每次重连都把「已下载多少」报出来，用户知道没卡死。
             String lastErr = null;
             long lastProgressAt = System.currentTimeMillis();
-            long lastSize = out.exists() ? out.length() : 0L;
+            // 合并前 update.apk 是 0，必须按已下载的小块字节数判断进展
+            long lastSize = partialBytes(act);
             int attempt = 0;
             while (true) {
                 try {
@@ -260,7 +262,7 @@ public final class Updater {
                     continue;
                 } catch (Exception e) {
                     lastErr = e.getClass().getSimpleName() + ": " + e.getMessage();
-                    long size = out.exists() ? out.length() : 0L;
+                    long size = partialBytes(act);
                     android.util.Log.w("OTA", "attempt " + attempt + " 断开，已下 " + size, e);
                     if (size > lastSize) {
                         // 有进展：重置放弃计时，继续续传
@@ -298,17 +300,25 @@ public final class Updater {
         }, "ota-download").start();
     }
 
-    /** 并发分块数：实测服务端单连接限速约 10~13KB/s，8 并发合计约 90KB/s。 */
+    /** 并发 worker 数：实测单连接 10~13KB/s，8 并发合计约 90KB/s。 */
     private static final int PARTS = 8;
+    /**
+     * 2.4.7：小块大小 256KB。
+     * 之前切 8 大段（每段约 2.9MB），只要有一段撞上「单连接退化到 0.9KB/s」
+     * 的慢速期，整包就被它拖死，重试还是同一条慢连接。
+     * 现在切成 ~90 个小块，8 个 worker 从队列里抢：慢块自然被其他 worker
+     * 的完成进度盖过去，不会阻塞全局；超时直接弃掉换连接重取。
+     */
+    private static final long PIECE = 64L * 1024L;
 
     /** 已下载的分段字节总数（合并前 update.apk 还是 0，靠它判断进展）。 */
     private static long partialBytes(Activity act) {
         long n = 0L;
         File dir = act.getCacheDir();
-        for (int i = 0; i < PARTS; i++) {
-            File part = new File(dir, "update.apk.part" + i);
-            if (part.exists()) {
-                n += part.length();
+        File[] fs = dir.listFiles((d, name) -> name.startsWith("update.apk.piece"));
+        if (fs != null) {
+            for (File f : fs) {
+                n += f.length();
             }
         }
         return n;
@@ -335,44 +345,55 @@ public final class Updater {
             return fetchSingle(act, url, out, attempt);
         }
         File dir = out.getParentFile();
-        long chunk = (total + PARTS - 1) / PARTS;
+        int pieces = (int) ((total + PIECE - 1) / PIECE);
+        java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger(0);
         java.util.concurrent.ExecutorService pool =
                 java.util.concurrent.Executors.newFixedThreadPool(PARTS);
-        java.util.List<java.util.concurrent.Future<Boolean>> futures = new java.util.ArrayList<>();
         final long[] doneBytes = {0L};
         final long t0 = System.currentTimeMillis();
-
-        for (int i = 0; i < PARTS; i++) {
-            final int idx = i;
-            final long from = i * chunk;
-            final long to = Math.min(total, from + chunk) - 1;
-            if (from > to) {
-                futures.add(java.util.concurrent.CompletableFuture.completedFuture(true));
-                continue;
-            }
-            futures.add(pool.submit(() -> fetchPart(act, url, dir, idx, from, to,
-                    total, doneBytes, t0)));
-        }
-        boolean allOk = true;
-        for (java.util.concurrent.Future<Boolean> f : futures) {
-            try {
-                if (!Boolean.TRUE.equals(f.get())) {
-                    allOk = false;
+        java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        for (int w = 0; w < PARTS; w++) {
+            futures.add(pool.submit(() -> {
+                while (true) {
+                    int idx = next.getAndIncrement();
+                    if (idx >= pieces) {
+                        return;
+                    }
+                    long from = (long) idx * PIECE;
+                    long to = Math.min(total, from + PIECE) - 1;
+                    fetchPiece(act, url, dir, idx, from, to,
+                            total, doneBytes, t0);
                 }
-            } catch (Exception e) {
-                allOk = false;
+            }));
+        }
+        for (java.util.concurrent.Future<?> f : futures) {
+            try {
+                f.get();
+            } catch (Exception ignored) {
             }
         }
         pool.shutdownNow();
+
+        // 检查是否全部块齐全
+        boolean allOk = true;
+        for (int i = 0; i < pieces; i++) {
+            long from = (long) i * PIECE;
+            long need = Math.min(PIECE, total - from);
+            File pc = new File(dir, "update.apk.piece" + i);
+            if (!pc.exists() || pc.length() != need) {
+                allOk = false;
+            }
+        }
         if (!allOk) {
-            notifyProgress(act, "部分分段下载失败，正在重试", -1);
+            notifyProgress(act, "部分小块失败，正在续传", -1);
             return false;
         }
         // 合并分段 → update.apk
         try (FileOutputStream fo = new FileOutputStream(out, false)) {
             byte[] buf = new byte[65536];
-            for (int i = 0; i < PARTS; i++) {
-                File part = new File(dir, "update.apk.part" + i);
+            int pc = (int) ((total + PIECE - 1) / PIECE);
+            for (int i = 0; i < pc; i++) {
+                File part = new File(dir, "update.apk.piece" + i);
                 if (!part.exists()) {
                     continue;
                 }
@@ -408,22 +429,25 @@ public final class Updater {
     }
 
     /** 下一段。已有完整分段直接跳过，失败最多重试 4 次。 */
-    private static boolean fetchPart(Activity act, String url, File dir, int idx,
+    private static boolean fetchPiece(Activity act, String url, File dir, int idx,
                                      long from, long to, long total,
                                      long[] doneBytes, long t0) {
         long need = to - from + 1;
-        File part = new File(dir, "update.apk.part" + idx);
+        File part = new File(dir, "update.apk.piece" + idx);
         if (part.exists() && part.length() == need) {
             synchronized (doneBytes) {
                 doneBytes[0] += need;
             }
             return true;
         }
-        for (int retry = 0; retry < 4; retry++) {
+        for (int retry = 0; retry < 3; retry++) {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(url).openConnection();
                 c.setConnectTimeout(20000);
+                // 30 秒读超时；配合 64KB 小块，正常速度 2~6 秒就能下完。
+                // 极端退化期（实测 0.9KB/s）单块会超时，但由外层「有进展即续传」
+                // 循环接管：已完成的块保留，只重取未完成的块，不会拖死整包。
                 c.setReadTimeout(30_000);
                 c.setRequestProperty("Range", "bytes=" + from + "-" + to);
                 int code = c.getResponseCode();
@@ -444,7 +468,7 @@ public final class Updater {
                         }
                         long nowMs = System.currentTimeMillis();
                         // 由其中一个分段负责刷通知，避免 8 条连接互相覆盖
-                        if (idx == 0 && nowMs - lastPartNotify > 1500L) {
+                        if (nowMs - lastPartNotify > 1500L) {
                             lastPartNotify = nowMs;
                             long d;
                             synchronized (doneBytes) {
