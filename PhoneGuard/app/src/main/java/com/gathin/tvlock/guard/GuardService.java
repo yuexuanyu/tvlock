@@ -377,11 +377,19 @@ public class GuardService extends Service {
                 }
                 GameWatcher.Info cur = GameWatcher.foreground(this);
                 GuardState.setReturnPkg(this, cur == null ? "" : cur.pkg);
-                if (!QuizOverlay.show(this)) {
+                boolean shown = QuizOverlay.show(this);
+                if (!shown || isLandscapeFullscreen()) {
+                    // 2.4.6：横屏全屏视频下悬浮窗会被视频 Surface 盖住或不显示
+                    // （用户实测「横屏播放视频不弹答题/休息」）。
+                    // 独立 Activity 能盖在任何全屏播放器之上，是这条场景的可靠兜底。
+                    // 浮层已显示时先收掉，避免两层叠在一起。
+                    if (shown) {
+                        QuizOverlay.hide();
+                    }
                     String why = QuizOverlay.lastError();
                     GuardState.setQuizFailReason(this,
-                            why.isEmpty() ? "答题页没弹出来（悬浮窗权限被回收？）" : why);
-                    notifyQuiz();
+                            (why.isEmpty() ? "" : why + "；") + "横屏全屏，改用独立答题页");
+                    launchQuizActivity();
                 } else {
                     GuardState.setQuizFailReason(this, "");
                 }
@@ -391,7 +399,12 @@ public class GuardService extends Service {
         // 到点强制休息
         long restLeft = GuardState.restLeftMs(this);
         if (restLeft == 0L) {
-            if (!RestOverlay.show(this)) {
+            boolean shown = RestOverlay.show(this);
+            if (!shown || isLandscapeFullscreen()) {
+                // 2.4.6：与答题页同理，横屏全屏视频下浮层不可靠，改用通知+兜底
+                if (shown) {
+                    RestOverlay.hide();
+                }
                 notifyRest();
             }
         }
@@ -410,6 +423,34 @@ public class GuardService extends Service {
         lastSkipReason = reason;
         GuardState.setQuizFailReason(this, "未弹题原因：" + reason);
         Log.i("Guard", "skip: " + reason);
+    }
+
+    /** 当前是否横屏（全屏视频几乎都是横屏）。 */
+    private boolean isLandscapeFullscreen() {
+        try {
+            android.view.Display d = ((android.view.WindowManager)
+                    getSystemService(WINDOW_SERVICE)).getDefaultDisplay();
+            android.graphics.Point p = new android.graphics.Point();
+            d.getRealSize(p);
+            return p.x > p.y;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 直接拉起独立答题页（横屏全屏视频下唯一可靠的盖屏方式）。 */
+    private void launchQuizActivity() {
+        try {
+            Intent i = new Intent(this, QuizActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(i);
+            Log.i("Guard", "横屏全屏：拉起独立答题 Activity");
+        } catch (Throwable t) {
+            Log.w("Guard", "拉起答题 Activity 失败", t);
+            notifyQuiz();     // 最后兜底：至少留一条通知
+        }
     }
 
     private void notifyQuiz() {
@@ -453,7 +494,14 @@ public class GuardService extends Service {
     }
 
     private void notifyRest() {
-        post(NOTI_ID + 2, "休息一下", "连续用得有点久了", null);
+        // 2.4.6：休息页没有独立 Activity，横屏全屏视频下浮层可能被盖住。
+        // 给通知配一个「点开就强制休息」的意图，配合 setFullScreenIntent 顶到前台。
+        Intent i = new Intent(this, QuizActivity.class)
+                .putExtra("force_rest", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 4, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        post(NOTI_ID + 2, "该休息眼睛了", "点开休息一下，按家长设的时长倒计时", pi);
     }
 
     private void post(int id, String title, String text, PendingIntent pi) {

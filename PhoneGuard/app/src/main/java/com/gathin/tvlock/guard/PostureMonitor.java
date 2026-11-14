@@ -74,6 +74,11 @@ public final class PostureMonitor implements LifecycleOwner {
         return lastVerdict;
     }
 
+    /** 模型是否就绪、是否真的进入了可工作状态（供服务判断是否该自动关开关）。 */
+    public boolean started() {
+        return pose != null;
+    }
+
     /** 提醒回调：key 用于冷却去重，text 是给孩子看的一句话。 */
     public interface Nudge {
         void onNudge(@NonNull String key, @NonNull String text);
@@ -371,6 +376,18 @@ public final class PostureMonitor implements LifecycleOwner {
             Log.w(TAG, "相机绑定失败", t);
             AppCrash.recordHandled(app, "bindCamera 失败: " + msg, t);
             GuardState.setQuizFailReason(app, "相机绑定失败：" + msg);
+            // 2.4.6：不等 30 秒轮询，立刻尝试上报一次，方便远程取完整栈
+            try {
+                if (ConfigSync.loggedIn(app)) {
+                    new Thread(() -> {
+                        try {
+                            RemoteSync.poll(app);
+                        } catch (Throwable ignored) {
+                        }
+                    }, "cam-crash-upload").start();
+                }
+            } catch (Throwable ignored) {
+            }
             analysis = null;
             // 有限重试：相机偶尔被别的应用占用，1.5 秒后再试（最多 3 次）
             if (bindRetry < 3 && CURRENT == this) {

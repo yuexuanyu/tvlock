@@ -73,6 +73,17 @@ public final class CameraGuardService extends Service implements PostureMonitor.
         try {
             monitor = new PostureMonitor(this, this);
             monitor.start();
+            // 2.4.6：start() 内部失败时会 return（不抛异常），服务却还挂着、
+            // 开关还是 on，家长看到的就是「开着但没画面」。这里显式判定。
+            if (!monitor.started()) {
+                String d = monitor.diagnose();
+                Log.w(TAG, "监控未真正启动：" + d);
+                GuardState.setCamOn(this, false);
+                GuardState.setQuizFailReason(this, "摄像头提醒未启动：" + d);
+                AppCrash.recordHandled(this, "PostureMonitor.start 未就绪", null);
+                stopSelf();
+                return;
+            }
         } catch (Throwable t) {
             // 模型/相机初始化失败：记证据 + 关掉开关，避免家长以为「开着」但实际没生效
             Log.w(TAG, "摄像头提醒启动失败", t);

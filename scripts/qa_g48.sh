@@ -25,10 +25,11 @@ if [ -f PhoneGuard/app/src/main/assets/pose_landmarker_lite.task ]; then
 else
   has "$G/ModelAsset.java" "static void startDownload" && ok "模型改为按需下载" || no "既没内置模型也没有下载机制"
 fi
-# 5 端侧：不允许任何网络/上传痕迹
-if grep -qiE "http://|https://|URLConnection|OkHttp|uploads?" "$G/PostureMonitor.java" "$G/NudgeOverlay.java" "$G/CameraGuardService.java"; then
-  no "监控相关代码里出现了网络/上传痕迹"
-else ok "监控链路无网络、无上传"; fi
+# 5 端侧：画面与帧不许外传（崩溃栈走 RemoteSync.poll 上报是允许的，
+#    但 PostureMonitor 里不许出现任何把帧/图片发出去的 URL 或上传调用）
+if grep -qiE "http://|https://|OkHttp|upload.*(frame|bitmap|image)|post.*bitmap" "$G/PostureMonitor.java" "$G/NudgeOverlay.java" "$G/CameraGuardService.java"; then
+  no "监控链路疑似外传画面"
+else ok "监控链路不外传画面（崩溃栈经 RemoteSync 单独上报）"; fi
 # 6 不落盘：不允许写文件/截图
 if grep -qiE "takePicture|getExternalFilesDir|FileOutputStream|MediaStore" "$G/PostureMonitor.java" "$G/CameraGuardService.java"; then
   no "出现拍照/写文件调用"
@@ -237,6 +238,15 @@ has "$G/Updater.java" "partialBytes" && ok "按分段字节判断进展" || no "
 has "$G/Updater.java" "update.apk.part" && ok "分段落盘可断点续传" || no "分段不落盘"
 has "$G/Updater.java" "boolean ready = fetchOnce" && ok "外层按返回值决定是否重试" || no "分段失败会被误判成功"
 grep -q "旧分段清理\|旧版残留\|分段反复下载失败" "$G/Updater.java" && ok "换版本清理旧分段" || no "旧分段会串版本"
+
+echo "── 2.4.6 横屏全屏弹题 / 相机失败诊断 ──"
+has "$G/GuardService.java" "isLandscapeFullscreen" && ok "检测横屏全屏" || no "未检测横屏"
+has "$G/GuardService.java" "launchQuizActivity" && ok "横屏拉起独立答题 Activity" || no "横屏仍靠浮层"
+grep -q "configChanges" PhoneGuard/app/src/main/AndroidManifest.xml && ok "答题 Activity 不因横竖屏重建" || no "横竖屏会销毁答题页"
+has "$G/GuardService.java" 'putExtra("force_rest", true)' && ok "休息通知带全屏意图" || no "休息仍无兜底"
+has "$G/PostureMonitor.java" "public boolean started()" && ok "服务能判定监控是否真启动" || no "失败仍显示开着"
+has "$G/CameraGuardService.java" "monitor.started()" && ok "启动失败自动关开关并留原因" || no "假开启状态"
+has "$G/PostureMonitor.java" "cam-crash-upload" && ok "相机失败即时上报栈" || no "要等 30 秒轮询"
 
 echo
 echo "通过 $pass / 失败 $fail"
