@@ -154,6 +154,33 @@ has "$G/GuardState.java" "backToPreviousApp" && ok "放行后回原应用" || no
 has "$G/GuardService.java" "setReturnPkg" && ok "弹页前记住前台" || no "未记住前台"
 has "$G/MainActivity.java" "moveTaskToBack" && ok "首栏返回到后台" || no "首栏返回仍销毁"
 
+echo "── 2.3.7 四栏挂载 / 图标 ──"
+has "$G/MainActivity.java" "pageScroller" && ok "四栏各自持有 ScrollView" || no "仍靠 getParent 反推"
+has "$G/MainActivity.java" "removeView(sv)" && ok "切栏前摘除旧父（防 already has a parent）" || no "会因重复挂载崩溃"
+has "$G/MainActivity.java" "sv = makePage(tab)" && ok "缺页时兜底重建" || no "缺页会 NPE"
+[ -f PhoneGuard/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ] && ok "图标已生成" || no "缺图标资源"
+grep -q 'android:icon="@mipmap/ic_launcher"' PhoneGuard/app/src/main/AndroidManifest.xml && ok "manifest 声明图标" || no "manifest 未声明图标"
+# 每栏控件数必须 > 0（证明不是空页/不是跳转）
+python3 - "$M" <<'PYEOF' && ok "四栏各有独立内容" || no "有栏目为空"
+import re, sys
+s = open(sys.argv[1]).read()
+i = s.index("    private void buildUi() {")
+m = re.search(r"\n    (?:/\*\*|private|public|@Override)", s[i+10:])
+body = s[i:i+10+(m.start() if m else len(s))]
+cur = "TAB_DATA"; cnt = {}
+for line in body.split("\n"):
+    mm = re.search(r"page = TabBar\.(TAB_\w+);", line)
+    if mm:
+        cur = mm.group(1); continue
+    if "box().addView" in line:
+        cnt[cur] = cnt.get(cur, 0) + 1
+for k in ("TAB_DATA", "TAB_CONFIG", "TAB_APP", "TAB_DIAG"):
+    if cnt.get(k, 0) < 3:
+        print("EMPTY", k, cnt)
+        sys.exit(1)
+sys.exit(0)
+PYEOF
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

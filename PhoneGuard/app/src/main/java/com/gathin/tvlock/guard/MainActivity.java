@@ -390,6 +390,8 @@ public class MainActivity extends Activity {
     private int page = TabBar.TAB_DATA;
     /** 四栏的内容容器。 */
     private final LinearLayout[] pageBox = new LinearLayout[4];
+    /** 四栏各自的 ScrollView（切栏时直接挂这个，避免靠 getParent 反推结构）。 */
+    private final ScrollView[] pageScroller = new ScrollView[4];
 
     /** 当前栏的内容容器。 */
     private LinearLayout box() {
@@ -408,20 +410,17 @@ public class MainActivity extends Activity {
         sv.addView(box, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         pageBox[tab] = box;
+        pageScroller[tab] = sv;
         return sv;
     }
 
     private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Ui.BG);
         page = TabBar.TAB_DATA;
         // 四个栏目各自一个可滚动页；下面所有 box().addView(...) 会被
         // rootForPage() 转发到当前 page 对应的容器。
         for (int i = 0; i < 4; i++) {
             makePage(i);
         }
-        LinearLayout root = pageBox[TabBar.TAB_DATA];
-
         // ── 顶部状态卡（2.2.11）：产品化的第一屏 ──
         LinearLayout hero = Ui.card(this);
         hero.setBackground(Ui.round(Ui.CARD, 22, this));
@@ -890,16 +889,18 @@ public class MainActivity extends Activity {
         tabBar.bind((tab, container) -> {
             container.setVisibility(android.view.View.GONE);
             android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
-            android.view.View pageView = null;
-            if (pageBox[tab] != null && pageBox[tab].getParent() != null) {
-                pageView = (android.view.View) pageBox[tab].getParent().getParent();
+            ScrollView sv = pageScroller[tab];
+            if (sv == null) {
+                // 理论上不会发生；兜底也给一个能用的空页，绝不返回 null
+                sv = makePage(tab);
             }
-            if (pageView == null) {
-                android.widget.ScrollView sv = new android.widget.ScrollView(this);
-                sv.addView(pageBox[tab]);
-                pageView = sv;
+            // View 只能有一个父容器：切栏回来时要先从旧 holder 摘下来
+            if (sv.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) sv.getParent()).removeView(sv);
             }
-            holder.addView(pageView);
+            holder.addView(sv, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
             return holder;
         }, TabBar.TAB_DATA);
         setContentView(tabBar.view());
