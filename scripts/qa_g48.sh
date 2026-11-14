@@ -146,8 +146,8 @@ grep -q 'LABELS = {"数据", "配置", "我的", "诊断"}' "$G/TabBar.java" && 
 grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
 
 echo "── 2.3.6 锁定跟随配置 / 返回策略 ──"
-has "$G/GuardState.java" "Math.max(3, watchMinutes(ctx))" && ok "手机锁定下限 3 分钟（非 10）" || no "手机锁定仍是 10 分钟下限"
-grep -q "Math.max(3, watchMinutes)" KioskLauncher/app/src/main/java/com/gathin/tvhome/GateState.java && ok "电视锁定下限 3 分钟" || no "电视锁定未同步"
+has "$G/GuardState.java" "Math.max(1, watchMinutes(ctx))" && ok "手机锁定完全跟随配置（1 分钟生效）" || no "锁定没跟随配置"
+grep -q "Math.max(1, watchMinutes)" KioskLauncher/app/src/main/java/com/gathin/tvhome/GateState.java && ok "电视锁定完全跟随配置" || no "电视锁定未同步"
 has "$G/GuardState.java" "markLocalEdit" && ok "本地修改时间戳" || no "缺时间戳"
 has "$G/ConfigSync.java" "keepLocal" && ok "同步不覆盖本地新值" || no "同步会覆盖本地"
 has "$G/GuardState.java" "backToPreviousApp" && ok "放行后回原应用" || no "放行后露桌面"
@@ -203,6 +203,15 @@ has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "常态帧率 1.5s" 
 has "$G/PostureMonitor.java" "PREVIEW_GAP_MS = 1000L" && ok "预览帧率 1s" || no "预览帧率未设"
 has "$G/MainActivity.java" "revokeEntry" && ok "离开即失效（防免密进入）" || no "退出后仍免密"
 has "$G/PostureMonitor.java" "PostureBlockOverlay.show" && ok "违规即遮挡" || no "违规只提示"
+
+echo "── 2.4.2 口令 12 小时制 / 锁定页出口 / 不弹题根因 ──"
+has "$G/GuardState.java" "int h12 = h24 % 12" && ok "手机端接受 12 小时制口令" || no "手机端只认 24 小时制"
+grep -q "int h12 = h24 % 12" KioskLauncher/app/src/main/java/com/gathin/tvhome/GateState.java && ok "电视端接受 12 小时制口令" || no "电视端只认 24 小时制"
+has "$G/PinGate.java" 'back.setText("返回")' && ok "锁定页有返回出口" || no "输错后仍卡死"
+has "$G/PinGate.java" "dlgRef\[0\].dismiss()" && ok "返回能关掉口令卡" || no "返回关不掉"
+has "$G/MainActivityGate.java" "isParentUiReallyVisible" && ok "家长界面用生命周期判定" || no "仍靠 UsageStats 猜前台"
+has "$G/GuardService.java" "MainActivityGate.isParentUiReallyVisible" && ok "弹题不再被 selfInForeground 静默吞掉" || no "看视频不弹题根因未修"
+has "$G/GuardService.java" "noteSkip" && ok "每条跳过路径留可查原因" || no "仍有静默拦截"
 
 echo
 echo "通过 $pass / 失败 $fail"

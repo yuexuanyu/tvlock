@@ -1023,6 +1023,12 @@ public class MainActivity extends Activity {
         moveTaskToBack(true);
     }
 
+    @Override
+    protected void onPause() {
+        super.onPause();
+        MainActivityGate.onPause();
+    }
+
     /**
      * 2.3.8：兜底。个别 ROM（MIUI 省电模式、多窗口）不回调 onUserLeaveHint，
      * 但一定会走 onStop。这里再撤一次，宁可多验证一次也不能漏。
@@ -1037,6 +1043,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        MainActivityGate.onResume();
         // 2.3.3：有新版就在通知栏留一条（6 小时频控，同一版本只提醒一次）
         try {
             Updater.checkQuiet(this, "guard", BuildConfig.VERSION_CODE);

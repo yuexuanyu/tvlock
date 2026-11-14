@@ -850,16 +850,47 @@ public final class GateState {
     public String[] pinCandidates() {
         long base = TrustedClock.now();
         int n = PIN_TOLERANCE_DELTAS.length;
-        String[] out = new String[n * 2];
+        // 2.4.2：前 n 个仍是「前/当前/后」分钟的 24 小时制规范写法
+        // （datePin() 依赖 c[1]），其后依次追加去前导零写法、12 小时制写法。
+        java.util.List<String> extra = new java.util.ArrayList<>();
+        String[] out = new String[n * 2 + 64];   // 预留，最后按实际长度裁剪
         for (int i = 0; i < n; i++) {
             java.util.Calendar c = java.util.Calendar.getInstance();
             c.setTimeInMillis(base + PIN_TOLERANCE_DELTAS[i]);
-            String canonical = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
-                    c.get(java.util.Calendar.MINUTE));
+            int h24 = c.get(java.util.Calendar.HOUR_OF_DAY);
+            int m = c.get(java.util.Calendar.MINUTE);
+            String canonical = reverseSum(h24, m);
             out[i] = canonical;
             out[i + n] = relaxedPin(canonical);
+
+            // 用户反馈：手机状态栏显示「下午 3:20」，家长按 12 小时制算 3+20=23→32，
+            // 而 24 小时制是 15+20=35→53，算出来对不上，一次就锁。两种读法都认。
+            int h12 = h24 % 12;
+            String p12 = reverseSum(h12, m);
+            if (!p12.equals(canonical)) {
+                extra.add(p12);
+                extra.add(relaxedPin(p12));
+            }
+            if (h24 == 0 || h24 == 12) {
+                String p0 = reverseSum(12, m);
+                if (!p0.equals(canonical) && !p0.equals(p12)) {
+                    extra.add(p0);
+                    extra.add(relaxedPin(p0));
+                }
+            }
         }
-        return out;
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (int i = 0; i < n * 2; i++) {
+            if (out[i] != null && !all.contains(out[i])) {
+                all.add(out[i]);
+            }
+        }
+        for (String e : extra) {
+            if (e != null && !e.isEmpty() && !all.contains(e)) {
+                all.add(e);
+            }
+        }
+        return all.toArray(new String[0]);
     }
 
     /** 去掉前导零的写法（"05" → "5"）；全零串原样返回，避免出现空候选。 */
@@ -1174,10 +1205,10 @@ public final class GateState {
 
     /** 2.1.2：口令输错一次后锁定的分钟数（= 当前「看多少分钟答题」阈值）。 */
     public int pinLockMinutes() {
-        // 必须与 pinLockMs() 同一口径：下限 3 分钟。2.3.6 与手机端同步下调。
+        // 必须与 pinLockMs() 同一口径：下限 1 分钟（完全跟随配置）。2.3.6 与手机端同步下调。
         // 曾经这里是 max(1, watchMinutes)，屏上提示「输错会锁定 1 分钟」，
         // 而真实锁 10 分钟 —— 家长会以为等 1 分钟就能重试，提示与实际不一致。
-        return Math.max(3, watchMinutes);
+        return Math.max(1, watchMinutes);
     }
 
     /** 今天累计看了多少分钟（跨天自动归零）。 */
@@ -1473,10 +1504,10 @@ public final class GateState {
 
     /** 锁定多久 = 当前「每看多少分钟出题」的时长，最少 1 分钟。 */
     private long pinLockMs() {
-        // 2.3.6：锁定跟随当前观看阈值，下限 3 分钟（原来是 10 分钟硬下限）。
+        // 2.3.6：锁定跟随当前观看阈值，下限 1 分钟（完全跟随配置）（原来是 10 分钟硬下限）。
         // 家长反馈「改小了配置锁定还是 10 分钟」——10 分钟下限把人挡住了。
         // 3 分钟的理由：1 位数口令 10 种可能，1 分钟的锁挡不住穷举；3 分钟够。
-        return Math.max(3, watchMinutes) * 60_000L;
+        return Math.max(1, watchMinutes) * 60_000L;
     }
 
     public boolean pinLocked() {

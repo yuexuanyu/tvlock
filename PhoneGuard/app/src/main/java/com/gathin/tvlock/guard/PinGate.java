@@ -165,6 +165,9 @@ public final class PinGate {
         echo.setMinHeight(Ui.dp(ctx, 26));
         plate.addView(echo);
 
+        // Dialog 引用：让「返回」按钮能主动 dismiss（声明必须在使用之前）
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+
         // ── 状态行（正常时空白 / 输错 / 锁定倒计时） ──
         final TextView tip = new TextView(ctx);
         tip.setText("");
@@ -205,12 +208,34 @@ public final class PinGate {
             }
         }
 
-        // 2.4.1：**不再提供「取消」按钮**。
-        // 原因（真机）：口令卡会在 MainActivity.onCreate → enterGate → askPin() 阶段弹出，
-        // 那一刻 buildUi() 还没跑、Activity 还没有任何内容视图；一按取消 dismiss 掉，
-        // 只剩一个空白 Activity —— 家长看到的就是「直接白屏」。而且这张卡本来就不该
-        // 有「退出」出口：它是门禁，不是提示框。要离开只能输对，或按 Home 键。
+        // 2.4.2：给一个**始终可用**的「返回」出口。
+        // 用户反馈「家长口令打错了，会卡在一个固定页面，啥也干不了」——
+        // 旧版刻意不给取消按钮（怕白屏），但输错即锁后倒计时几分钟内整个界面
+        // 键盘全禁用、没有任何可点的东西，家长就像被卡死。
+        // 现在：返回 = 关掉这张卡 + 执行 onCancel（MainActivity 会回到中性占位页，
+        // 不是白屏）。锁定状态不因此解除，下次进来仍要等倒计时，安全口径不变。
+        TextView back = new TextView(ctx);
+        back.setText("返回");
+        back.setTextSize(13);
+        back.setTextColor(Ui.SUB);
+        back.setGravity(Gravity.CENTER);
+        back.setPadding(0, Ui.dp(ctx, 10), 0, Ui.dp(ctx, 4));
+        back.setClickable(true);
+        back.setFocusable(true);
+        back.setOnClickListener(v -> {
+            if (onCancel != null) {
+                try {
+                    onCancel.run();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (dlgRef[0] != null && dlgRef[0].isShowing()) {
+                dlgRef[0].dismiss();
+            }
+        });
+        box.addView(back);
 
+        // Dialog 引用：让「返回」按钮能主动 dismiss
         // ── 构建 Dialog（无标题栏，圆角卡片自带视觉） ──
         //
         // 2.4.0 关键修复：**一律用 Application 上下文 + 悬浮窗类型**，不再把口令卡挂成
@@ -227,12 +252,13 @@ public final class PinGate {
                                     android.R.style.Theme_Material_Light_Dialog_Alert));
         final AlertDialog dlg = builder
                 .setView(box)
-                .setCancelable(onCancel != null)
+                .setCancelable(true)
                 .create();
         // 窗口类型必须在 show() 之前设好，否则 show() 会因缺少 window token 抛 BadTokenException。
         if (overlay && dlg.getWindow() != null) {
             dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         }
+        dlgRef[0] = dlg;
         dlg.show();
         current = dlg;
         dlg.setOnDismissListener(d -> {

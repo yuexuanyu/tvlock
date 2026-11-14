@@ -248,6 +248,7 @@ public class GuardService extends Service {
         }
 
         if (GuardState.paused(this)) {
+            noteSkip("免打扰中");
             return;                       // 免打扰
         }
         if (pm != null && !pm.isInteractive()) {
@@ -266,6 +267,7 @@ public class GuardService extends Service {
             screenOffAt = 0L;
         }
         if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
+            noteSkip("答题/休息页正在显示");
             return;                       // 答题/休息中，不计时
         }
 
@@ -274,6 +276,8 @@ public class GuardService extends Service {
         GameWatcher.Info fgNow = GameWatcher.foreground(this);
         if (fgNow != null && !GameWatcher.isIgnorable(fgNow.pkg)
                 && GuardState.isExempt(this, fgNow.pkg)) {
+            // 2.4.2：豁免 App 也要留证词，否则家长看到「看视频不弹题」无从查起
+            noteSkip("前台是豁免应用 " + fgNow.pkg);
             return;
         }
 
@@ -295,6 +299,7 @@ public class GuardService extends Service {
             GuardState.setGameMs(this, now - GuardState.gameStartMs(this));
             if (!GuardState.gameControl(this)) {
                 GuardState.addUsedMs(this, delta);
+                noteSkip("游戏管控关闭，时长记着、退出后补题");
                 return;                   // 关模式：不拦，退出时结算欠题
             }
             // 开模式：继续往下走正常计时/弹题。服务没被冻时能中途拦下来；
@@ -354,18 +359,26 @@ public class GuardService extends Service {
                 if (inGame) {
                     forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
                 }
-                if (GameWatcher.selfInForeground(this)) {
-                    return;   // 家长正在 App 里改设置，别用自己的答题页挡住他
+                // 2.4.2 修「看视频经常不弹题」：
+                // 旧代码 selfInForeground() 直接 return，而它靠 queryEvents 的
+                // MOVE_TO_FOREGROUND 兜底 lastUsedPackage() 判断前台——视频 App
+                // 长时间停在前台没有新事件时，经常误判成「我们自己在前台」，
+                // 到点就静默跳过，家长看到的正是不弹题。
+                // 现在改成：只有在**确证**本 App 的 Activity 真的在前台（有可见窗口、
+                // 且不是靠 UsageStats 猜的）时才延后，其余一律弹。
+                if (MainActivityGate.isParentUiReallyVisible()) {
+                    Log.i("Guard", "家长界面在前台，本轮延后弹题");
+                    return;
                 }
-                GuardState.setReturnPkg(this,
-                        GameWatcher.foreground(this) == null ? ""
-                                : GameWatcher.foreground(this).pkg);
+                GameWatcher.Info cur = GameWatcher.foreground(this);
+                GuardState.setReturnPkg(this, cur == null ? "" : cur.pkg);
                 if (!QuizOverlay.show(this)) {
-                    // 2.3.2：把失败原因留下来，家长在自检页能看到「为什么没弹」。
                     String why = QuizOverlay.lastError();
                     GuardState.setQuizFailReason(this,
-                            why.isEmpty() ? "答题页没弹出来（原因未知，多半是悬浮窗权限被系统回收）" : why);
+                            why.isEmpty() ? "答题页没弹出来（悬浮窗权限被回收？）" : why);
                     notifyQuiz();
+                } else {
+                    GuardState.setQuizFailReason(this, "");
                 }
             }
             return;
@@ -377,6 +390,21 @@ public class GuardService extends Service {
                 notifyRest();
             }
         }
+    }
+
+    /**
+     * 2.4.2：把「这一轮为什么不弹题」记下来，家长在自检页能直接看到。
+     * 只在原因变化时落盘，避免每 5 秒写一次 prefs。
+     */
+    private String lastSkipReason = "";
+
+    private void noteSkip(String reason) {
+        if (reason.equals(lastSkipReason)) {
+            return;
+        }
+        lastSkipReason = reason;
+        GuardState.setQuizFailReason(this, "未弹题原因：" + reason);
+        Log.i("Guard", "skip: " + reason);
     }
 
     private void notifyQuiz() {

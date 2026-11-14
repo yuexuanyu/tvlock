@@ -306,18 +306,35 @@ public final class GuardState {
         for (long d : deltas) {
             java.util.Calendar c = java.util.Calendar.getInstance();
             c.setTimeInMillis(base + d);
-            String pin = reverseSum(c.get(java.util.Calendar.HOUR_OF_DAY),
-                    c.get(java.util.Calendar.MINUTE));
-            if (!out.contains(pin)) {
-                out.add(pin);
+            int h24 = c.get(java.util.Calendar.HOUR_OF_DAY);
+            int m = c.get(java.util.Calendar.MINUTE);
+            // 2.4.2：24 小时制与 12 小时制**都接受**。
+            // 用户反馈「按 12 小时制算出来也能通过」——手机状态栏常显示 12 小时制，
+            // 家长照着「下午 3:20」算 3+20=23→32，而当年钟是 15 点，算出来对不上，
+            // 一次就锁。既然两种读法在我们自己的界面上都合理，就都认。
+            addPin(out, h24, m);
+            int h12 = h24 % 12;
+            if (h12 != h24) {           // 只有下午才会不同，上午 12 小时制 = 24 小时制
+                addPin(out, h12, m);
             }
-            // 同一时刻的「省略前导零」写法也接受：家长按 5 或按 0、5 都放行。
-            String loose = relaxed(pin);
-            if (loose != null && !out.contains(loose)) {
-                out.add(loose);
+            // 12 点整的两种读法：0 点 / 12 点
+            if (h24 == 0 || h24 == 12) {
+                addPin(out, 12, m);
             }
         }
         return out.toArray(new String[0]);
+    }
+
+    private static void addPin(java.util.List<String> out, int hour, int minute) {
+        String pin = reverseSum(hour, minute);
+        if (!out.contains(pin)) {
+            out.add(pin);
+        }
+        // 同一时刻的「省略前导零」写法也接受：家长按 5 或按 0、5 都放行。
+        String loose = relaxed(pin);
+        if (loose != null && !out.contains(loose)) {
+            out.add(loose);
+        }
     }
 
     /**
@@ -433,10 +450,10 @@ public final class GuardState {
         //   ② 规则保存后 30 秒内 ConfigSync.pull 会把服务端旧值写回本地，
         //      锁定用的是「被回滚后的」阈值；
         //   ③ 锁定那一刻才计算，家长改完配置如果没等同步就被锁，用的是旧值。
-        // 现在的口径：锁定分钟数 = 当前观看阈值，下限 3 分钟（不是 10）。
+        // 现在的口径：锁定分钟数 = 当前观看阈值，下限 1 分钟（完全跟随配置）（不是 10）。
         // 为什么下限是 3 而不是 1：1 位数口令只有 10 种可能，锁 1 分钟等于没有防线。
         // 但 10 分钟对「按 3 分钟节奏用」的家庭又太重，3 分钟是折中。
-        return Math.max(3, watchMinutes(ctx)) * 60_000L;
+        return Math.max(1, watchMinutes(ctx)) * 60_000L;
     }
 
     /** 锁定时长（分钟），给界面提示用，和 pinLockMs 同源。 */
