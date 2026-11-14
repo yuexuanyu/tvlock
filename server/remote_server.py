@@ -1379,7 +1379,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/2.3.1"
+SERVER_VERSION = "tvlock-remote/2.3.3"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1583,9 +1583,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def serve_download(self, name):
-        """从 <数据库所在目录>/dl/ 里取 APK 发给电视。文件名做严格白名单，防目录穿越。"""
+        """从 <数据库所在目录>/dl/ 里取 APK / 模型发给客户端。文件名严格白名单，防目录穿越。
+
+        2.3.5：允许 .task —— 手机端的姿态模型不再打进 APK（真机链路 27KB/s，
+        5.5MB 模型会让每次更新多等 3 分钟），改成首次开启提醒时从这里的镜像下载。
+        """
         import re
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name or ""):
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.(apk|task)", name or ""):
             return self._html(404, "<h3>文件不存在</h3>")
         base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
         path = os.path.join(base, name)
@@ -1594,7 +1598,9 @@ class Handler(BaseHTTPRequestHandler):
                                    "<p>把 APK 放到服务端的 <code>data/dl/</code> 目录下。</p>")
         size = os.path.getsize(path)
         self.send_response(200)
-        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        ctype = ("application/octet-stream" if path.endswith(".task")
+                 else "application/vnd.android.package-archive")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -1850,6 +1856,50 @@ class Handler(BaseHTTPRequestHandler):
         self.log_message("publish-app %s %s vc=%d", channel, name, vc)
         return self._json(200, {"ok": True, **rel})
 
+    def admin_upload_dl(self):
+        """2.3.2：往 data/dl/ 上传普通资源（模型等）。
+
+        与 upload-apk 的区别：那个只收 APK 并登记版本；这个只落文件，
+        用于手机端首次开启摄像头提醒时下载的姿态模型镜像。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import re
+        name = (self.headers.get("X-Dl-File") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.task", name or ""):
+            return self._json(400, {"error": "文件名不合法（只接受 .task）"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 1024 or n > 64 * 1024 * 1024:
+            return self._json(400, {"error": "文件大小不对（%d）" % n})
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, name)
+        tmp = path + ".part"
+        h = hashlib.sha256()
+        try:
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    b = self.rfile.read(min(65536, left))
+                    if not b:
+                        break
+                    f.write(b)
+                    h.update(b)
+                    left -= len(b)
+            if left:
+                raise IOError("数据没收全")
+            os.replace(tmp, path)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self._json(500, {"error": "写入失败：%s" % e})
+        self.log_message("upload-dl %s (%d bytes)", name, n)
+        return self._json(200, {"ok": True, "name": name, "sha256": h.hexdigest(),
+                                "size": n,
+                                "url": "%s/dl/%s" % (self._public_base(), name)})
+
     def admin_self_update(self):
         """服务端自更新：接收新的 remote_server.py，校验后落盘并重启自己。
 
@@ -1945,6 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/admin/upload-resource":
             return self.admin_upload_resource()
         # 2.1.10：服务端自更新（推新代码 → 校验 → 重启，坏代码由 supervisor 回滚）
+        if p == "/admin/upload-dl":
+            return self.admin_upload_dl()
         if p == "/admin/self-update":
             return self.admin_self_update()
         if p == "/admin/publish-apk":

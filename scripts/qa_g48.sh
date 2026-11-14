@@ -19,8 +19,12 @@ has "$G/PostureMonitor.java" "implements LifecycleOwner" && ok "PostureMonitor �
 has "$G/PostureMonitor.java" "RunningMode.LIVE_STREAM" && ok "使用 LIVE_STREAM" || no "未用 LIVE_STREAM"
 # 3 模型必须是随包 lite 版
 has "$G/PostureMonitor.java" 'setModelAssetPath("pose_landmarker_lite.task")' && ok "模型走 assets lite 版" || no "模型路径不对"
-# 4 模型文件真的在包里
-[ -f PhoneGuard/app/src/main/assets/pose_landmarker_lite.task ] && ok "assets 内有 pose_landmarker_lite.task" || no "assets 缺模型"
+# 4 2.3.5：模型移出 APK（真机链路 27KB/s，5.5MB 模型让每次更新多等 3 分钟）
+if [ -f PhoneGuard/app/src/main/assets/pose_landmarker_lite.task ]; then
+  ok "模型内置在 assets（旧方案）"
+else
+  has "$G/ModelAsset.java" "static void startDownload" && ok "模型改为按需下载" || no "既没内置模型也没有下载机制"
+fi
 # 5 端侧：不允许任何网络/上传痕迹
 if grep -qiE "http://|https://|URLConnection|OkHttp|uploads?" "$G/PostureMonitor.java" "$G/NudgeOverlay.java" "$G/CameraGuardService.java"; then
   no "监控相关代码里出现了网络/上传痕迹"
@@ -83,7 +87,7 @@ has "$G/QuizOverlay.java" "lastError = \"没有悬浮窗权限" && ok "弹页前
 has "$G/GuardService.java" "GuardState.setQuizFailReason" && ok "记录弹页失败原因" || no "没记录失败原因"
 has "$G/MainActivity.java" "renderSelfCheck()" && ok "设置页渲染自检" || no "设置页没接自检"
 has "$G/Updater.java" 'c.setRequestProperty("Range"' && ok "OTA 断点续传" || no "OTA 缺续传"
-has "$G/Updater.java" "setReadTimeout(60_000)" && ok "OTA 读超时 60s" || no "OTA 超时没调"
+has "$G/Updater.java" "setReadTimeout(30_000)" && ok "OTA 读超时 30s（有进展即续传）" || no "OTA 超时没调"
 has "$G/Updater.java" "setProgress(100, pct, false)" && ok "OTA 进度进通知栏" || no "OTA 无进度"
 has "$G/Updater.java" 'return "签名不一致' && ok "校验失败分项上报" || no "校验失败仍笼统"
 awk '/versionName/' "$B" | grep -qE "2\.3\.[0-9]+" && ok "版本 2.3.x" || no "版本号异常"

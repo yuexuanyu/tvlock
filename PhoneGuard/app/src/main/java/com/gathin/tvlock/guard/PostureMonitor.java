@@ -176,9 +176,19 @@ public final class PostureMonitor implements LifecycleOwner {
         }
         // 只加载模型，失败就整体放弃（没有模型就没有判读，剩余逻辑无意义）
         try {
-            BaseOptions base = BaseOptions.builder()
-                    .setModelAssetPath("pose_landmarker_lite.task")
-                    .build();
+            // 2.3.5：模型从 assets 改为「首次用时下载到私有目录」。
+            // 原因：真机链路下行只有 27KB/s，把 5.5MB 模型打进 APK 让每次更新多等 3 分钟。
+            // 现在 APK 只带代码，模型在家长第一次开启提醒时后台拉一次（只拉一次）。
+            // 模型优先用已下载的；没下载就用包里自带的（兼容老装机）；
+            // 两者都没有就后台拉一次，并明确告知家长「正在准备」。
+            BaseOptions.Builder bb = BaseOptions.builder();
+            java.io.File dl = ModelAsset.file(app);
+            if (dl.exists() && dl.length() > 2_000_000L) {
+                bb.setModelAssetPath(dl.getAbsolutePath());
+            } else {
+                bb.setModelAssetPath("pose_landmarker_lite.task");
+            }
+            BaseOptions base = bb.build();
             PoseLandmarker.PoseLandmarkerOptions opts =
                     PoseLandmarker.PoseLandmarkerOptions.builder()
                             .setBaseOptions(base)
@@ -192,7 +202,13 @@ public final class PostureMonitor implements LifecycleOwner {
                             .build();
             pose = PoseLandmarker.createFromOptions(app, opts);
         } catch (Throwable t) {
-            Log.w(TAG, "姿态模型加载失败，距离/姿势提醒不可用", t);
+            // 包里没有模型（2.3.5 起 APK 不再内置）：降级为「先下载，下次再用」，
+            // 不崩、不阻塞答题锁，也不让家长以为开关坏了。
+            Log.w(TAG, "姿态模型不可用，尝试下载", t);
+            AppCrash.recordHandled(app, "PostureMonitor 模型加载", t);
+            ModelAsset.startDownload(app);
+            GuardState.setQuizFailReason(app,
+                    "距离与姿势提醒正在下载模型，稍后重新打开开关即可");
             return;
         }
         sensors = (SensorManager) app.getSystemService(Context.SENSOR_SERVICE);

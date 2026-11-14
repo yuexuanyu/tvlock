@@ -213,24 +213,37 @@ public final class Updater {
             }
             writeSmall(mark, vn);
 
+            // 2.3.5：真机下载速度实测只有 28KB/s，22MB 要十几分钟。
+            // 旧策略「重试 3 次」在半路断开时等于白下。现在改成：
+            //   · 只要还有进展就无限续传（Range 从已有字节接着下）；
+            //   · 连续 5 分钟毫无进展才放弃（而不是按次数）；
+            //   · 每次重连都把「已下载多少」报出来，用户知道没卡死。
             String lastErr = null;
-            for (int attempt = 0; attempt < 3; attempt++) {
+            long lastProgressAt = System.currentTimeMillis();
+            long lastSize = out.exists() ? out.length() : 0L;
+            int attempt = 0;
+            while (true) {
                 try {
-                    if (fetchOnce(act, url, out, attempt)) {
-                        android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
-                        break;
-                    }
-                    lastErr = null;   // fetchOnce 返回 false 表示「已经下完」，跳出循环
+                    fetchOnce(act, url, out, attempt);
+                    android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
+                    lastErr = null;
                     break;
                 } catch (Exception e) {
                     lastErr = e.getClass().getSimpleName() + ": " + e.getMessage();
-                    android.util.Log.w("OTA", "download attempt " + (attempt + 1) + " failed", e);
-                    if (attempt == 2) {
-                        break;
+                    long size = out.exists() ? out.length() : 0L;
+                    android.util.Log.w("OTA", "attempt " + attempt + " 断开，已下 " + size, e);
+                    if (size > lastSize) {
+                        // 有进展：重置放弃计时，继续续传
+                        lastSize = size;
+                        lastProgressAt = System.currentTimeMillis();
+                    } else if (System.currentTimeMillis() - lastProgressAt > 5L * 60_000L) {
+                        break;                      // 5 分钟零进展才认输
                     }
-                    notifyProgress(act, "网络不稳，正在重试（" + (attempt + 2) + "/3）", -1);
+                    attempt++;
+                    notifyProgress(act, "网络不稳，已下 " + (size / 1048576) + "MB，"
+                            + "正在续传（第 " + attempt + " 次）", -1);
                     try {
-                        Thread.sleep(2000L);
+                        Thread.sleep(Math.min(8000L, 1500L * attempt));
                     } catch (InterruptedException ignored) {
                     }
                 }
@@ -265,8 +278,9 @@ public final class Updater {
         long have = out.exists() ? out.length() : 0L;
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         // 60 秒：旧值 30 秒在 66KB/s 的链路上撑不住
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(60_000);
+        c.setConnectTimeout(20000);
+        // 30 秒没有新字节就重连（外层会用 Range 接着下，不丢已下载部分）
+        c.setReadTimeout(30_000);
         if (have > 0) {
             c.setRequestProperty("Range", "bytes=" + have + "-");
         }
@@ -297,16 +311,20 @@ public final class Updater {
             long done = have;
             int n;
             long lastNotify = 0L;
+            long startMs = System.currentTimeMillis();
             while ((n = in.read(b)) > 0) {
                 fo.write(b, 0, n);
                 done += n;
                 long nowMs = System.currentTimeMillis();
-                if (nowMs - lastNotify > 1000L) {
+                if (nowMs - lastNotify > 1500L) {
                     lastNotify = nowMs;
                     int pct = total > 0 ? (int) (done * 100 / total) : -1;
-                    notifyProgress(act, "正在下载 " + (done / 1048576) + " / "
-                            + (total > 0 ? (total / 1048576) + " MB" : "? MB")
-                            + (pct >= 0 ? "（" + pct + "%）" : ""), pct);
+                    long kbps = (done - have) / 1024L
+                            / Math.max(1L, (nowMs - startMs) / 1000L);
+                    notifyProgress(act, (done / 1048576) + " / "
+                            + (total > 0 ? (total / 1048576) : 0) + " MB"
+                            + (pct >= 0 ? "（" + pct + "%）" : "")
+                            + " · " + kbps + "KB/s", pct);
                 }
             }
         }
