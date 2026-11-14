@@ -111,6 +111,8 @@ public final class PostureMonitor implements LifecycleOwner {
     private volatile String diag = "未启动";
     /** 最近一次成功取帧的墙钟时刻；0 = 一帧都没取到。 */
     private volatile long lastFrameWall = 0L;
+    /** 相机绑定重试次数。 */
+    private volatile int bindRetry = 0;
 
     public static PostureMonitor current() {
         return CURRENT;
@@ -148,7 +150,7 @@ public final class PostureMonitor implements LifecycleOwner {
     // 我们自己保证所有 lifecycle 事件都在主线程发（见 start/stop 里的 post）。
     private final LifecycleRegistry lifecycle = LifecycleRegistry.createUnsafe(this);
     private final ExecutorService analyzer = Executors.newSingleThreadExecutor();
-    private final ExecutorService cameraExecutor = Executors.newSingleThreadExecutor();
+    private ExecutorService cameraExecutor = Executors.newSingleThreadExecutor();
 
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
@@ -334,32 +336,51 @@ public final class PostureMonitor implements LifecycleOwner {
         if (pose == null || analysis != null) {
             return;
         }
+        // 2.4.4：executor 可能被上一次 stop() shutdown 了（服务 stop→start 时），
+        // 死掉的 executor 会让 addListener 永远不执行，表现就是「相机绑定失败」。
+        if (cameraExecutor.isShutdown() || cameraExecutor.isTerminated()) {
+            cameraExecutor = Executors.newSingleThreadExecutor();
+        }
+        final ExecutorService exec = cameraExecutor;
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(app);
-        future.addListener(() -> {
-            try {
-                provider = future.get();
-                ResolutionSelector selector = new ResolutionSelector.Builder()
-                        .setResolutionStrategy(new ResolutionStrategy(
-                                new Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
-                        .build();
-                analysis = new ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                        .setResolutionSelector(selector)
-                        .build();
-                analysis.setAnalyzer(cameraExecutor, this::onFrame);
-                provider.unbindAll();
-                provider.bindToLifecycle(PostureMonitor.this,
-                        CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
-                diag = "已运行（相机已绑定）";
-                Log.i(TAG, "前置相机已绑定");
-            } catch (Throwable t) {
-                diag = "相机绑定失败：" + (t.getMessage() == null
-                        ? t.getClass().getSimpleName() : t.getMessage());
-                Log.w(TAG, "相机绑定失败（可能没有权限或没有前置摄像头）", t);
-                analysis = null;
+        future.addListener(() -> doBind(future, exec), exec);
+    }
+
+    private void doBind(ListenableFuture<ProcessCameraProvider> future, ExecutorService exec) {
+        try {
+            provider = future.get();
+            // 2.4.4：不写死分辨率。部分机型前置不支持 640x480 的 RGBA_8888，
+            // 指定后才抛 IllegalArgumentException「No supported surface combination」。
+            // 交给 CameraX 自己选最高可用档，兼容性最好。
+            analysis = new ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build();
+            analysis.setAnalyzer(exec, this::onFrame);
+            provider.unbindAll();
+            provider.bindToLifecycle(PostureMonitor.this,
+                    CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
+            diag = "已运行（相机已绑定）";
+            bindRetry = 0;
+            Log.i(TAG, "前置相机已绑定");
+        } catch (Throwable t) {
+            // 2.4.4：把**完整调用栈**留下来并上报，不再只留一句 message。
+            // 用户真机看到「相机绑定失败」却不知道为什么，就是因为这里被吞了。
+            String msg = t.getClass().getSimpleName() + ": " + t.getMessage();
+            diag = "相机绑定失败：" + msg;
+            Log.w(TAG, "相机绑定失败", t);
+            AppCrash.recordHandled(app, "bindCamera 失败: " + msg, t);
+            GuardState.setQuizFailReason(app, "相机绑定失败：" + msg);
+            analysis = null;
+            // 有限重试：相机偶尔被别的应用占用，1.5 秒后再试（最多 3 次）
+            if (bindRetry < 3 && CURRENT == this) {
+                bindRetry++;
+                final int round = bindRetry;
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(this::bindCamera, 1500L * round);
+                diag = "相机绑定失败（" + round + "/3 次重试中）：" + msg;
             }
-        }, cameraExecutor);
+        }
     }
 
     private void unbindCamera() {

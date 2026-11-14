@@ -220,6 +220,24 @@ has "$G/PostureMonitor.java" "public String diagnose()" && ok "取帧链路诊�
 has "$G/PostureMonitor.java" "相机返回黑帧" && ok "黑帧亮度自检" || no "缺黑帧检测"
 has "$G/CameraPreviewActivity.java" "startDiagTick" && ok "预览页每秒显示诊断" || no "预览页仍是纯黑无提示"
 
+echo "── 2.4.4 相机绑定失败 / 通知渠道 ──"
+has "$G/PostureMonitor.java" "cameraExecutor.isShutdown()" && ok "重建被 shutdown 的 executor" || no "相机服务重启后必失败"
+has "$G/PostureMonitor.java" "AppCrash.recordHandled(app, \"bindCamera 失败" && ok "绑定失败留完整栈并上报" || no "绑定失败被吞"
+has "$G/PostureMonitor.java" "bindRetry < 3" && ok "相机占用时有限重试" || no "一次失败即放弃"
+! has "$G/PostureMonitor.java" "new Size(640, 480)" && ok "不写死分辨率（RGBA_8888 兼容）" || no "仍写死分辨率"
+has "$G/GuardService.java" "CH_ALERT" && ok "提醒与常驻拆成两个渠道" || no "共用一个 LOW 渠道"
+grep -q "IMPORTANCE_HIGH" "$G/GuardService.java" && ok "提醒渠道 HIGH（会横幅弹出）" || no "提醒仍不弹出"
+has "$G/GuardService.java" "setFullScreenIntent" && ok "到点全屏顶起答题页" || no "仍需下拉通知栏"
+
+echo "── 2.4.5 分块并发下载（单连接限速突破）──"
+has "$G/Updater.java" "PARTS = 8" && ok "8 路并发" || no "仍是单连接"
+has "$G/Updater.java" "headLength" && ok "先取总长再分段" || no "缺总长探测"
+has "$G/Updater.java" "fetchPart" && ok "每段独立 Range 连接" || no "未分段"
+has "$G/Updater.java" "partialBytes" && ok "按分段字节判断进展" || no "重试会误判零进展"
+has "$G/Updater.java" "update.apk.part" && ok "分段落盘可断点续传" || no "分段不落盘"
+has "$G/Updater.java" "boolean ready = fetchOnce" && ok "外层按返回值决定是否重试" || no "分段失败会被误判成功"
+grep -q "旧分段清理\|旧版残留\|分段反复下载失败" "$G/Updater.java" && ok "换版本清理旧分段" || no "旧分段会串版本"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

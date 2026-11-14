@@ -36,7 +36,12 @@ public class GuardService extends Service {
     private static final long MAX_CATCHUP_MS = 15L * 60_000L;
     /** 单轮补题上限。玩 2 小时欠 120 道，一次答完不现实，分次补。 */
     private static final int MAX_QUIZ_PER_ROUND = 20;
+    /** 常驻状态栏：LOW，不响不震，只显示剩余时长。 */
     private static final String CH_ID = "guard";
+    /** 2.4.4 到点提醒：HIGH，会横幅弹出。用户反馈「下拉通知栏才出来」，
+     *  根因就是提醒和常驻共用了 LOW 渠道 —— Android 8+ 渠道级别是系统级的，
+     *  代码里 setPriority(HIGH) 对 LOW 渠道完全无效。 */
+    private static final String CH_ALERT = "guard_alert";
     private static final int NOTI_ID = 1001;
     /** 看门狗间隔：最长 5 分钟无响应就把自己拉起来一次。 */
     /**
@@ -456,16 +461,19 @@ public class GuardService extends Service {
         if (nm == null) {
             return;
         }
-        Notification.Builder b = new Notification.Builder(this, CH_ID)
+        Notification.Builder b = new Notification.Builder(this, CH_ALERT)
                 .setContentTitle(title)
                 .setContentText(text)
-                // 展开态（下拉通知栏）：完整三行，平时只占一行
-                .setStyle(new Notification.BigTextStyle().bigText(text + "\n" + notiDetail()))
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setAutoCancel(true)
-                .setPriority(Notification.PRIORITY_HIGH);
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setPriority(Notification.PRIORITY_MAX);
+        // 2.4.4：全屏意图 —— 到点直接把答题/休息页顶到前台，不用下拉通知栏。
+        // 只有 pi 非空时才设（notifyRest 传的是 null，setFullScreenIntent(null)
+        // 在某些 ROM 上会抛 NPE，那样反而让提醒一条都发不出来）。
         if (pi != null) {
             b.setContentIntent(pi);
+            b.setFullScreenIntent(pi, true);
         }
         nm.notify(id, b.build());
     }
@@ -476,9 +484,17 @@ public class GuardService extends Service {
             return;
         }
         NotificationChannel ch = new NotificationChannel(
-                CH_ID, "答题锁", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("亮屏使用到点提醒答题；常驻通知用于保活");
+                CH_ID, "答题锁 · 状态", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("常驻显示还剩多久答题 / 休息，不响不震");
         nm.createNotificationChannel(ch);
+
+        // 提醒渠道必须 HIGH：LOW 渠道不会横幅弹出，只能下拉才看得见
+        NotificationChannel alert = new NotificationChannel(
+                CH_ALERT, "答题锁 · 到点提醒", NotificationManager.IMPORTANCE_HIGH);
+        alert.setDescription("到点答题、护眼休息时会直接弹出提醒");
+        alert.enableVibration(true);
+        alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(alert);
     }
 
     /**

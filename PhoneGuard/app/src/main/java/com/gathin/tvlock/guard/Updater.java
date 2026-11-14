@@ -208,8 +208,18 @@ public final class Updater {
             // 续传：上次下到一半的文件留着，接着下（换个版本号就删掉重来）
             File mark = new File(act.getCacheDir(), "update.apk.vn");
             String oldVn = readSmall(mark);
-            if (!vn.equals(oldVn) && out.exists() && !out.delete()) {
-                android.util.Log.w("OTA", "旧包删不掉，忽略");
+            if (!vn.equals(oldVn)) {
+                if (out.exists() && !out.delete()) {
+                    android.util.Log.w("OTA", "旧包删不掉，忽略");
+                }
+                // 2.4.5：换版本必须清掉旧分段，否则会被当成新版续传用
+                for (int i = 0; i < PARTS; i++) {
+                    File p = new File(act.getCacheDir(), "update.apk.part" + i);
+                    if (p.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        p.delete();
+                    }
+                }
             }
             writeSmall(mark, vn);
 
@@ -224,10 +234,30 @@ public final class Updater {
             int attempt = 0;
             while (true) {
                 try {
-                    fetchOnce(act, url, out, attempt);
-                    android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
-                    lastErr = null;
-                    break;
+                    boolean ready = fetchOnce(act, url, out, attempt);
+                    if (ready) {
+                        android.util.Log.i("OTA", "download ok " + out.length() + " bytes");
+                        lastErr = null;
+                        break;
+                    }
+                    // 分段并发下有段失败：保留已下好的分段，下一轮只补失败的段。
+                    // 用「分段文件总字节数」判断有没有进展，不能只看 update.apk
+                    // （合并前它一直是 0，会被误判成 5 分钟零进展而放弃）。
+                    long partial = partialBytes(act);
+                    if (partial > lastSize) {
+                        lastSize = partial;
+                        lastProgressAt = System.currentTimeMillis();
+                    } else if (System.currentTimeMillis() - lastProgressAt > 5L * 60_000L) {
+                        lastErr = "分段反复下载失败，已放弃";
+                        break;
+                    }
+                    attempt++;
+                    notifyProgress(act, "部分分段失败，正在续传（第 " + attempt + " 次）", -1);
+                    try {
+                        Thread.sleep(Math.min(4000L, 1000L * attempt));
+                    } catch (InterruptedException ignored) {
+                    }
+                    continue;
                 } catch (Exception e) {
                     lastErr = e.getClass().getSimpleName() + ": " + e.getMessage();
                     long size = out.exists() ? out.length() : 0L;
@@ -268,18 +298,189 @@ public final class Updater {
         }, "ota-download").start();
     }
 
+    /** 并发分块数：实测服务端单连接限速约 10~13KB/s，8 并发合计约 90KB/s。 */
+    private static final int PARTS = 8;
+
+    /** 已下载的分段字节总数（合并前 update.apk 还是 0，靠它判断进展）。 */
+    private static long partialBytes(Activity act) {
+        long n = 0L;
+        File dir = act.getCacheDir();
+        for (int i = 0; i < PARTS; i++) {
+            File part = new File(dir, "update.apk.part" + i);
+            if (part.exists()) {
+                n += part.length();
+            }
+        }
+        return n;
+    }
+
     /**
-     * 下一次（或续传）。
+     * 2.4.5：分块并发下载。
      *
-     * @return true 表示本次调用把整个文件下完了；false 表示已经完整（无需再下）
+     * <p>为什么不再单连接拖 23MB：实测这条 Funnel 链路是**单连接限速**
+     * （单条 10~13KB/s，8 条并发合计 90KB/s，接近 8 倍），不是总带宽不够。
+     * 单连接续传再多重试也突破不了，必须开多条连接同时取不同字节区间。
+     *
+     * <p>做法：先 HEAD 拿总长 → 切 PARTS 段 → 每段独立 Range 请求写到
+     * {@code .partN} → 全部成功后按序合并到 {@code update.apk}。
+     * 每段自己重试（最多 4 次），已有分段直接跳过 —— 断网/杀进程后能接着下。
+     *
+     * @return true 表示整包已就绪
      */
     private static boolean fetchOnce(Activity act, String url, File out, int attempt)
             throws Exception {
+        long total = headLength(url);
+        if (total <= 0L) {
+            // 服务端不支持 HEAD/Content-Length：退回原来的单连接续传
+            return fetchSingle(act, url, out, attempt);
+        }
+        File dir = out.getParentFile();
+        long chunk = (total + PARTS - 1) / PARTS;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(PARTS);
+        java.util.List<java.util.concurrent.Future<Boolean>> futures = new java.util.ArrayList<>();
+        final long[] doneBytes = {0L};
+        final long t0 = System.currentTimeMillis();
+
+        for (int i = 0; i < PARTS; i++) {
+            final int idx = i;
+            final long from = i * chunk;
+            final long to = Math.min(total, from + chunk) - 1;
+            if (from > to) {
+                futures.add(java.util.concurrent.CompletableFuture.completedFuture(true));
+                continue;
+            }
+            futures.add(pool.submit(() -> fetchPart(act, url, dir, idx, from, to,
+                    total, doneBytes, t0)));
+        }
+        boolean allOk = true;
+        for (java.util.concurrent.Future<Boolean> f : futures) {
+            try {
+                if (!Boolean.TRUE.equals(f.get())) {
+                    allOk = false;
+                }
+            } catch (Exception e) {
+                allOk = false;
+            }
+        }
+        pool.shutdownNow();
+        if (!allOk) {
+            notifyProgress(act, "部分分段下载失败，正在重试", -1);
+            return false;
+        }
+        // 合并分段 → update.apk
+        try (FileOutputStream fo = new FileOutputStream(out, false)) {
+            byte[] buf = new byte[65536];
+            for (int i = 0; i < PARTS; i++) {
+                File part = new File(dir, "update.apk.part" + i);
+                if (!part.exists()) {
+                    continue;
+                }
+                try (FileInputStream in = new FileInputStream(part)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        fo.write(buf, 0, n);
+                    }
+                }
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
+        }
+        return out.length() == total;
+    }
+
+    /** 取服务端文件总长度；拿不到返回 -1。 */
+    private static long headLength(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(20000);
+        c.setRequestMethod("HEAD");
+        try {
+            int code = c.getResponseCode();
+            if (code >= 400) {
+                return -1L;
+            }
+            String len = c.getHeaderField("Content-Length");
+            return len == null ? -1L : Long.parseLong(len.trim());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /** 下一段。已有完整分段直接跳过，失败最多重试 4 次。 */
+    private static boolean fetchPart(Activity act, String url, File dir, int idx,
+                                     long from, long to, long total,
+                                     long[] doneBytes, long t0) {
+        long need = to - from + 1;
+        File part = new File(dir, "update.apk.part" + idx);
+        if (part.exists() && part.length() == need) {
+            synchronized (doneBytes) {
+                doneBytes[0] += need;
+            }
+            return true;
+        }
+        for (int retry = 0; retry < 4; retry++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30_000);
+                c.setRequestProperty("Range", "bytes=" + from + "-" + to);
+                int code = c.getResponseCode();
+                if (code != HttpURLConnection.HTTP_PARTIAL && code != HttpURLConnection.HTTP_OK) {
+                    throw new IllegalStateException("HTTP " + code);
+                }
+                try (InputStream in = c.getInputStream();
+                     java.io.RandomAccessFile raf = new java.io.RandomAccessFile(part, "rws")) {
+                    raf.setLength(0);
+                    byte[] b = new byte[65536];
+                    long got = 0;
+                    int n;
+                    while (got < need && (n = in.read(b)) > 0) {
+                        raf.write(b, 0, n);
+                        got += n;
+                        synchronized (doneBytes) {
+                            doneBytes[0] += n;
+                        }
+                        long nowMs = System.currentTimeMillis();
+                        // 由其中一个分段负责刷通知，避免 8 条连接互相覆盖
+                        if (idx == 0 && nowMs - lastPartNotify > 1500L) {
+                            lastPartNotify = nowMs;
+                            long d;
+                            synchronized (doneBytes) {
+                                d = doneBytes[0];
+                            }
+                            int pct = (int) (d * 100 / total);
+                            long kbps = d / 1024L
+                                    / Math.max(1L, (nowMs - t0) / 1000L);
+                            notifyProgress(act, (d / 1048576) + " / "
+                                    + (total / 1048576) + " MB（" + pct + "%）· "
+                                    + kbps + "KB/s · " + PARTS + "路并发", pct);
+                        }
+                    }
+                    if (got == need) {
+                        return true;
+                    }
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("OTA", "part" + idx + " retry " + retry, t);
+            } finally {
+                if (c != null) {
+                    c.disconnect();
+                }
+            }
+        }
+        return false;
+    }
+
+    private static volatile long lastPartNotify = 0L;
+
+    /** 兜底：服务端不给长度时的单连接续传（原逻辑）。 */
+    private static boolean fetchSingle(Activity act, String url, File out, int attempt)
+            throws Exception {
         long have = out.exists() ? out.length() : 0L;
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        // 60 秒：旧值 30 秒在 66KB/s 的链路上撑不住
         c.setConnectTimeout(20000);
-        // 30 秒没有新字节就重连（外层会用 Range 接着下，不丢已下载部分）
         c.setReadTimeout(30_000);
         if (have > 0) {
             c.setRequestProperty("Range", "bytes=" + have + "-");
@@ -289,44 +490,18 @@ public final class Updater {
         if (code != HttpURLConnection.HTTP_OK && !resuming) {
             throw new IllegalStateException("HTTP " + code);
         }
-        long total = -1L;
-        if (resuming) {
-            String cr = c.getHeaderField("Content-Range");
-            int slash = cr == null ? -1 : cr.lastIndexOf('/');
-            if (slash > 0) {
-                try {
-                    total = Long.parseLong(cr.substring(slash + 1).trim());
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        } else {
+        if (!resuming) {
             have = 0L;
-            total = c.getContentLength();
         }
-        android.util.Log.i("OTA", "downloading from " + have + " / total=" + total
-                + (resuming ? " (resume)" : " (fresh)"));
         try (InputStream in = c.getInputStream();
              FileOutputStream fo = new FileOutputStream(out, resuming)) {
             byte[] b = new byte[65536];
-            long done = have;
             int n;
-            long lastNotify = 0L;
-            long startMs = System.currentTimeMillis();
             while ((n = in.read(b)) > 0) {
                 fo.write(b, 0, n);
-                done += n;
-                long nowMs = System.currentTimeMillis();
-                if (nowMs - lastNotify > 1500L) {
-                    lastNotify = nowMs;
-                    int pct = total > 0 ? (int) (done * 100 / total) : -1;
-                    long kbps = (done - have) / 1024L
-                            / Math.max(1L, (nowMs - startMs) / 1000L);
-                    notifyProgress(act, (done / 1048576) + " / "
-                            + (total > 0 ? (total / 1048576) : 0) + " MB"
-                            + (pct >= 0 ? "（" + pct + "%）" : "")
-                            + " · " + kbps + "KB/s", pct);
-                }
             }
+        } finally {
+            c.disconnect();
         }
         return true;
     }
