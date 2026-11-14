@@ -59,6 +59,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PostureMonitor implements LifecycleOwner {
     private static final String TAG = "GuardCam";
 
+    /** 预览回调：每帧给一次缩略图 + 判读文字。实现方必须在主线程快速返回或自行 copy。 */
+    public interface PreviewSink {
+        void onFrame(android.graphics.Bitmap frame, String verdict, boolean ok);
+    }
+
+    public void setPreview(PreviewSink sink) {
+        this.preview = sink;
+        this.frameGapMs = sink == null ? DEFAULT_GAP_MS : PREVIEW_GAP_MS;
+    }
+
+    /** 最近一次判读结论（预览页首次进入时先显示这个，避免一秒空白）。 */
+    public String lastVerdict() {
+        return lastVerdict;
+    }
+
     /** 提醒回调：key 用于冷却去重，text 是给孩子看的一句话。 */
     public interface Nudge {
         void onNudge(@NonNull String key, @NonNull String text);
@@ -80,7 +95,24 @@ public final class PostureMonitor implements LifecycleOwner {
     /** 前置摄像头水平视场的经验值（多数中低端前置 60–70°）。只影响绝对厘米数，不影响趋势。 */
     private static final float HFOV_DEG = 65f;
     /** 单帧最短间隔：快了没意义，还烫。 */
-    private static final long FRAME_GAP_MS = 600L;
+    /** 默认取帧间隔：2.3.9 起从 600ms 放宽到 1500ms（用户要求「不用太频繁」，也省电）。 */
+    private static final long DEFAULT_GAP_MS = 1500L;
+    /** 预览时的间隔：要能看清状态，但不能当视频流（1 秒 1 帧足够）。 */
+    private static final long PREVIEW_GAP_MS = 1000L;
+    /** 当前生效的取帧间隔。 */
+    private long frameGapMs = DEFAULT_GAP_MS;
+    /** 预览回调：把最近一帧和判读结果送出去（只在预览页打开时非空）。 */
+    private PreviewSink preview;
+    private volatile String lastVerdict = "";
+    private volatile boolean poseOk = true;
+    /** 当前运行中的实例（预览页要拿它挂回调）。null = 没在跑。 */
+    private static volatile PostureMonitor CURRENT;
+
+    public static PostureMonitor current() {
+        return CURRENT;
+    }
+    /** 预览用的缩略图（由 onFrame 生成，onPose 消费）。 */
+    private volatile Bitmap lastThumb;
     /** 判定「躺着」：身体轴线与竖直方向夹角余弦的下限。 */
     private static final float LYING_AXIS_COS = 0.55f;
 
@@ -222,6 +254,7 @@ public final class PostureMonitor implements LifecycleOwner {
             bindCamera();
             startAccel();
         }
+        CURRENT = this;
         Log.i(TAG, "距离与姿势提醒已启动");
     }
 
@@ -242,8 +275,12 @@ public final class PostureMonitor implements LifecycleOwner {
             } catch (Throwable ignored) {
             }
         }
+        if (CURRENT == this) {
+            CURRENT = null;
+        }
         analyzer.shutdown();
         cameraExecutor.shutdown();
+        PostureBlockOverlay.hide();
         Log.i(TAG, "距离与姿势提醒已停止");
     }
 
@@ -315,12 +352,21 @@ public final class PostureMonitor implements LifecycleOwner {
     private void onFrame(ImageProxy proxy) {
         try {
             long now = System.currentTimeMillis();
-            if (pose == null || now - lastFrameAt < FRAME_GAP_MS || busy.get()) {
+            if (pose == null || now - lastFrameAt < frameGapMs || busy.get()) {
                 return;
             }
             lastFrameAt = now;
             busy.set(true);
             Bitmap bmp = proxy.toBitmap();
+            // 预览：这里的原图最方便做缩略图（MPImage 取不回 Bitmap）
+            if (preview != null && bmp != null) {
+                try {
+                    int w = 360;
+                    int h = Math.max(1, bmp.getHeight() * w / Math.max(1, bmp.getWidth()));
+                    lastThumb = Bitmap.createScaledBitmap(bmp, w, h, true);
+                } catch (Throwable ignored) {
+                }
+            }
             long ts = Math.max(now, lastTimestamp + 1);
             lastTimestamp = ts;
             MPImage img = new BitmapImageBuilder(bmp).build();
@@ -345,6 +391,7 @@ public final class PostureMonitor implements LifecycleOwner {
                 return;
             }
             long now = System.currentTimeMillis();
+            String violation = null;      // 本次帧判定出的违规原因（null = 正常）
 
             // 1) 距离：瞳距像素 → 厘米（针孔模型，只做趋势判断，不做精密测距）
             NormalizedLandmark e1 = lm.get(LEFT_EYE);
@@ -359,6 +406,7 @@ public final class PostureMonitor implements LifecycleOwner {
                     pushDistance(cm);
                     float median = medianDistance();
                     if (median > 0 && median < GuardState.camDistanceCm(app)) {
+                        violation = "离得太近了，把手机拿远一点";
                         maybeNudge("far", "离远一点，眼睛离屏幕太近了。", 45_000L);
                     }
                 }
@@ -378,6 +426,7 @@ public final class PostureMonitor implements LifecycleOwner {
                         // 站着/坐着时脊柱基本竖直（与 y 轴夹角小）；躺着时接近水平 → |ay|/len 变小
                         float cosVertical = Math.abs(ay) / len;
                         if (cosVertical < LYING_AXIS_COS) {
+                            violation = "坐直一点，别躺着看手机";
                             maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
                         }
                     }
@@ -401,7 +450,32 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
                 if (handNearMouth.size() >= 3) {
                     handNearMouth.clear();
+                    violation = "吃饭的时候就好好吃饭";
                     maybeNudge("eat", "吃饭的时候就好好吃饭，吃完再看。", 180_000L);
+                }
+            }
+
+            // ── 2.3.9：遮挡 / 解除 ──────────────────────────
+            // 违规 → 全屏遮挡（不是 4 秒提示）；恢复正常 → 立即撤掉。
+            // 只有「距离」和「姿势」参与遮挡：这两条能靠挪动自己修好。
+            // 「走路」「吃饭」仍只提示不遮挡 —— 那两条误报率高，遮挡会误伤。
+            boolean blocking = violation != null;
+            String verdict = blocking ? violation : "状态正常";
+            lastVerdict = verdict;
+            poseOk = !blocking;
+
+            if (blocking) {
+                PostureBlockOverlay.show(app, violation);
+            } else if (PostureBlockOverlay.isShowing()) {
+                PostureBlockOverlay.hide();
+            }
+
+            // 预览：把缩略图送出去（每帧一次；只有预览页打开时 preview 非空）
+            PreviewSink pv = preview;
+            if (pv != null && lastThumb != null) {
+                try {
+                    pv.onFrame(lastThumb, verdict, !blocking);
+                } catch (Throwable ignored) {
                 }
             }
         } catch (Throwable t) {

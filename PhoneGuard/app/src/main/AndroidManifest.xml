@@ -52,6 +52,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 2.3.9：摄像头检测对照页（家长调试用，不进最近任务） -->
+        <activity
+            android:name=".CameraPreviewActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="摄像头检测对照" />
+
         <!-- 答题页：全屏、不进最近任务、可从锁屏上方弹出。
              用 singleTask + excludeFromRecents，避免孩子切后台把它顶掉。 -->
         <activity

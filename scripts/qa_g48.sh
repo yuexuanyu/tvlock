@@ -34,7 +34,7 @@ if grep -qiE "takePicture|getExternalFilesDir|FileOutputStream|MediaStore" "$G/P
   no "出现拍照/写文件调用"
 else ok "不拍照、不写文件"; fi
 # 7 取帧限流
-has "$G/PostureMonitor.java" "FRAME_GAP_MS = 600L" && ok "单帧间隔 ≥600ms" || no "缺取帧限流"
+has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "取帧限流 1.5s（原 600ms）" || no "缺取帧限流"
 # 8 距离用中位数防抖
 has "$G/PostureMonitor.java" "while (distanceWindow.size() > 7)" && ok "距离取 7 帧中位数" || no "距离未做中位数平滑"
 # 9 瞳距常数
@@ -180,6 +180,29 @@ for k in ("TAB_DATA", "TAB_CONFIG", "TAB_APP", "TAB_DIAG"):
         sys.exit(1)
 sys.exit(0)
 PYEOF
+
+echo "── 2.3.9 题库正确性（每轮必跑）──"
+python3 tools/fix_question_bank.py --check >/tmp/qbank.txt 2>&1
+if grep -q "答案错 0 道" /tmp/qbank.txt; then
+  ok "答案全部正确（$(grep -oE '可机器校验 [0-9]+ 道' /tmp/qbank.txt | head -1)）"
+else
+  no "题库有错题：$(grep -oE '答案错 [0-9]+ 道' /tmp/qbank.txt | head -1)"
+fi
+python3 - <<'PYEOF' && ok "拓展题存在且有难度标记" || no "缺拓展题"
+import json
+d = json.load(open("KioskLauncher/app/src/main/assets/questions.json"))
+qs = d if isinstance(d, list) else d.get("questions", [])
+ext = [q for q in qs if q.get("type") == "extended"]
+print(len(qs), "题，其中拓展", len(ext))
+raise SystemExit(0 if len(ext) >= 30 else 1)
+PYEOF
+has "$G/PostureBlockOverlay.java" "MAX_HOLD_MS" && ok "遮挡有超时兜底" || no "遮挡可能永久卡死"
+has "$G/PostureBlockOverlay.java" "PinGate.verify" && ok "遮挡可家长放行" || no "遮挡没有出口"
+has "$G/CameraPreviewActivity.java" "implements PostureMonitor.PreviewSink" && ok "预览页存在" || no "缺预览页"
+has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "常态帧率 1.5s" || no "帧率没放宽"
+has "$G/PostureMonitor.java" "PREVIEW_GAP_MS = 1000L" && ok "预览帧率 1s" || no "预览帧率未设"
+has "$G/MainActivity.java" "revokeEntry" && ok "离开即失效（防免密进入）" || no "退出后仍免密"
+has "$G/PostureMonitor.java" "PostureBlockOverlay.show" && ok "违规即遮挡" || no "违规只提示"
 
 echo
 echo "通过 $pass / 失败 $fail"

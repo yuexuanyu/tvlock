@@ -136,13 +136,12 @@ public final class PinGate {
         plateLp.topMargin = Ui.dp(ctx, 14);
         box.addView(plate, plateLp);
 
+        // 2.3.9：手机上**不显示时间**。
+        // 用户原话：「家长管控那里，不需要显示那个时间，手机上就可以直接看到」——
+        // 手机本身在状态栏就有时间，卡片里再放一个大时钟既占地方又像「说明书」。
+        // 这里只留一个静默的输入区，口令规则不在界面上（知识库红线第 10 条不变）。
         final TextView clock = new TextView(ctx);
-        clock.setGravity(Gravity.CENTER);
-        clock.setTypeface(Typeface.DEFAULT_BOLD);
-        clock.setTextColor(Ui.INK);
-        clock.setText(GuardState.pinClock());
-        clock.setTextSize(56);
-        clock.setLetterSpacing(0.04f);
+        clock.setVisibility(android.view.View.GONE);
         plate.addView(clock);
 
         final TextView plateSub = new TextView(ctx);

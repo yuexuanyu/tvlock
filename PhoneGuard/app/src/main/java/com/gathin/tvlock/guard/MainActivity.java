@@ -50,6 +50,10 @@ public class MainActivity extends Activity {
     private TabBar tabBar;
     /** 是否已通过家长口令进入正常界面。 */
     private boolean entered;
+    /** 等相机权限回调后自动开启摄像头提醒。 */
+    private boolean pendingEnableCam;
+    /** 刷新界面重建开关时抑制监听，避免误触发。 */
+    private boolean suppressCamEvent;
     /** 我的栏：关于信息。 */
     private TextView appAbout;
     private ScrollView mainScroll;
@@ -312,6 +316,18 @@ public class MainActivity extends Activity {
 
     // ────────────────────────── 主界面 ──────────────────────────
 
+    /** 真正打开摄像头提醒（开关和权限回调共用）。 */
+    private void enableCamera() {
+        GuardState.setCamOn(this, true);
+        CameraGuardService.start(this);
+        // 2.3.8：用户反馈「点了开启没有任何反应」——原来连一句提示都没有。
+        // 现在明确告诉家长「已开始，绿灯会亮」，并说明模型随包内置、不用等下载。
+        Toast.makeText(this,
+                "摄像头提醒已开启\n系统相机指示灯会亮，离太近会提醒",
+                Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
     private boolean hasCameraPermission() {
         return androidx.core.content.ContextCompat.checkSelfPermission(this,
                 android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -324,8 +340,10 @@ public class MainActivity extends Activity {
             boolean ok = results.length > 0
                     && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             if (ok) {
-                GuardState.setCamOn(this, true);
-                CameraGuardService.start(this);
+                if (pendingEnableCam) {
+                    pendingEnableCam = false;
+                    enableCamera();
+                }
             } else {
                 Toast.makeText(this, "没有相机权限，距离与姿势提醒打不开", Toast.LENGTH_LONG).show();
             }
@@ -681,22 +699,40 @@ public class MainActivity extends Activity {
         camSwitch.setText("启用摄像头提醒");
         camSwitch.setChecked(GuardState.camOn(this));
         camSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (suppressCamEvent) {
+                return;
+            }
             if (checked) {
                 if (!hasCameraPermission()) {
-                    // 先要权限；用户拒绝就把开关弹回去，不留「开了但没用」的假状态
+                    // 先要权限；授权回调里会自动把开关打开并启动服务
+                    pendingEnableCam = true;
                     requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
                     b.setChecked(false);
+                    Toast.makeText(this, "请允许使用相机", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                GuardState.setCamOn(this, true);
-                CameraGuardService.start(this);
+                enableCamera();
             } else {
                 GuardState.setCamOn(this, false);
                 CameraGuardService.stop(this);
+                Toast.makeText(this, "摄像头提醒已关闭", Toast.LENGTH_SHORT).show();
+                refresh();
             }
-            refresh();
         });
         box().addView(camSwitch);
+
+        box().addView(Ui.ghost(this, "打开检测预览（对照测试）", v -> {
+            if (!GuardState.camOn(this)) {
+                Toast.makeText(this, "请先打开上面的「启用摄像头提醒」", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (PostureMonitor.current() == null) {
+                Toast.makeText(this, "摄像头服务没在跑，请关掉开关再打开一次",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            startActivity(new android.content.Intent(this, CameraPreviewActivity.class));
+        }));
 
         camDistanceEdit = addEdit(box(), "离得太近的距离阈值（厘米，15–60）",
                 GuardState.camDistanceCm(this), Ui.INPUT_NUMBER);
@@ -924,13 +960,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // 口令卡是独立悬浮窗，不随 Activity 消失（真机：按 Home 后卡片还盖在豆包上）
         PinGate.closeIfShowing();
-        // 场景 A：还没通过口令，页面上没有任何家长信息，退出更干净
-        // 场景 B/C：已进家长模式，只退后台，保留现场
+        // 2.3.8：**离开即失效**。用户反馈「退出应用再进来就不用输密码了」——
+        // 根因是 entered 只在 onCreate 初始化，进程没死就一直 true，
+        // 而 onUserLeaveHint 又不 finish，于是再回来直接是家长界面。
+        // 现在只要用户按 Home / 切后台，就把 entered 清掉、回到占位页，
+        // 下次进来必须重新验证。（设置页里有家长隐私，不能靠「进程还活着」当凭证。）
+        revokeEntry();
+    }
+
+    /** 撤销家长模式：回到占位页并清掉 entered，下次进入必须重新验证。 */
+    private void revokeEntry() {
         if (!entered) {
-            finish();
+            return;
         }
+        entered = false;
+        PinGate.closeIfShowing();
+        showGatePlaceholder();
     }
 
     /** 门禁期间显示的中性占位页（不含任何配置信息，仅防白屏）。 */
@@ -975,6 +1021,17 @@ public class MainActivity extends Activity {
         }
         // 场景 C：已在首栏 → 退到后台而不是销毁（下次点图标回来还是原页面）
         moveTaskToBack(true);
+    }
+
+    /**
+     * 2.3.8：兜底。个别 ROM（MIUI 省电模式、多窗口）不回调 onUserLeaveHint，
+     * 但一定会走 onStop。这里再撤一次，宁可多验证一次也不能漏。
+     * 注意：口令卡弹出会让 Activity 失去焦点但不会 onStop，所以不会误杀。
+     */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        revokeEntry();
     }
 
     @Override

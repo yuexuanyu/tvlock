@@ -1039,8 +1039,8 @@
    "6",
    "4"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 5 个。",
+  "answer": 2,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -1237,8 +1237,8 @@
    "9",
    "7"
   ],
-  "answer": 1,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 8 个。",
+  "answer": 2,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -1327,8 +1327,8 @@
    "13",
    "4"
   ],
-  "answer": 0,
-  "explanation": "前面 12 人，小明就是第 12 + 1 = 5 个。",
+  "answer": 2,
+  "explanation": "前面 12 人，再加上小明自己，所以排第 13 个。",
   "type": "applied"
  },
  {
@@ -1417,8 +1417,8 @@
    "9",
    "7"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 8 个。",
+  "answer": 0,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -1525,8 +1525,8 @@
    "11",
    "12"
   ],
-  "answer": 2,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 11 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -1597,8 +1597,8 @@
    "6",
    "5"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 6 个。",
+  "answer": 1,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -1687,8 +1687,8 @@
    "14",
    "15"
   ],
-  "answer": 2,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 14 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -1777,8 +1777,8 @@
    "2",
    "9"
   ],
-  "answer": 2,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 2 个。",
+  "answer": 3,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -1867,8 +1867,8 @@
    "16",
    "15"
   ],
-  "answer": 3,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 15 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -1975,8 +1975,8 @@
    "5",
    "4"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 5 个。",
+  "answer": 0,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -2047,8 +2047,8 @@
    "5",
    "3"
   ],
-  "answer": 3,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 3 个。",
+  "answer": 2,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -2119,8 +2119,8 @@
    "16",
    "15"
   ],
-  "answer": 2,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 16 个。",
+  "answer": 1,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -2209,8 +2209,8 @@
    "6",
    "8"
   ],
-  "answer": 1,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 7 个。",
+  "answer": 0,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -2245,8 +2245,8 @@
    "3",
    "1"
   ],
-  "answer": 1,
-  "explanation": "前面 14 人，小明就是第 14 + 1 = 2 个。",
+  "answer": 0,
+  "explanation": "前面 14 人，再加上小明自己，所以排第 15 个。",
   "type": "applied"
  },
  {
@@ -2335,8 +2335,8 @@
    "2",
    "1"
   ],
-  "answer": 2,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 2 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -2425,8 +2425,8 @@
    "8",
    "10"
   ],
-  "answer": 1,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 9 个。",
+  "answer": 0,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -2479,8 +2479,8 @@
    "11",
    "9"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 10 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -2533,8 +2533,8 @@
    "4",
    "2"
   ],
-  "answer": 0,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 3 个。",
+  "answer": 1,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -2587,8 +2587,8 @@
    "11",
    "7"
   ],
-  "answer": 2,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 11 个。",
+  "answer": 3,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -2659,8 +2659,8 @@
    "4",
    "3"
   ],
-  "answer": 3,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 3 个。",
+  "answer": 2,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -2731,8 +2731,8 @@
    "6",
    "3"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 4 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -2785,8 +2785,8 @@
    "3",
    "9"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 8 个。",
+  "answer": 2,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -2839,8 +2839,8 @@
    "10",
    "4"
   ],
-  "answer": 1,
-  "explanation": "前面 9 人，小明就是第 9 + 1 = 5 个。",
+  "answer": 2,
+  "explanation": "前面 9 人，再加上小明自己，所以排第 10 个。",
   "type": "applied"
  },
  {
@@ -2893,8 +2893,8 @@
    "4",
    "5"
   ],
-  "answer": 3,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 5 个。",
+  "answer": 0,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -2965,8 +2965,8 @@
    "10",
    "7"
   ],
-  "answer": 0,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 9 个。",
+  "answer": 3,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -3073,8 +3073,8 @@
    "5",
    "6"
   ],
-  "answer": 2,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 5 个。",
+  "answer": 0,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -3127,8 +3127,8 @@
    "2",
    "3"
   ],
-  "answer": 2,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 2 个。",
+  "answer": 0,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -3199,8 +3199,8 @@
    "5",
    "2"
   ],
-  "answer": 1,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 4 个。",
+  "answer": 3,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -3235,8 +3235,8 @@
    "4",
    "12"
   ],
-  "answer": 0,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 11 个。",
+  "answer": 2,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -3289,8 +3289,8 @@
    "3",
    "5"
   ],
-  "answer": 0,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 2 个。",
+  "answer": 3,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -3325,8 +3325,8 @@
    "5",
    "8"
   ],
-  "answer": 0,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 4 个。",
+  "answer": 3,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -3379,8 +3379,8 @@
    "9",
    "11"
   ],
-  "answer": 0,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 10 个。",
+  "answer": 3,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -3397,8 +3397,8 @@
    "3",
    "7"
   ],
-  "answer": 1,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 2 个。",
+  "answer": 3,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -3433,8 +3433,8 @@
    "8",
    "6"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 7 个。",
+  "answer": 3,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -3469,8 +3469,8 @@
    "6",
    "13"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 12 个。",
+  "answer": 2,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -3505,8 +3505,8 @@
    "8",
    "6"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 7 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -3541,8 +3541,8 @@
    "6",
    "3"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 7 个。",
+  "answer": 3,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -3595,8 +3595,8 @@
    "4",
    "5"
   ],
-  "answer": 3,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 5 个。",
+  "answer": 1,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -4693,8 +4693,8 @@
    "3",
    "5"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 3 个。",
+  "answer": 1,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -4801,8 +4801,8 @@
    "5",
    "10"
   ],
-  "answer": 0,
-  "explanation": "前面 9 人，小明就是第 9 + 1 = 4 个。",
+  "answer": 3,
+  "explanation": "前面 9 人，再加上小明自己，所以排第 10 个。",
   "type": "applied"
  },
  {
@@ -4909,8 +4909,8 @@
    "12",
    "7"
   ],
-  "answer": 3,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 7 个。",
+  "answer": 2,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -5017,8 +5017,8 @@
    "5",
    "7"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 6 个。",
+  "answer": 2,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -5125,8 +5125,8 @@
    "3",
    "5"
   ],
-  "answer": 0,
-  "explanation": "前面 13 人，小明就是第 13 + 1 = 4 个。",
+  "answer": 1,
+  "explanation": "前面 13 人，再加上小明自己，所以排第 14 个。",
   "type": "applied"
  },
  {
@@ -5215,8 +5215,8 @@
    "9",
    "7"
   ],
-  "answer": 0,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 10 个。",
+  "answer": 3,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -5305,8 +5305,8 @@
    "17",
    "18"
   ],
-  "answer": 2,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 17 个。",
+  "answer": 1,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -5467,8 +5467,8 @@
    "6",
    "5"
   ],
-  "answer": 0,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 4 个。",
+  "answer": 3,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -5557,8 +5557,8 @@
    "13",
    "3"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 12 个。",
+  "answer": 3,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -5629,8 +5629,8 @@
    "5",
    "11"
   ],
-  "answer": 0,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 4 个。",
+  "answer": 3,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -5791,8 +5791,8 @@
    "8",
    "6"
   ],
-  "answer": 1,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 7 个。",
+  "answer": 2,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -5971,8 +5971,8 @@
    "11",
    "2"
   ],
-  "answer": 1,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 12 个。",
+  "answer": 3,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -6043,8 +6043,8 @@
    "6",
    "8"
   ],
-  "answer": 0,
-  "explanation": "前面 12 人，小明就是第 12 + 1 = 7 个。",
+  "answer": 1,
+  "explanation": "前面 12 人，再加上小明自己，所以排第 13 个。",
   "type": "applied"
  },
  {
@@ -6097,8 +6097,8 @@
    "2",
    "1"
   ],
-  "answer": 2,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 2 个。",
+  "answer": 0,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -6187,8 +6187,8 @@
    "6",
    "7"
   ],
-  "answer": 2,
-  "explanation": "前面 9 人，小明就是第 9 + 1 = 6 个。",
+  "answer": 0,
+  "explanation": "前面 9 人，再加上小明自己，所以排第 10 个。",
   "type": "applied"
  },
  {
@@ -6259,8 +6259,8 @@
    "11",
    "12"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 11 个。",
+  "answer": 1,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -6313,8 +6313,8 @@
    "1",
    "3"
   ],
-  "answer": 1,
-  "explanation": "前面 9 人，小明就是第 9 + 1 = 2 个。",
+  "answer": 0,
+  "explanation": "前面 9 人，再加上小明自己，所以排第 10 个。",
   "type": "applied"
  },
  {
@@ -6385,8 +6385,8 @@
    "2",
    "4"
   ],
-  "answer": 1,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 3 个。",
+  "answer": 0,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -6457,8 +6457,8 @@
    "15",
    "5"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 14 个。",
+  "answer": 3,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -6529,8 +6529,8 @@
    "10",
    "8"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 9 个。",
+  "answer": 0,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -6583,8 +6583,8 @@
    "9",
    "10"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 9 个。",
+  "answer": 1,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -6655,8 +6655,8 @@
    "7",
    "6"
   ],
-  "answer": 3,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 6 个。",
+  "answer": 1,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -6745,8 +6745,8 @@
    "14",
    "3"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 15 个。",
+  "answer": 3,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -6817,8 +6817,8 @@
    "4",
    "3"
   ],
-  "answer": 3,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 3 个。",
+  "answer": 1,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -6889,8 +6889,8 @@
    "5",
    "2"
   ],
-  "answer": 1,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 3 个。",
+  "answer": 0,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -6943,8 +6943,8 @@
    "3",
    "2"
   ],
-  "answer": 3,
-  "explanation": "前面 15 人，小明就是第 15 + 1 = 2 个。",
+  "answer": 1,
+  "explanation": "前面 15 人，再加上小明自己，所以排第 16 个。",
   "type": "applied"
  },
  {
@@ -7015,8 +7015,8 @@
    "12",
    "14"
   ],
-  "answer": 1,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 13 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -7069,8 +7069,8 @@
    "12",
    "2"
   ],
-  "answer": 0,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 13 个。",
+  "answer": 3,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -7123,8 +7123,8 @@
    "4",
    "5"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 4 个。",
+  "answer": 0,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -7177,8 +7177,8 @@
    "3",
    "5"
   ],
-  "answer": 1,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 4 个。",
+  "answer": 0,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -12479,8 +12479,8 @@
    "2",
    "1"
   ],
-  "answer": 2,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 2 个。",
+  "answer": 1,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -12623,8 +12623,8 @@
    "10",
    "9"
   ],
-  "answer": 2,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 10 个。",
+  "answer": 0,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -12749,8 +12749,8 @@
    "6",
    "10"
   ],
-  "answer": 1,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 9 个。",
+  "answer": 2,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -12893,8 +12893,8 @@
    "2",
    "11"
   ],
-  "answer": 1,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 12 个。",
+  "answer": 2,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -13037,8 +13037,8 @@
    "2",
    "6"
   ],
-  "answer": 0,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 3 个。",
+  "answer": 3,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -13163,8 +13163,8 @@
    "6",
    "5"
   ],
-  "answer": 2,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 6 个。",
+  "answer": 1,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -13307,8 +13307,8 @@
    "9",
    "8"
   ],
-  "answer": 0,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 7 个。",
+  "answer": 1,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -13451,8 +13451,8 @@
    "13",
    "12"
   ],
-  "answer": 2,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 13 个。",
+  "answer": 1,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -13577,8 +13577,8 @@
    "2",
    "3"
   ],
-  "answer": 3,
-  "explanation": "前面 11 人，小明就是第 11 + 1 = 3 个。",
+  "answer": 0,
+  "explanation": "前面 11 人，再加上小明自己，所以排第 12 个。",
   "type": "applied"
  },
  {
@@ -13703,8 +13703,8 @@
    "4",
    "7"
   ],
-  "answer": 1,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 5 个。",
+  "answer": 3,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -13847,8 +13847,8 @@
    "3",
    "1"
   ],
-  "answer": 0,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 2 个。",
+  "answer": 1,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -13973,8 +13973,8 @@
    "3",
    "4"
   ],
-  "answer": 2,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 3 个。",
+  "answer": 1,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -14117,8 +14117,8 @@
    "12",
    "14"
   ],
-  "answer": 0,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 13 个。",
+  "answer": 1,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -14261,8 +14261,8 @@
    "3",
    "9"
   ],
-  "answer": 1,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 8 个。",
+  "answer": 2,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -14387,8 +14387,8 @@
    "3",
    "4"
   ],
-  "answer": 2,
-  "explanation": "前面 6 人，小明就是第 6 + 1 = 3 个。",
+  "answer": 1,
+  "explanation": "前面 6 人，再加上小明自己，所以排第 7 个。",
   "type": "applied"
  },
  {
@@ -14513,8 +14513,8 @@
    "9",
    "4"
   ],
-  "answer": 3,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 4 个。",
+  "answer": 2,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -14603,8 +14603,8 @@
    "16",
    "4"
   ],
-  "answer": 0,
-  "explanation": "前面 15 人，小明就是第 15 + 1 = 3 个。",
+  "answer": 2,
+  "explanation": "前面 15 人，再加上小明自己，所以排第 16 个。",
   "type": "applied"
  },
  {
@@ -14693,8 +14693,8 @@
    "11",
    "9"
   ],
-  "answer": 0,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 10 个。",
+  "answer": 1,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -14873,8 +14873,8 @@
    "11",
    "3"
   ],
-  "answer": 1,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 4 个。",
+  "answer": 2,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -16295,8 +16295,8 @@
    "2",
    "5"
   ],
-  "answer": 1,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 6 个。",
+  "answer": 2,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -16439,8 +16439,8 @@
    "11",
    "6"
   ],
-  "answer": 1,
-  "explanation": "前面 10 人，小明就是第 10 + 1 = 5 个。",
+  "answer": 2,
+  "explanation": "前面 10 人，再加上小明自己，所以排第 11 个。",
   "type": "applied"
  },
  {
@@ -16583,8 +16583,8 @@
    "1",
    "13"
   ],
-  "answer": 0,
-  "explanation": "前面 12 人，小明就是第 12 + 1 = 2 个。",
+  "answer": 3,
+  "explanation": "前面 12 人，再加上小明自己，所以排第 13 个。",
   "type": "applied"
  },
  {
@@ -16709,8 +16709,8 @@
    "18",
    "4"
   ],
-  "answer": 1,
-  "explanation": "前面 3 人，小明就是第 3 + 1 = 17 个。",
+  "answer": 3,
+  "explanation": "前面 3 人，再加上小明自己，所以排第 4 个。",
   "type": "applied"
  },
  {
@@ -16853,8 +16853,8 @@
    "7",
    "5"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 6 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -16979,8 +16979,8 @@
    "2",
    "10"
   ],
-  "answer": 0,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 9 个。",
+  "answer": 2,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -17123,8 +17123,8 @@
    "6",
    "5"
   ],
-  "answer": 3,
-  "explanation": "前面 9 人，小明就是第 9 + 1 = 5 个。",
+  "answer": 1,
+  "explanation": "前面 9 人，再加上小明自己，所以排第 10 个。",
   "type": "applied"
  },
  {
@@ -17267,8 +17267,8 @@
    "6",
    "5"
   ],
-  "answer": 3,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 5 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -17393,8 +17393,8 @@
    "7",
    "8"
   ],
-  "answer": 3,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 8 个。",
+  "answer": 1,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -17519,8 +17519,8 @@
    "17",
    "3"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 16 个。",
+  "answer": 3,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -17663,8 +17663,8 @@
    "3",
    "5"
   ],
-  "answer": 2,
-  "explanation": "前面 1 人，小明就是第 1 + 1 = 3 个。",
+  "answer": 0,
+  "explanation": "前面 1 人，再加上小明自己，所以排第 2 个。",
   "type": "applied"
  },
  {
@@ -17789,8 +17789,8 @@
    "6",
    "7"
   ],
-  "answer": 2,
-  "explanation": "前面 4 人，小明就是第 4 + 1 = 6 个。",
+  "answer": 0,
+  "explanation": "前面 4 人，再加上小明自己，所以排第 5 个。",
   "type": "applied"
  },
  {
@@ -17897,8 +17897,8 @@
    "7",
    "13"
   ],
-  "answer": 0,
-  "explanation": "前面 12 人，小明就是第 12 + 1 = 8 个。",
+  "answer": 3,
+  "explanation": "前面 12 人，再加上小明自己，所以排第 13 个。",
   "type": "applied"
  },
  {
@@ -18041,8 +18041,8 @@
    "6",
    "8"
   ],
-  "answer": 0,
-  "explanation": "前面 5 人，小明就是第 5 + 1 = 9 个。",
+  "answer": 2,
+  "explanation": "前面 5 人，再加上小明自己，所以排第 6 个。",
   "type": "applied"
  },
  {
@@ -18167,8 +18167,8 @@
    "12",
    "9"
   ],
-  "answer": 1,
-  "explanation": "前面 8 人，小明就是第 8 + 1 = 11 个。",
+  "answer": 3,
+  "explanation": "前面 8 人，再加上小明自己，所以排第 9 个。",
   "type": "applied"
  },
  {
@@ -18311,8 +18311,8 @@
    "13",
    "14"
   ],
-  "answer": 2,
-  "explanation": "前面 7 人，小明就是第 7 + 1 = 13 个。",
+  "answer": 1,
+  "explanation": "前面 7 人，再加上小明自己，所以排第 8 个。",
   "type": "applied"
  },
  {
@@ -18437,8 +18437,8 @@
    "9",
    "3"
   ],
-  "answer": 0,
-  "explanation": "前面 2 人，小明就是第 2 + 1 = 10 个。",
+  "answer": 3,
+  "explanation": "前面 2 人，再加上小明自己，所以排第 3 个。",
   "type": "applied"
  },
  {
@@ -43694,5 +43694,707 @@
   "answer": 0,
   "explanation": "比是 1:3，水是 3 份共 39 毫升，一份 13 毫升，果汁 1 份就是 1 × 13 = 13 毫升。",
   "type": "applied"
+ },
+ {
+  "id": "app1519",
+  "subject": "数学",
+  "grade": "一年级",
+  "term": "上册",
+  "order": 2,
+  "knowledge_point": "找规律",
+  "stem": "按规律填空：2、4、6、8、（　）",
+  "options": [
+   "9",
+   "10",
+   "11",
+   "12"
+  ],
+  "answer": 1,
+  "explanation": "每次加 2，所以 8+2=10。",
+  "type": "extended"
+ },
+ {
+  "id": "app1520",
+  "subject": "数学",
+  "grade": "一年级",
+  "term": "上册",
+  "order": 2,
+  "knowledge_point": "找规律",
+  "stem": "按规律填空：1、3、5、7、（　）",
+  "options": [
+   "8",
+   "9",
+   "10",
+   "11"
+  ],
+  "answer": 1,
+  "explanation": "每次加 2 的奇数序列，7+2=9。",
+  "type": "extended"
+ },
+ {
+  "id": "app1521",
+  "subject": "数学",
+  "grade": "一年级",
+  "term": "上册",
+  "order": 2,
+  "knowledge_point": "比多比少",
+  "stem": "小红有 8 颗糖，比小明多 3 颗，小明有几颗？",
+  "options": [
+   "11 颗",
+   "5 颗",
+   "3 颗",
+   "8 颗"
+  ],
+  "answer": 1,
+  "explanation": "小红比小明多，说明小明少：8-3=5 颗。",
+  "type": "extended"
+ },
+ {
+  "id": "app1522",
+  "subject": "数学",
+  "grade": "一年级",
+  "term": "上册",
+  "order": 2,
+  "knowledge_point": "数图形",
+  "stem": "一个正方形剪掉一个角，还剩几个角？",
+  "options": [
+   "3 个",
+   "4 个",
+   "5 个",
+   "6 个"
+  ],
+  "answer": 2,
+  "explanation": "沿对角线剪掉一个角，原来的角少 1 个、新出现 2 个，所以 4-1+2=5 个。",
+  "type": "extended"
+ },
+ {
+  "id": "app1523",
+  "subject": "数学",
+  "grade": "二年级",
+  "term": "上册",
+  "order": 4,
+  "knowledge_point": "植树问题",
+  "stem": "一条 20 米的小路，每隔 5 米种一棵树，两端都种，一共种几棵？",
+  "options": [
+   "4 棵",
+   "5 棵",
+   "6 棵",
+   "3 棵"
+  ],
+  "answer": 1,
+  "explanation": "20÷5=4 段，两端都种时棵数 = 段数+1 = 5 棵。",
+  "type": "extended"
+ },
+ {
+  "id": "app1524",
+  "subject": "数学",
+  "grade": "二年级",
+  "term": "上册",
+  "order": 4,
+  "knowledge_point": "周期问题",
+  "stem": "一串珠子按「红红蓝」重复排列，第 11 颗是什么颜色？",
+  "options": [
+   "红",
+   "蓝",
+   "绿",
+   "黄"
+  ],
+  "answer": 0,
+  "explanation": "每 3 颗一循环，11÷3=3 余 2，所以是循环里的第 2 颗：红。",
+  "type": "extended"
+ },
+ {
+  "id": "app1525",
+  "subject": "数学",
+  "grade": "二年级",
+  "term": "上册",
+  "order": 4,
+  "knowledge_point": "和差问题",
+  "stem": "两个数的和是 20，差是 4，较大的数是几？",
+  "options": [
+   "12",
+   "8",
+   "14",
+   "10"
+  ],
+  "answer": 0,
+  "explanation": "较大数=（和+差）÷2=（20+4）÷2=12。",
+  "type": "extended"
+ },
+ {
+  "id": "app1526",
+  "subject": "数学",
+  "grade": "二年级",
+  "term": "上册",
+  "order": 4,
+  "knowledge_point": "多余条件",
+  "stem": "小明有 5 支铅笔、3 块橡皮，妈妈又给他 2 支铅笔。他现在有几支铅笔？",
+  "options": [
+   "10 支",
+   "7 支",
+   "5 支",
+   "8 支"
+  ],
+  "answer": 1,
+  "explanation": "橡皮是干扰条件。铅笔 5+2=7 支。",
+  "type": "extended"
+ },
+ {
+  "id": "app1527",
+  "subject": "数学",
+  "grade": "二年级",
+  "term": "上册",
+  "order": 4,
+  "knowledge_point": "还原问题",
+  "stem": "一个数先加 6，再减 4，结果是 9。这个数是多少？",
+  "options": [
+   "7",
+   "11",
+   "9",
+   "5"
+  ],
+  "answer": 0,
+  "explanation": "倒着算：9+4-6=7。",
+  "type": "extended"
+ },
+ {
+  "id": "app1528",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "周长",
+  "stem": "两个边长 3 厘米的正方形拼成一个长方形，周长是多少厘米？",
+  "options": [
+   "24 厘米",
+   "18 厘米",
+   "12 厘米",
+   "20 厘米"
+  ],
+  "answer": 1,
+  "explanation": "拼成长 6、宽 3 的长方形，周长=（6+3）×2=18 厘米。",
+  "type": "extended"
+ },
+ {
+  "id": "app1529",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "面积",
+  "stem": "一个长方形长 8 米、宽 5 米。如果把长增加 2 米，面积增加多少平方米？",
+  "options": [
+   "10 平方米",
+   "16 平方米",
+   "40 平方米",
+   "50 平方米"
+  ],
+  "answer": 0,
+  "explanation": "增加的是 2×5=10 平方米（宽不变）。",
+  "type": "extended"
+ },
+ {
+  "id": "app1530",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "时间计算",
+  "stem": "从上午 8:20 到 10:05，经过了多少分钟？",
+  "options": [
+   "85 分钟",
+   "105 分钟",
+   "95 分钟",
+   "115 分钟"
+  ],
+  "answer": 1,
+  "explanation": "8:20→10:00 是 100 分钟，再加 5 分钟=105 分钟。",
+  "type": "extended"
+ },
+ {
+  "id": "app1531",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "等量代换",
+  "stem": "1 只鸡换 3 只鸭，1 只鸭换 2 只鹅。1 只鸡能换几只鹅？",
+  "options": [
+   "5 只",
+   "6 只",
+   "3 只",
+   "9 只"
+  ],
+  "answer": 1,
+  "explanation": "3×2=6 只鹅。",
+  "type": "extended"
+ },
+ {
+  "id": "app1532",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "逻辑推理",
+  "stem": "甲、乙、丙三人中，甲比乙高，丙比甲高。谁最矮？",
+  "options": [
+   "甲",
+   "乙",
+   "丙",
+   "一样高"
+  ],
+  "answer": 1,
+  "explanation": "丙>甲>乙，所以乙最矮。",
+  "type": "extended"
+ },
+ {
+  "id": "app1533",
+  "subject": "数学",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "抽屉原理",
+  "stem": "有 4 个苹果要放进 3 个盘子，至少有一个盘子里放几个？",
+  "options": [
+   "1 个",
+   "2 个",
+   "3 个",
+   "4 个"
+  ],
+  "answer": 1,
+  "explanation": "4 个放进 3 个盘子，至少一个盘子放 2 个（4÷3=1 余 1）。",
+  "type": "extended"
+ },
+ {
+  "id": "app1534",
+  "subject": "数学",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "鸡兔同笼",
+  "stem": "笼子里有鸡和兔共 10 只，腿共 28 条。兔有几只？",
+  "options": [
+   "4 只",
+   "5 只",
+   "6 只",
+   "3 只"
+  ],
+  "answer": 0,
+  "explanation": "假设全是鸡只有 20 条腿，少了 8 条；每换一只兔多 2 条腿，8÷2=4 只兔。",
+  "type": "extended"
+ },
+ {
+  "id": "app1535",
+  "subject": "数学",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "平均数",
+  "stem": "小明前 3 次数学测验平均 85 分，第 4 次考了 93 分。四次的平均分是多少？",
+  "options": [
+   "87 分",
+   "89 分",
+   "88 分",
+   "90 分"
+  ],
+  "answer": 0,
+  "explanation": "总分=85×3+93=348，平均=348÷4=87 分。",
+  "type": "extended"
+ },
+ {
+  "id": "app1536",
+  "subject": "数学",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "简便运算",
+  "stem": "计算：25 × 16 等于多少？",
+  "options": [
+   "300",
+   "400",
+   "350",
+   "450"
+  ],
+  "answer": 1,
+  "explanation": "25×16=25×4×4=100×4=400。",
+  "type": "extended"
+ },
+ {
+  "id": "app1537",
+  "subject": "数学",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "相遇问题",
+  "stem": "两地相距 300 千米，两车同时相向而行，速度分别 40 和 60 千米/时。几小时相遇？",
+  "options": [
+   "2 小时",
+   "3 小时",
+   "4 小时",
+   "5 小时"
+  ],
+  "answer": 1,
+  "explanation": "速度和=100 千米/时，300÷100=3 小时。",
+  "type": "extended"
+ },
+ {
+  "id": "app1538",
+  "subject": "数学",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "角度",
+  "stem": "一个三角形的两个角分别是 45°和 60°，第三个角是多少度？",
+  "options": [
+   "65°",
+   "75°",
+   "85°",
+   "95°"
+  ],
+  "answer": 1,
+  "explanation": "三角形内角和 180°，180-45-60=75°。",
+  "type": "extended"
+ },
+ {
+  "id": "app1539",
+  "subject": "数学",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "分数应用",
+  "stem": "一本书 120 页，小明看了 3/4，还剩多少页没看？",
+  "options": [
+   "30 页",
+   "40 页",
+   "90 页",
+   "60 页"
+  ],
+  "answer": 0,
+  "explanation": "剩下 1-3/4=1/4，120×1/4=30 页。",
+  "type": "extended"
+ },
+ {
+  "id": "app1540",
+  "subject": "数学",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "方程",
+  "stem": "一个数的 3 倍减去 7 等于 20，这个数是多少？",
+  "options": [
+   "7",
+   "9",
+   "11",
+   "13"
+  ],
+  "answer": 1,
+  "explanation": "3x-7=20，3x=27，x=9。",
+  "type": "extended"
+ },
+ {
+  "id": "app1541",
+  "subject": "数学",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "体积",
+  "stem": "一个长方体长 5 厘米、宽 4 厘米、高 3 厘米，体积是多少立方厘米？",
+  "options": [
+   "47",
+   "60",
+   "120",
+   "20"
+  ],
+  "answer": 1,
+  "explanation": "体积=长×宽×高=5×4×3=60 立方厘米。",
+  "type": "extended"
+ },
+ {
+  "id": "app1542",
+  "subject": "数学",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "归一问题",
+  "stem": "3 台机器 4 小时生产 240 个零件。1 台机器 1 小时生产多少个？",
+  "options": [
+   "20 个",
+   "60 个",
+   "80 个",
+   "15 个"
+  ],
+  "answer": 0,
+  "explanation": "240÷3÷4=20 个。",
+  "type": "extended"
+ },
+ {
+  "id": "app1543",
+  "subject": "数学",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "周期",
+  "stem": "今天是星期三，再过 30 天是星期几？",
+  "options": [
+   "星期四",
+   "星期五",
+   "星期六",
+   "星期日"
+  ],
+  "answer": 1,
+  "explanation": "30÷7=4 余 2，星期三往后数 2 天是星期五。",
+  "type": "extended"
+ },
+ {
+  "id": "app1544",
+  "subject": "数学",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "工程问题",
+  "stem": "一项工程甲单独做 10 天完成，乙单独做 15 天完成。两人合作几天完成？",
+  "options": [
+   "5 天",
+   "6 天",
+   "8 天",
+   "12 天"
+  ],
+  "answer": 1,
+  "explanation": "甲每天 1/10，乙每天 1/15，合起来 1/6，所以 6 天。",
+  "type": "extended"
+ },
+ {
+  "id": "app1545",
+  "subject": "数学",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "浓度",
+  "stem": "100 克盐水中含盐 20 克，再加入 100 克水后，浓度是多少？",
+  "options": [
+   "20%",
+   "15%",
+   "10%",
+   "12%"
+  ],
+  "answer": 2,
+  "explanation": "盐还是 20 克，总重变 200 克，20÷200=10%。",
+  "type": "extended"
+ },
+ {
+  "id": "app1546",
+  "subject": "数学",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "比例",
+  "stem": "甲、乙两数的比是 3:5，两数和是 48，乙数是多少？",
+  "options": [
+   "18",
+   "30",
+   "24",
+   "36"
+  ],
+  "answer": 1,
+  "explanation": "总共 8 份，每份 48÷8=6，乙=5×6=30。",
+  "type": "extended"
+ },
+ {
+  "id": "app1547",
+  "subject": "数学",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "圆",
+  "stem": "一个圆的半径是 4 厘米，它的面积是多少平方厘米？（π 取 3.14）",
+  "options": [
+   "25.12",
+   "50.24",
+   "12.56",
+   "100.48"
+  ],
+  "answer": 1,
+  "explanation": "面积=πr²=3.14×16=50.24 平方厘米。",
+  "type": "extended"
+ },
+ {
+  "id": "app1548",
+  "subject": "数学",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "圆柱",
+  "stem": "一个圆柱底面半径 3 厘米、高 10 厘米，体积是多少立方厘米？（π 取 3.14）",
+  "options": [
+   "282.6",
+   "94.2",
+   "314",
+   "188.4"
+  ],
+  "answer": 0,
+  "explanation": "体积=πr²h=3.14×9×10=282.6 立方厘米。",
+  "type": "extended"
+ },
+ {
+  "id": "app1549",
+  "subject": "语文",
+  "grade": "三年级",
+  "term": "上册",
+  "order": 6,
+  "knowledge_point": "成语理解",
+  "stem": "「画蛇添足」这个成语告诉我们什么道理？",
+  "options": [
+   "做事要快",
+   "多此一举反而坏事",
+   "要善于画画",
+   "要团结合作"
+  ],
+  "answer": 1,
+  "explanation": "蛇本来没有脚，画上脚反而多余，比喻做了多余的事反而不好。",
+  "type": "extended"
+ },
+ {
+  "id": "app1550",
+  "subject": "语文",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "古诗",
+  "stem": "「不识庐山真面目，只缘身在此山中」出自哪位诗人？",
+  "options": [
+   "李白",
+   "杜甫",
+   "苏轼",
+   "王维"
+  ],
+  "answer": 2,
+  "explanation": "出自苏轼《题西林壁》。",
+  "type": "extended"
+ },
+ {
+  "id": "app1551",
+  "subject": "语文",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "修辞",
+  "stem": "「弯弯的月亮像一只小船」用了什么修辞手法？",
+  "options": [
+   "拟人",
+   "比喻",
+   "夸张",
+   "排比"
+  ],
+  "answer": 1,
+  "explanation": "用「像」把月亮比作小船，是比喻。",
+  "type": "extended"
+ },
+ {
+  "id": "app1552",
+  "subject": "语文",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "词语辨析",
+  "stem": "下列词语中，与「兴高采烈」意思最接近的是：",
+  "options": [
+   "无精打采",
+   "兴致勃勃",
+   "垂头丧气",
+   "心平气和"
+  ],
+  "answer": 1,
+  "explanation": "两者都表示兴致高、情绪好。",
+  "type": "extended"
+ },
+ {
+  "id": "app1553",
+  "subject": "语文",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "文言文",
+  "stem": "「守株待兔」中的「株」指的是什么？",
+  "options": [
+   "树干",
+   "树桩",
+   "树枝",
+   "树根"
+  ],
+  "answer": 1,
+  "explanation": "「株」是露在地面上的树桩。",
+  "type": "extended"
+ },
+ {
+  "id": "app1554",
+  "subject": "英语",
+  "grade": "四年级",
+  "term": "上册",
+  "order": 8,
+  "knowledge_point": "时态",
+  "stem": "She ___ to school every day.",
+  "options": [
+   "go",
+   "goes",
+   "going",
+   "went"
+  ],
+  "answer": 1,
+  "explanation": "主语是第三人称单数，every day 用一般现在时，动词加 -es。",
+  "type": "extended"
+ },
+ {
+  "id": "app1555",
+  "subject": "英语",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "介词",
+  "stem": "The book is ___ the desk.（书在桌子上面）",
+  "options": [
+   "in",
+   "on",
+   "under",
+   "at"
+  ],
+  "answer": 1,
+  "explanation": "表示在物体表面上用 on。",
+  "type": "extended"
+ },
+ {
+  "id": "app1556",
+  "subject": "英语",
+  "grade": "五年级",
+  "term": "上册",
+  "order": 10,
+  "knowledge_point": "比较级",
+  "stem": "This box is ___ than that one.",
+  "options": [
+   "heavy",
+   "heavyer",
+   "heavier",
+   "most heavy"
+  ],
+  "answer": 2,
+  "explanation": "heavy 变比较级把 y 变 i 加 er：heavier。",
+  "type": "extended"
+ },
+ {
+  "id": "app1557",
+  "subject": "英语",
+  "grade": "六年级",
+  "term": "上册",
+  "order": 12,
+  "knowledge_point": "疑问词",
+  "stem": "___ are you going to do tomorrow?",
+  "options": [
+   "What",
+   "Where",
+   "When",
+   "Who"
+  ],
+  "answer": 0,
+  "explanation": "问「要做什么」用 What。",
+  "type": "extended"
  }
 ]
