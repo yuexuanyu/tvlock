@@ -150,17 +150,21 @@ public final class ConfigSync {
     /**
      * 应用服务端配置。
      *
-     * <p>2.3.6：如果本地刚改过（{@link GuardState#localEditAt} 比服务端配置新），
-     * 就**跳过数值覆盖** —— 否则家长改完 30 秒内就被拉回旧值，表现为「改了不生效」。
-     * 年级/科目这类非数值项不受影响（它们由家长在列表里点选，同步覆盖风险低）。
+     * <p>2.6.1 修「改了不生效」的结构性根因：旧版靠 `updated_at` 与本地 10 分钟
+     * 时间窗做覆盖仲裁，而服务端从不写 `updated_at` → 启发式恒真、且只护 3/9 字段，
+     * 一次 set_config 会「部分生效」产生两端不一致。现在改用服务端单调递增的
+     * {@code rev} 做 last-write-wins：只有远程 rev 更新才**全量**应用 9 个键。
+     * 兼容老信封：没有 rev 时退回旧 cfg 字典格式。
      */
-    public static void apply(Context ctx, JSONObject cfg) {
-        long remoteAt = cfg.optLong("updated_at", 0L) * 1000L;
-        long localAt = GuardState.localEditAt(ctx);
-        // 服务端没给时间戳时保守处理：本地 5 分钟内改过就不覆盖数值
-        boolean keepLocal = localAt > 0L
-                && (remoteAt <= 0L || localAt > remoteAt)
-                && (GuardState.now() - localAt < 10L * 60_000L);
+    public static void apply(Context ctx, JSONObject envelope) {
+        JSONObject cfg = envelope;
+        long remoteRev = envelope.optLong("rev", -1L);
+        if (envelope.has("cfg") && envelope.optJSONObject("cfg") != null) {
+            cfg = envelope.optJSONObject("cfg");
+        }
+        if (remoteRev >= 0L && remoteRev <= GuardState.configRev(ctx)) {
+            return;                       // 本地这份不比服务端旧，不覆盖
+        }
         try {
             String g = cfg.optString("grade", "");
             if (!g.isEmpty()) {
@@ -179,13 +183,13 @@ public final class ConfigSync {
                 GuardState.setSubjects(ctx, set);
                 QuestionBank.setSubjects(set);
             }
-            if (cfg.has("watch_minutes") && !keepLocal) {
+            if (cfg.has("watch_minutes")) {
                 GuardState.setWatchMinutes(ctx, cfg.optInt("watch_minutes"));
             }
-            if (cfg.has("questions_per_round") && !keepLocal) {
+            if (cfg.has("questions_per_round")) {
                 GuardState.setQuestionsPerRound(ctx, cfg.optInt("questions_per_round"));
             }
-            if (cfg.has("rest_every_minutes") && !keepLocal) {
+            if (cfg.has("rest_every_minutes")) {
                 GuardState.setRestEveryMinutes(ctx, cfg.optInt("rest_every_minutes"));
             }
             if (cfg.has("rest_minutes")) {
@@ -199,6 +203,9 @@ public final class ConfigSync {
             }
             if (cfg.has("game_control")) {
                 GuardState.setGameControl(ctx, cfg.optBoolean("game_control"));
+            }
+            if (remoteRev >= 0L) {
+                GuardState.setConfigRev(ctx, remoteRev);
             }
         } catch (Throwable e) {
             Log.w(TAG, "apply 失败", e);

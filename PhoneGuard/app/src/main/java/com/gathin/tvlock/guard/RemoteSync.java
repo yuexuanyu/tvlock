@@ -56,11 +56,18 @@ public final class RemoteSync {
             if (!r.optBoolean("ok")) {
                 return null;
             }
-            // 上报成功才清崩溃记录：失败时留着下次再报，不能丢证据。
-            if (AppCrash.pending(ctx).length() > 0) {
+            // 2.6.1：只有服务端确认把崩溃写入 append-only 历史表才清本地记录。
+            // 旧版只要 ok:true 就 drain，而服务端当时用 INSERT OR REPLACE 覆盖快照，
+            // 下一次心跳会把崩溃抹掉 —— 这正是 only_crash=1 长期 0 条的根因。
+            if (AppCrash.pending(ctx).length() > 0 && r.optBoolean("crash_ack", false)) {
                 AppCrash.drain(ctx);
             }
             JSONObject cfg = r.optJSONObject("config");
+            // 2.6.1：poll 返回的配置要真正应用（旧版两处调用方都丢弃返回值，
+            // 导致网页端改规则手机永远收不到）。按 rev 做 LWW，见 ConfigSync.apply。
+            if (cfg != null) {
+                ConfigSync.apply(ctx, cfg);
+            }
             JSONArray cmds = r.optJSONArray("commands");
             if (cmds != null) {
                 for (int i = 0; i < cmds.length(); i++) {

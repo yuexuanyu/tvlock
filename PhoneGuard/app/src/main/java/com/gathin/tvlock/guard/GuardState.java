@@ -144,6 +144,17 @@ public final class GuardState {
         return prefs(ctx).getLong(K_LOCAL_EDIT_AT, 0L);
     }
 
+    /** 2.6.1：账号配置的 rev（服务端单调版本号），用于 last-write-wins 仲裁。 */
+    private static final String K_CONFIG_REV = "config_rev";
+
+    public static long configRev(Context ctx) {
+        return prefs(ctx).getLong(K_CONFIG_REV, -1L);
+    }
+
+    public static void setConfigRev(Context ctx, long rev) {
+        prefs(ctx).edit().putLong(K_CONFIG_REV, rev).apply();
+    }
+
     public static int questionsPerRound(Context ctx) {
         return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, 3));
     }

@@ -449,10 +449,10 @@ def main():
     dev_row = srv_mod.STORE.device(dev5)
     check("设备已绑到新账号", dev_row["account_id"] is not None, str(dev_row["account_id"]))
 
-    # f) 已绑定后再扫同一个码 → 直接进管理端（免登录）
+    # f) 2.6.1：已绑定设备扫码**不得**直接发会话（安全修复）
     code, body, r2 = req("GET", "/q/" + tok5, port=port)
-    check("已绑定再扫直接进管理端（302 + 会话）",
-          code == 303 and "s=" in (cookie_of(r2) or ""), "%s %s" % (code, cookie_of(r2)[:20]))
+    check("已绑定再扫不直接发会话",
+          "s=" not in (cookie_of(r2) or ""), "%s %s" % (code, cookie_of(r2)[:20]))
 
     # g) 过期令牌被拒
     old_tok, _ = srv_mod.STORE.qr_token(dev5, ttl=-10)

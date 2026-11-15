@@ -48,6 +48,12 @@
          this permission (protection level normal, so it is granted at install). Ignored on other TVs. -->
     <uses-permission android:name="yandex.tv.permission.ACCESS_TV_SOURCE" />
 
+    <!-- 2.6.1：signature 级权限，禁止第三方 App 发广播直接 reset_now 解锁。
+         <permission> 必须在 <manifest> 顶层，不能放进 <application>（AAPT 会报错）。 -->
+    <permission
+        android:name="com.ts.launcher.permission.GATE_CONFIG"
+        android:protectionLevel="signature" />
+
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
     <queries>
@@ -274,7 +280,8 @@
 
         <receiver
             android:name=".GateCommandReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="com.ts.launcher.permission.GATE_CONFIG">
             <intent-filter>
                 <action android:name="com.ts.launcher.action.GATE_CONFIG" />
             </intent-filter>

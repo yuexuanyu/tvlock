@@ -56,6 +56,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -289,10 +290,20 @@ CREATE TABLE IF NOT EXISTS phone_status (
     status     TEXT,
     updated    INTEGER
 );
+-- 2.6.1：崩溃栈必须 append-only。phone_status 是「最新快照」，下一次 30s 心跳
+-- 会覆盖掉上一次带的 crash 字段，导致 /admin/phone-status?only_crash=1 永远 0 条。
+CREATE TABLE IF NOT EXISTS crash_reports (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    body       TEXT,
+    created    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_crash_account ON crash_reports(account_id, created);
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
-    updated    INTEGER
+    updated    INTEGER,
+    rev        INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -606,20 +617,25 @@ class Store:
                    "rest_every_minutes", "rest_minutes",
                    "game_minutes_per", "game_questions_per", "game_control")
 
-    def get_account_config(self, account_id):
+    def get_account_config(self, account_id, with_meta=False):
+        """2.6.1：返回配置；with_meta=True 时带 rev/updated_at 供客户端做 LWW 仲裁。"""
         con = self._conn()
         try:
-            r = con.execute("SELECT cfg FROM account_config WHERE account_id=?",
+            r = con.execute("SELECT cfg,updated,rev FROM account_config WHERE account_id=?",
                             (account_id,)).fetchone()
         finally:
             con.close()
         if not r or not r["cfg"]:
-            return {}
+            return {"cfg": {}, "rev": 0, "updated_at": 0} if with_meta else {}
         try:
             cfg = json.loads(r["cfg"])
-            return cfg if isinstance(cfg, dict) else {}
+            cfg = cfg if isinstance(cfg, dict) else {}
         except Exception:
-            return {}
+            cfg = {}
+        if with_meta:
+            return {"cfg": cfg, "rev": int(r["rev"] or 0),
+                    "updated_at": int(r["updated"] or 0)}
+        return cfg
 
     def save_account_config(self, account_id, patch):
         """合并写入账号配置，只接受白名单字段。返回合并后的完整配置。"""
@@ -629,9 +645,13 @@ class Store:
                 cur[k] = patch[k]
         con = self._conn()
         try:
-            con.execute("INSERT OR REPLACE INTO account_config(account_id,cfg,updated)"
-                        " VALUES(?,?,?)",
-                        (account_id, json.dumps(cur, ensure_ascii=False), int(time.time())))
+            # rev 单调递增：客户端据此判断"服务端这份是否比本地新"
+            row = con.execute("SELECT rev FROM account_config WHERE account_id=?",
+                              (account_id,)).fetchone()
+            rev = (int(row["rev"]) + 1) if row else 1
+            con.execute("INSERT OR REPLACE INTO account_config(account_id,cfg,updated,rev)"
+                        " VALUES(?,?,?,?)",
+                        (account_id, json.dumps(cur, ensure_ascii=False), int(time.time()), rev))
             con.commit()
         finally:
             con.close()
@@ -773,6 +793,11 @@ class Store:
             if "auto_renew" not in acc_cols:
                 # 只预留字段，不启用：真实自动扣款要商户号/代扣签约/回调/对账，个人形态做不到。
                 c.execute("ALTER TABLE accounts ADD COLUMN auto_renew INTEGER DEFAULT 0")
+            # 2.6.1：account_config 增 rev（单调递增版本号，供客户端 LWW 仲裁）
+            cfg_cols = {r["name"] for r in c.execute(
+                "PRAGMA table_info(account_config)").fetchall()}
+            if "rev" not in cfg_cols:
+                c.execute("ALTER TABLE account_config ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
 
     # ---------- 账号 ----------
     def account_count(self):
@@ -782,6 +807,11 @@ class Store:
     def account_by_name(self, username):
         with self.lock, self._conn() as c:
             return c.execute("SELECT * FROM accounts WHERE username=?", (username,)).fetchone()
+
+    def account_by_id(self, account_id):
+        """2.6.1：注销用，sessions 行只有 account_id，按 id 查账号。"""
+        with self.lock, self._conn() as c:
+            return c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
 
     def create_account(self, username, password):
         salt, pwd = hash_password(password)
@@ -1379,7 +1409,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/2.6.0"
+SERVER_VERSION = "tvlock-remote/2.6.1"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1582,35 +1612,79 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def serve_download(self, name):
-        """从 <数据库所在目录>/dl/ 里取 APK / 模型发给客户端。文件名严格白名单，防目录穿越。
-
-        2.3.5：允许 .task —— 手机端的姿态模型不再打进 APK（真机链路 27KB/s，
-        5.5MB 模型会让每次更新多等 3 分钟），改成首次开启提醒时从这里的镜像下载。
-        """
+    def _dl_path(self, name):
+        """解析 /dl/ 请求，返回 (path, size) 或 None。文件名严格白名单，防目录穿越。"""
         import re
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.(apk|task)", name or ""):
-            return self._html(404, "<h3>文件不存在</h3>")
+            return None
         base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
         path = os.path.join(base, name)
         if not os.path.isfile(path):
+            return None
+        return path, os.path.getsize(path)
+
+    def do_HEAD(self):
+        """2.6.1：OTA 客户端先 HEAD 拿总长，必须支持。"""
+        p = urlparse(self.path).path
+        if not p.startswith("/dl/"):
+            return self._html(404, "<h3>页面不存在</h3>")
+        info = self._dl_path(p[4:])
+        if info is None:
+            return self._html(404, "<h3>文件不存在</h3>")
+        _, size = info
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def serve_download(self, name):
+        """从 <数据库所在目录>/dl/ 里取 APK / 模型发给客户端。
+
+        2.6.1：支持单区间 Range（返回 206 + Content-Range），否则手机端
+        8 路分块并发 OTA 会拿到整包前缀、合并后 sha256 校验必失败。
+        实测过：不支持时 HEAD=501、Range 返回 200 + 整包，这是发布阻断项。
+        """
+        info = self._dl_path(name)
+        if info is None:
             return self._html(404, "<h3>文件不存在</h3>"
                                    "<p>把 APK 放到服务端的 <code>data/dl/</code> 目录下。</p>")
-        size = os.path.getsize(path)
-        self.send_response(200)
+        path, size = info
         ctype = ("application/octet-stream" if path.endswith(".task")
                  else "application/vnd.android.package-archive")
+
+        # 单区间 Range：只认 "bytes=start-end"（客户端 fetchPiece 用的格式），
+        # 多区间/非法区间一律按整包 200 返回（客户端会拒收 200，安全降级）。
+        rng = self.headers.get("Range")
+        start, end, partial = 0, size - 1, False
+        if rng:
+            m = re.fullmatch(r"bytes=(\d+)-(\d*)", rng.strip())
+            if m:
+                a = int(m.group(1))
+                b = int(m.group(2)) if m.group(2) else size - 1
+                if a < size and a <= b:
+                    start, end, partial = a, min(b, size - 1), True
+        length = end - start + 1 if size else 0
+
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
             with open(path, "rb") as f:
-                while True:
-                    b = f.read(65536)
+                f.seek(start)
+                left = length
+                while left > 0:
+                    b = f.read(min(65536, left))
                     if not b:
                         break
                     self.wfile.write(b)
+                    left -= len(b)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -1721,24 +1795,33 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute(
                 "SELECT account_id,status,updated FROM phone_status"
                 " ORDER BY updated DESC LIMIT 50").fetchall()
+            # 2.6.1：崩溃从 append-only 历史表取，不再依赖最新快照
+            crash_rows = con.execute(
+                "SELECT account_id,body,created FROM crash_reports"
+                " ORDER BY created DESC LIMIT 100").fetchall() if only_crash else []
         finally:
             con.close()
         out = []
-        for r in rows:
-            try:
-                st = json.loads(r["status"] or "{}")
-            except Exception:
-                st = {}
-            crash = st.pop("crash", "")
-            if only_crash and not crash:
-                continue
-            out.append({
-                "account_id": r["account_id"],
-                "updated": r["updated"],
-                "age_minutes": int((time.time() - (r["updated"] or 0)) / 60),
-                "status": st,
-                "crash": crash,
-            })
+        if only_crash:
+            for r in crash_rows:
+                out.append({
+                    "account_id": r["account_id"],
+                    "updated": r["created"],
+                    "age_minutes": int((time.time() - (r["created"] or 0)) / 60),
+                    "crash": r["body"],
+                })
+        else:
+            for r in rows:
+                try:
+                    st = json.loads(r["status"] or "{}")
+                except Exception:
+                    st = {}
+                out.append({
+                    "account_id": r["account_id"],
+                    "updated": r["updated"],
+                    "age_minutes": int((time.time() - (r["updated"] or 0)) / 60),
+                    "status": st,
+                })
         return self._json(200, {"ok": True, "count": len(out), "phones": out})
 
     def admin_publish_apk(self):
@@ -2351,11 +2434,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._html(404, _page("扫码", "<div class=card><h3>这台电视还没连上服务器</h3>"
                                                   "<p class=hint>等电视联网后重试。</p></div>"))
         if dev["account_id"]:
-            tok = STORE.new_session(dev["account_id"])
-            self.log_message("qr login dev=%s account=%s", dev_id[:8], dev["account_id"])
-            return self._redirect(
-                "/home", "s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax"
-                % (tok, SESSION_DAYS * 86400))
+            # 2.6.1 安全修复：已绑定设备扫码**不再直接发 30 天完整家长会话**。
+            # 旧行为：孩子拍下电视上的二维码（产品文案还鼓励"拍照发售后"）转发给
+            # 任何人，对方即获得该家庭 30 天改规则/看儿童数据/解绑的全部权限，
+            # 家长无感知。现在必须回登录页用账号密码验证，扫码仅作"找到设备"用。
+            return self._html(200, PAGE_LOGIN.replace(
+                "<!--ERR-->", "<p class=hint>这台电视已绑定账号，请用账号密码登录管理端。</p>"))
         return self._html(200, PAGE_Q_BIND.replace("{{TOKEN}}", esc(token))
                           .replace("<!--ERR-->", ""))
 
@@ -2553,7 +2637,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         acc = me["account_id"]
         return self._json(200, {
             "ok": True,
-            "config": STORE.get_account_config(acc),
+            "config": STORE.get_account_config(acc, with_meta=True),
             "devices": STORE.account_devices(acc),
         })
 
@@ -2667,6 +2751,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             con.execute("INSERT OR REPLACE INTO phone_status(account_id,status,updated)"
                         " VALUES(?,?,?)",
                         (acc, json.dumps(status, ensure_ascii=False), int(time.time())))
+            # 2.6.1：崩溃单独入历史表，不被下一次心跳覆盖
+            crash = status.get("crash")
+            if isinstance(crash, str) and crash.strip():
+                con.execute("INSERT INTO crash_reports(account_id,body,created)"
+                            " VALUES(?,?,?)", (acc, crash.strip()[:60000], int(time.time())))
             rows = con.execute(
                 "SELECT id,op,args FROM commands WHERE device_id=? AND delivered=0"
                 " ORDER BY id", (pseudo,)).fetchall()
@@ -2683,7 +2772,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 args = {}
             cmds.append({"op": r["op"], "args": args})
         return self._json(200, {"ok": True, "commands": cmds,
-                                "config": STORE.get_account_config(acc)})
+                                "config": STORE.get_account_config(acc, with_meta=True),
+                                # 2.6.1：本次上报的 crash 是否真的入历史表
+                                "crash_ack": bool(isinstance(status.get("crash"), str)
+                                                  and status.get("crash").strip())})
 
     def page_cmd(self):
         me = self._me()
@@ -2765,7 +2857,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         except Exception:
             return self._json(400, {"error": "bad json"})
         pw = req.get("password") or ""
-        acc = STORE.account_by_name(me["username"])
+        # 2.6.1 修 P0：_api_account() 返回的是 sessions 行（只有 token/account_id/
+        # created/expires），没有 username —— 旧代码 me["username"] 必抛 IndexError，
+        # 「注销并删除儿童数据」这个合规承诺的唯一入口 100% 不可用。
+        acc = STORE.account_by_id(me["account_id"])
         if acc is None or not verify_password(pw, acc["salt"], acc["pwd"]):
             return self._json(401, {"error": "密码不对"})
         STORE.delete_account_data(me["account_id"])

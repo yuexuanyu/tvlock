@@ -1148,11 +1148,20 @@ public final class GateState {
         loadConfig();
     }
 
-    /** 家长端口令：第一次生成 6 位，之后不变（写在 gate 里，重装不丢）。 */
+    /**
+     * 家长端口令：2.6.1 安全修复，旧版 6 位 java.util.Random（可预测、永不轮换）。
+     * 改成 128bit SecureRandom 的十六进制串，重装不丢。
+     */
     public String adminToken() {
         String t = prefs.getString("admin_token", "");
-        if (t.isEmpty()) {
-            t = String.valueOf(100000 + new java.util.Random().nextInt(900000));
+        if (t.length() < 32) {
+            byte[] b = new byte[16];
+            new java.security.SecureRandom().nextBytes(b);
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) {
+                sb.append(String.format("%02x", x));
+            }
+            t = sb.toString();
             prefs.edit().putString("admin_token", t).commit();
         }
         return t;

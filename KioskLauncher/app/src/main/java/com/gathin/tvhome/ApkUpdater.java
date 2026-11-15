@@ -229,6 +229,31 @@ public final class ApkUpdater {
      * 仍然需要用户在电视上点一次「继续安装」（系统限制，无法静默）。
      */
     public static String installFromContext(android.content.Context ctx, File apk) {
+        // 2.6.1 安全修复：LAN 安装通道旧版收任意 ≤32MB APK 直接拉起系统安装器，
+        // 无包名/签名校验。补三道：包名必须是本应用、签名证书与已装一致、文件非空。
+        if (apk == null || !apk.isFile() || apk.length() < 100 * 1024L) {
+            return "安装包为空或过小";
+        }
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(
+                    apk.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNATURES);
+            if (pi == null || !ctx.getPackageName().equals(pi.packageName)) {
+                return "包名不符：" + (pi == null ? "读不出" : pi.packageName);
+            }
+            android.content.pm.PackageInfo cur = pm.getPackageInfo(ctx.getPackageName(),
+                    android.content.pm.PackageManager.GET_SIGNATURES);
+            android.content.pm.Signature[] a = pi.signatures;
+            android.content.pm.Signature[] b = cur.signatures;
+            boolean same = a != null && b != null && a.length > 0 && b.length > 0
+                    && android.text.TextUtils.equals(
+                            java.util.Arrays.toString(a), java.util.Arrays.toString(b));
+            if (!same) {
+                return "签名证书不一致，拒绝安装";
+            }
+        } catch (Throwable t) {
+            return "安装包校验失败：" + t.getClass().getSimpleName();
+        }
         try {
             android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
                     ctx, ctx.getPackageName() + ".fileprovider", apk);

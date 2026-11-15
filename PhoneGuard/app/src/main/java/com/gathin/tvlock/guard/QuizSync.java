@@ -160,12 +160,15 @@ public final class QuizSync {
                         + (qs == null ? 0 : qs.length()) + "）");
                 return;
             }
-            // 签名对不上：仍然使用（题库本身不是敏感数据），但把状态标出来，
-            // 家长在设置页能看到「已降级」。严格拒绝会让一个算法差异把功能整个废掉。
+            // 2.6.1 安全修复：验签失败**必须拒绝**。
+            // 旧版「降级使用」等于不验签 —— 同一 WiFi/DNS 劫持者可注入全对或空答案
+            // 的题库，孩子一键通过，核心管控直接瓦解。与电视端 QuestionSync 对齐。
             String calc = hmacHex(canonical(qs));
             boolean sigBad = calc == null || !calc.equalsIgnoreCase(sig);
             if (sigBad) {
-                Log.w(TAG, "签名不一致，降级使用。本地=" + calc + " 服务端=" + sig);
+                Log.w(TAG, "题库签名不一致，拒绝使用。本地=" + calc + " 服务端=" + sig);
+                record(ctx, "签名不一致，已拒绝（保留上一份有效缓存/内置题库）");
+                return;                     // 不落盘、不 setRemote
             }
             // 校验通过才落盘：先写临时文件再原子替换
             File dir = ctx.getFilesDir();
@@ -187,9 +190,8 @@ public final class QuizSync {
             SharedPreferences.Editor ed = sp.edit()
                     .putLong(KEY_LAST_SYNC, now)
                     .putInt(KEY_COUNT, qs.length())
-                    .putBoolean(KEY_SIG_BAD, sigBad)
-                    .putString(KEY_RESULT, stamp(now) + " 成功 " + qs.length() + " 题 v" + version
-                            + (sigBad ? "（签名未通过，已降级）" : ""));
+                    .putBoolean(KEY_SIG_BAD, false)
+                    .putString(KEY_RESULT, stamp(now) + " 成功 " + qs.length() + " 题 v" + version);
             if (newEtag != null && !newEtag.isEmpty()) {
                 ed.putString(KEY_ETAG, newEtag);
             }
