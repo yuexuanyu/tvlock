@@ -48,6 +48,15 @@ public class QuizActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 2.4.8：从「该休息眼睛了」的全屏通知进来（后台不能起别的 Activity，
+        // 统一借 QuizActivity 这个全屏入口），直接拉起休息浮层后自己退场。
+        if (getIntent() != null && getIntent().getBooleanExtra("force_rest", false)) {
+            getIntent().removeExtra("force_rest");
+            GuardState.resetRest(this);
+            RestOverlay.show(this);
+            finish();
+            return;
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();

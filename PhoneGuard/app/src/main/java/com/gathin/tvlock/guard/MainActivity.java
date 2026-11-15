@@ -94,6 +94,10 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
         GuardState.clearLegacyPin(this);
+        // 2.4.8：上次崩溃过就立刻把栈弹给家长看（不用摸进「我的」找），
+        // 同时方便拍照发售后。标记取一次即清，不会反复弹。
+        showCrashIfAny();
+
         // 先铺占位页，再走门禁。
         // 为什么：口令卡是独立悬浮窗，可能被系统回收、被 onUserLeaveHint 收起、或用户按返回键
         // 取消；以前 MainActivity 在 buildUi() 之前没有任何内容视图，卡一消失就是**纯白屏**
@@ -1536,6 +1540,30 @@ public class MainActivity extends Activity {
                 .setTitle("版本说明")
                 .setMessage(text)
                 .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 上次崩溃未看过的：直接弹出来。 */
+    private void showCrashIfAny() {
+        if (!AppCrash.consumePendingCrash(this)) {
+            return;
+        }
+        String crash = AppCrash.pending(this);
+        if (crash.isEmpty()) {
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("上次异常退出（可复制发给售后）")
+                .setMessage(crash.length() > 1500 ? crash.substring(0, 1500) : crash)
+                .setPositiveButton("复制", (d, w) -> {
+                    android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", crash));
+                        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("知道了", null)
                 .show();
     }
 

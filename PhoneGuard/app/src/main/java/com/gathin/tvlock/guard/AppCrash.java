@@ -76,6 +76,26 @@ public final class AppCrash {
         String where = "未捕获异常";
         Log.e(TAG, where, t);
         append(ctx, where, thread == null ? "?" : thread.getName(), t);
+        try {
+            ctx.getSharedPreferences("crash_flag", Context.MODE_PRIVATE)
+                    .edit().putBoolean("pending", true).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 是否有尚未给家长看过的崩溃；取一次就清标记。 */
+    public static boolean consumePendingCrash(Context ctx) {
+        try {
+            android.content.SharedPreferences sp =
+                    ctx.getSharedPreferences("crash_flag", Context.MODE_PRIVATE);
+            boolean p = sp.getBoolean("pending", false);
+            if (p) {
+                sp.edit().putBoolean("pending", false).apply();
+            }
+            return p;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static void append(Context ctx, String where, String thread, Throwable t) {

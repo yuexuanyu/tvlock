@@ -241,7 +241,7 @@ grep -q "旧分段清理\|旧版残留\|分段反复下载失败" "$G/Updater.ja
 
 echo "── 2.4.6 横屏全屏弹题 / 相机失败诊断 ──"
 has "$G/GuardService.java" "isLandscapeFullscreen" && ok "检测横屏全屏" || no "未检测横屏"
-has "$G/GuardService.java" "launchQuizActivity" && ok "横屏拉起独立答题 Activity" || no "横屏仍靠浮层"
+has "$G/GuardService.java" "notifyQuizFullScreen" && ok "全屏场景走 fullScreenIntent" || no "仍直接 startActivity"
 grep -q "configChanges" PhoneGuard/app/src/main/AndroidManifest.xml && ok "答题 Activity 不因横竖屏重建" || no "横竖屏会销毁答题页"
 has "$G/GuardService.java" 'putExtra("force_rest", true)' && ok "休息通知带全屏意图" || no "休息仍无兜底"
 has "$G/PostureMonitor.java" "public boolean started()" && ok "服务能判定监控是否真启动" || no "失败仍显示开着"
@@ -252,6 +252,14 @@ echo "── 2.4.7 慢链路自适应 ──"
 has "$G/Updater.java" "PIECE = 64L" && ok "小块 64KB（慢速期不被大段拖死）" || no "仍是大段"
 has "$G/Updater.java" "next.getAndIncrement" && ok "worker 抢占小块池" || no "固定分配"
 has "$G/Updater.java" "long lastSize = partialBytes(act)" && ok "进展按小块字节判定" || no "会误判零进展"
+
+echo "── 2.4.8 后台启动限制 / 崩溃可见 ──"
+has "$G/GuardService.java" "setFullScreenIntent(pi, true)" && ok "全屏通知带 fullScreenIntent" || no "后台起不了 Activity"
+has "$G/GuardService.java" "postFullScreen" && ok "答题与休息共用全屏通道" || no "休息仍走普通通知"
+! grep -q "startActivity(home)" "$G/GuardService.java" && ok "去掉无效的后台 startActivity(home)" || no "游戏场景仍靠失效的 HOME 跳转"
+has "$G/QuizActivity.java" "force_rest" && ok "休息通知能真的打开休息页" || no "force_rest 是死参数"
+has "$G/AppCrash.java" "consumePendingCrash" && ok "崩溃后下次启动弹出栈" || no "崩溃仍看不见"
+has "$G/MainActivity.java" "showCrashIfAny" && ok "家长直接看到崩溃原因" || no "要翻菜单才看得到"
 
 echo
 echo "通过 $pass / 失败 $fail"

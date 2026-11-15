@@ -13,6 +13,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 
 /**
@@ -377,21 +378,28 @@ public class GuardService extends Service {
                 }
                 GameWatcher.Info cur = GameWatcher.foreground(this);
                 GuardState.setReturnPkg(this, cur == null ? "" : cur.pkg);
-                boolean shown = QuizOverlay.show(this);
-                if (!shown || isLandscapeFullscreen()) {
-                    // 2.4.6：横屏全屏视频下悬浮窗会被视频 Surface 盖住或不显示
-                    // （用户实测「横屏播放视频不弹答题/休息」）。
-                    // 独立 Activity 能盖在任何全屏播放器之上，是这条场景的可靠兜底。
-                    // 浮层已显示时先收掉，避免两层叠在一起。
-                    if (shown) {
-                        QuizOverlay.hide();
-                    }
-                    String why = QuizOverlay.lastError();
+                boolean fullscreen = isLandscapeFullscreen();
+                boolean inGameNow = cur != null && cur.isGame;
+                // 2.4.8：横屏全屏（视频/游戏）下浮层会被 Surface 盖住，且
+                // Android 10+ 禁止后台 Service 直接 startActivity（旧版
+                // launchQuizActivity/forceStopGame 都因此静默失效）。
+                // 唯一允许后台顶起 Activity 的通道是通知的 setFullScreenIntent。
+                // 统一走它：先收掉浮层，再发带全屏意图的 HIGH 通知，
+                // 系统会直接把 QuizActivity 盖到全屏播放器之上。
+                if (fullscreen || inGameNow || !Settings.canDrawOverlays(this)) {
+                    QuizOverlay.hide();
                     GuardState.setQuizFailReason(this,
-                            (why.isEmpty() ? "" : why + "；") + "横屏全屏，改用独立答题页");
-                    launchQuizActivity();
+                            "全屏/游戏场景：用全屏通知顶起答题页（浮层不可靠）");
+                    notifyQuizFullScreen();
                 } else {
-                    GuardState.setQuizFailReason(this, "");
+                    boolean shown = QuizOverlay.show(this);
+                    if (!shown) {
+                        String why = QuizOverlay.lastError();
+                        GuardState.setQuizFailReason(this, why);
+                        notifyQuizFullScreen();   // 浮层失败也走全屏通知
+                    } else {
+                        GuardState.setQuizFailReason(this, "");
+                    }
                 }
             }
             return;
@@ -438,18 +446,44 @@ public class GuardService extends Service {
         }
     }
 
-    /** 直接拉起独立答题页（横屏全屏视频下唯一可靠的盖屏方式）。 */
-    private void launchQuizActivity() {
+    /**
+     * 2.4.8：用 fullScreenIntent 顶起答题页。
+     *
+     * <p>为什么不能直接 startActivity：Android 10（API 29）起限制后台应用
+     * 启动 Activity，Service 里的 startActivity 会被系统静默丢弃 —— 这正是
+     * 「横屏全屏看视频/玩游戏时弹不出来」的根因，也是当年 forceStopGame
+     * 里那个 HOME 跳转没真正生效的原因。
+     * 系统的例外通道是 HIGH 通知配 setFullScreenIntent（来电/闹钟机制），
+     * 它会把目标 Activity 直接推到前台，能盖在任何全屏播放器之上。
+     */
+    private void notifyQuizFullScreen() {
+        Intent i = new Intent(this, QuizActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 2, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        postFullScreen(NOTI_ID + 1, "该答题啦", "答对才能继续使用", pi);
+        Log.i("Guard", "全屏场景：已发 fullScreenIntent 顶起答题页");
+    }
+
+    /** 全屏意图通知：系统会直接把目标 Activity 推到前台（后台启动限制的唯一例外）。 */
+    private void postFullScreen(int id, String title, String text, PendingIntent pi) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null || pi == null) {
+            return;
+        }
         try {
-            Intent i = new Intent(this, QuizActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            startActivity(i);
-            Log.i("Guard", "横屏全屏：拉起独立答题 Activity");
+            Notification.Builder b = new Notification.Builder(this, CH_ALERT)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setPriority(Notification.PRIORITY_MAX)
+                    .setContentIntent(pi)
+                    .setFullScreenIntent(pi, true);
+            nm.notify(id, b.build());
         } catch (Throwable t) {
-            Log.w("Guard", "拉起答题 Activity 失败", t);
-            notifyQuiz();     // 最后兜底：至少留一条通知
+            Log.w("Guard", "全屏通知发送失败", t);
         }
     }
 
@@ -469,20 +503,20 @@ public class GuardService extends Service {
     }
 
     /**
-     * 尽量把游戏顶掉。
+     * 游戏全屏场景（2.4.8）。
      *
-     * <p>先回桌面 —— 游戏退到后台后，{@code killBackgroundProcesses} 才杀得掉它；
-     * 前台应用这个方法杀不动。没有 KILL_BACKGROUND_PROCESSES 权限或系统拒绝时静默失败，
-     * 至少悬浮答题页还盖在上面。
+     * <p>用户问「游戏全屏当时是不是解决过、方案能不能复用」——查下来当年那条
+     * **并没真正解决**：旧实现先发一个回桌面的 HOME Intent 把游戏顶到后台，
+     * 但 Android 10+ 禁止后台应用启动 Activity，这个 HOME 跳转会被系统静默丢弃；
+     * 之所以看起来"能用"，只是因为悬浮答题页恰好还盖着。
+     *
+     * <p>现在与横屏视频统一：到点走 {@link #notifyQuizFullScreen()} 的
+     * fullScreenIntent，由系统把答题页推到前台（后台启动限制的唯一例外），
+     * 游戏自然退到后台；此时再 killBackgroundProcesses 才杀得动。
      */
     private void forceStopGame(String pkg) {
-        try {
-            Intent home = new Intent(Intent.ACTION_MAIN);
-            home.addCategory(Intent.CATEGORY_HOME);
-            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(home);
-        } catch (Throwable ignored) {
-        }
+        // 不再从后台发 HOME Intent：Android 10+ 会被静默拦截。
+        // 全屏意图通知已经会把 QuizActivity 推到前台，游戏随之前台→后台。
         try {
             android.app.ActivityManager am =
                     (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
@@ -494,14 +528,14 @@ public class GuardService extends Service {
     }
 
     private void notifyRest() {
-        // 2.4.6：休息页没有独立 Activity，横屏全屏视频下浮层可能被盖住。
-        // 给通知配一个「点开就强制休息」的意图，配合 setFullScreenIntent 顶到前台。
+        // 2.4.8：休息页同样走 fullScreenIntent（后台直接 startActivity 会被拦）
         Intent i = new Intent(this, QuizActivity.class)
                 .putExtra("force_rest", true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 4, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        post(NOTI_ID + 2, "该休息眼睛了", "点开休息一下，按家长设的时长倒计时", pi);
+        postFullScreen(NOTI_ID + 2, "该休息眼睛了",
+                "该休息一下了，按家长设的时长倒计时", pi);
     }
 
     private void post(int id, String title, String text, PendingIntent pi) {
