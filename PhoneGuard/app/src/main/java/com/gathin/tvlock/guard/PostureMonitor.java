@@ -168,8 +168,8 @@ public final class PostureMonitor implements LifecycleOwner {
     private final ArrayDeque<Float> distanceWindow = new ArrayDeque<>();
     /** 各规则上次提醒时刻。 */
     private final java.util.HashMap<String, Long> lastNudge = new java.util.HashMap<>();
-    /** 边吃边看的证据：近 20 秒内「手到嘴边」的次数。 */
-    private final ArrayDeque<Long> handNearMouth = new ArrayDeque<>();
+    /** 边吃边看：连续「手到嘴边」的帧数（2.5.2 改成连续判定，避免误报）。 */
+    private int eatStreak = 0;
 
     private SensorManager sensors;
     private Sensor accel;
@@ -281,12 +281,19 @@ public final class PostureMonitor implements LifecycleOwner {
         if (sensors != null) {
             accel = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         }
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START);
+        // 2.4.9：Lifecycle 事件必须在主线程发（CameraX 的 bindToLifecycle 依赖它），
+        // 用 createUnsafe 只是跳过断言，事件本身仍要主线程。
+        MAIN.post(() -> lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START));
         app.registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_ON));
         app.registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         if (isScreenOn()) {
-            bindCamera();
-            startAccel();
+            // 2.4.9：等 ON_START 真正生效后再绑定相机。CameraX 要求 LifecycleOwner
+            // 至少 STARTED，否则 bindToLifecycle 会失败/抛异常。用 post 排到
+            // ON_START 之后，保证顺序。
+            MAIN.post(() -> {
+                bindCamera();
+                startAccel();
+            });
         }
         CURRENT = this;
         diag = "已运行（相机绑定中）";
@@ -301,7 +308,7 @@ public final class PostureMonitor implements LifecycleOwner {
             app.unregisterReceiver(screen);
         } catch (Throwable ignored) {
         }
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY);
+        MAIN.post(() -> lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY));
         PoseLandmarker p = pose;
         pose = null;
         if (p != null) {
@@ -348,8 +355,16 @@ public final class PostureMonitor implements LifecycleOwner {
         }
         final ExecutorService exec = cameraExecutor;
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(app);
-        future.addListener(() -> doBind(future, exec), exec);
+        // 2.4.9：ProcessCameraProvider.getInstance 的 future 在后台线程完成，
+        // 但 **bindToLifecycle 必须在主线程调用**（CameraX 明确要求）。
+        // 之前直接在 cameraExecutor 里 bind，在小米/部分 Android 版本上会抛
+        // IllegalStateException「Not allowed to start … from non-main thread」
+        // 或直接绑定失败 —— 这正是真机「相机绑定失败」的最可能根因。
+        future.addListener(() -> MAIN.post(() -> doBind(future, exec)), exec);
     }
+
+    private static final android.os.Handler MAIN =
+            new android.os.Handler(android.os.Looper.getMainLooper());
 
     private void doBind(ListenableFuture<ProcessCameraProvider> future, ExecutorService exec) {
         try {
@@ -359,7 +374,9 @@ public final class PostureMonitor implements LifecycleOwner {
             // 交给 CameraX 自己选最高可用档，兼容性最好。
             analysis = new ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    // 2.5.1 真机修复：显式 RGBA_8888 + toBitmap() 在小米 24129PN74C 上
+                    // 返回全黑帧（亮度 7）。改用 CameraX 默认 YUV_420_888，手工转 RGB，
+                    // 这是兼容性最好的路径（MediaPipe 的 BitmapImageBuilder 要 ARGB_8888）。
                     .build();
             analysis.setAnalyzer(exec, this::onFrame);
             provider.unbindAll();
@@ -419,6 +436,50 @@ public final class PostureMonitor implements LifecycleOwner {
         }
     }
 
+    /**
+     * YUV_420_888 → ARGB_8888 Bitmap（纯 Java，无 RenderScript / native 依赖）。
+     * 只取 Y 平面做灰度即可满足「有没有画面」和姿态推理的输入要求，
+     * 但 MediaPipe 需要彩色，所以按标准 BT.601 公式把 Y/U/V 还原成 RGB。
+     */
+    private static Bitmap yuvToBitmap(ImageProxy proxy) {
+        android.media.Image image = proxy.getImage();
+        if (image == null) {
+            return null;
+        }
+        int w = proxy.getWidth(), h = proxy.getHeight();
+        android.media.Image.Plane[] planes = image.getPlanes();
+        if (planes == null || planes.length < 3) {
+            return null;
+        }
+        java.nio.ByteBuffer yBuf = planes[0].getBuffer();
+        java.nio.ByteBuffer uBuf = planes[1].getBuffer();
+        java.nio.ByteBuffer vBuf = planes[2].getBuffer();
+        int yRowStride = planes[0].getRowStride(), yPixStride = planes[0].getPixelStride();
+        int uRowStride = planes[1].getRowStride(), uPixStride = planes[1].getPixelStride();
+        int vRowStride = planes[2].getRowStride(), vPixStride = planes[2].getPixelStride();
+        int[] argb = new int[w * h];
+        for (int row = 0; row < h; row++) {
+            for (int col = 0; col < w; col++) {
+                int y = yBuf.get(row * yRowStride + col * yPixStride) & 0xFF;
+                int cx = col >> 1, cy = row >> 1;
+                int u = uBuf.get(cy * uRowStride + cx * uPixStride) & 0xFF;
+                int v = vBuf.get(cy * vRowStride + cx * vPixStride) & 0xFF;
+                int yy = y - 16;
+                if (yy < 0) yy = 0;
+                int r = (298 * yy + 409 * (v - 128) + 128) >> 8;
+                int g = (298 * yy - 100 * (u - 128) - 208 * (v - 128) + 128) >> 8;
+                int b = (298 * yy + 516 * (u - 128) + 128) >> 8;
+                argb[row * w + col] = 0xFF000000
+                        | ((r < 0 ? 0 : r > 255 ? 255 : r) << 16)
+                        | ((g < 0 ? 0 : g > 255 ? 255 : g) << 8)
+                        | (b < 0 ? 0 : b > 255 ? 255 : b);
+            }
+        }
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        bmp.setPixels(argb, 0, w, 0, 0, w, h);
+        return bmp;
+    }
+
     private void onFrame(ImageProxy proxy) {
         try {
             long now = System.currentTimeMillis();
@@ -428,7 +489,7 @@ public final class PostureMonitor implements LifecycleOwner {
             lastFrameAt = now;
             lastFrameWall = now;
             busy.set(true);
-            Bitmap bmp = proxy.toBitmap();
+            Bitmap bmp = yuvToBitmap(proxy);
             // 2.4.3 修「预览全黑」：帧必须**在取帧处直接送出去**，
             // 不能等 onPose（MediaPipe 异步回调）——没检测到人时 onPose 会直接
             // return，预览页就一帧都收不到，ImageView 一直空着，看着就是全黑。
@@ -538,26 +599,31 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
             }
 
-            // 3) 边吃边看：手腕反复凑到嘴边（20 秒内 ≥3 次）
-            if (GuardState.camEat(app)) {
+            // 3) 边吃边看：2.5.2 真机修复。
+            // 旧逻辑「20 秒内手腕到鼻子 <0.12 累计 3 帧」在手机平放时会误报
+            // （手腕恰好落在鼻子附近），用户实测「坐直也一直挡着」。
+            // 现在改成：必须**连续** 6 帧都靠近嘴（约 9 秒），且此时没有距离/躺姿违规
+            // 才判；一旦中断就清空计数。这条仍默认关闭，家长要主动开。
+            if (GuardState.camEat(app) && violation == null) {
                 NormalizedLandmark nose = lm.get(NOSE);
                 NormalizedLandmark w1 = lm.get(LEFT_WRIST);
                 NormalizedLandmark w2 = lm.get(RIGHT_WRIST);
                 boolean near = false;
                 if (visible(nose)) {
-                    near = dist(nose, w1) < 0.12f || dist(nose, w2) < 0.12f;
+                    near = dist(nose, w1) < 0.09f || dist(nose, w2) < 0.09f;
                 }
                 if (near) {
-                    handNearMouth.addLast(now);
+                    eatStreak++;
+                } else {
+                    eatStreak = 0;
                 }
-                while (!handNearMouth.isEmpty() && now - handNearMouth.peekFirst() > 20_000L) {
-                    handNearMouth.pollFirst();
-                }
-                if (handNearMouth.size() >= 3) {
-                    handNearMouth.clear();
+                if (eatStreak >= 6) {
+                    eatStreak = 0;
                     violation = "吃饭的时候就好好吃饭";
                     maybeNudge("eat", "吃饭的时候就好好吃饭，吃完再看。", 180_000L);
                 }
+            } else {
+                eatStreak = 0;
             }
 
             // ── 2.3.9：遮挡 / 解除 ──────────────────────────

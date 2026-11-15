@@ -1511,11 +1511,14 @@ public final class GateState {
     }
 
     public boolean pinLocked() {
-        return System.currentTimeMillis() < prefs.getLong("pin_lock_until", 0L);
+        // 2.5.3 真机审计修复：写入用 TrustedClock.now()，读取却用 System.currentTimeMillis()
+        // → 两个时钟域混用，改系统时间就能缩短/延长口令锁定。
+        // 统一到可信钟（与 notePinFail 同源）。
+        return TrustedClock.now() < prefs.getLong("pin_lock_until", 0L);
     }
 
     public int pinLockSecondsLeft() {
-        long left = prefs.getLong("pin_lock_until", 0L) - System.currentTimeMillis();
+        long left = prefs.getLong("pin_lock_until", 0L) - TrustedClock.now();
         return left > 0 ? (int) (left / 1000L) : 0;
     }
 

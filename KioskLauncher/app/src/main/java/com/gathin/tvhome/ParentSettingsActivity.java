@@ -412,10 +412,18 @@ public class ParentSettingsActivity extends Activity {
         return "已锁定，请等 " + pinLockClock() + " 后再试";
     }
 
-    /** 锁定剩余时间 → "09:58"。给家长看的东西不用"还剩 598 秒"。 */
+    /**
+     * 锁定剩余时间 → 「3 分 05 秒」。
+     *
+     * <p>2.5.3 真机修复：旧版格式化成 "07:43"，而文案是「请等 07:43 后再试」——
+     * 家长会读成「等到 7 点 43 分」，实测在电视上就是这么理解的。
+     * 改成明确的中文时长，不给猜的空间。
+     */
     private String pinLockClock() {
         int s = Math.max(0, gate.pinLockSecondsLeft());
-        return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
+        int m = s / 60, sec = s % 60;
+        return m > 0 ? (m + " 分 " + (sec < 10 ? "0" + sec : String.valueOf(sec)) + " 秒")
+                : (sec + " 秒");
     }
 
     /**

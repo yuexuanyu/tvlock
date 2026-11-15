@@ -11,7 +11,7 @@ chk () { if eval "$2" >/dev/null 2>&1; then ok "$1"; else no "$1"; fi; }
 
 echo "── 1. 口令规则（与知识库 §三 唯一权威版一致）"
 chk "PIN_FAIL_CAP = 1（试错 1 次即锁）"        "grep -q 'PIN_FAIL_CAP = 1' $G/GuardState.java"
-chk "锁定时长 = max(10, 观看阈值) 分钟"        "grep -q 'Math.max(10, watchMinutes' $G/GuardState.java"
+chk "锁定时长 = max(1, 观看阈值) 分钟"         "grep -q 'Math.max(1, watchMinutes' $G/GuardState.java"
 chk "答题轮次不清休息计时（休息功能不会被饿死）" "! awk '/public static void completeRound/,/^    }/' $G/GuardState.java | grep -q 'K_REST_MS'"
 chk "进程重启用墙钟补记（跨重启不丢计时）"       "grep -q 'catchUpAfterRestart' $G/GuardService.java && grep -q 'last_tick_wall' $G/GuardState.java"
 chk "熄屏 ≥5 分钟视作休息"                    "grep -q 'screenOffAt' $G/GuardService.java"

@@ -52,8 +52,6 @@ public class MainActivity extends Activity {
     private boolean entered;
     /** 等相机权限回调后自动开启摄像头提醒。 */
     private boolean pendingEnableCam;
-    /** 刷新界面重建开关时抑制监听，避免误触发。 */
-    private boolean suppressCamEvent;
     /** 我的栏：关于信息。 */
     private TextView appAbout;
     private ScrollView mainScroll;
@@ -691,7 +689,7 @@ public class MainActivity extends Activity {
         camNote.setTextSize(13);
         camNote.setTextColor(Ui.SUB);
         camNote.setLineSpacing(dp(3), 1f);
-        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 0.6 秒一帧），\n"
+        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 1.5 秒一帧），\n"
                 + "只在本机判断距离和姿势：离太近、躺着看、边走边看、边吃边看。\n"
                 + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
         camNote.setPadding(0, dp(4), 0, dp(8));
@@ -703,9 +701,6 @@ public class MainActivity extends Activity {
         camSwitch.setText("启用摄像头提醒");
         camSwitch.setChecked(GuardState.camOn(this));
         camSwitch.setOnCheckedChangeListener((b, checked) -> {
-            if (suppressCamEvent) {
-                return;
-            }
             if (checked) {
                 if (!hasCameraPermission()) {
                     // 先要权限；授权回调里会自动把开关打开并启动服务

@@ -45,7 +45,7 @@ has "$G/PostureMonitor.java" "LYING_AXIS_COS = 0.55f" && ok "躺姿轴线判定"
 # 11 走路规则（加速度计）
 has "$G/PostureMonitor.java" "TYPE_ACCELEROMETER" && ok "走路用加速度计" || no "走路规则缺失"
 # 12 边吃边看规则
-has "$G/PostureMonitor.java" "handNearMouth.size() >= 3" && ok "边吃边看＝20s 内 3 次凑嘴" || no "缺边吃边看规则"
+has "$G/PostureMonitor.java" "eatStreak >= 6" && ok "边吃边看＝连续 6 帧凑嘴（防误报）" || no "缺边吃边看规则"
 # 13 四条规则的冷却
 for k in far posture walk eat; do
   has "$G/PostureMonitor.java" "maybeNudge(\"$k\"" && ok "冷却：$k" || no "缺冷却：$k"
