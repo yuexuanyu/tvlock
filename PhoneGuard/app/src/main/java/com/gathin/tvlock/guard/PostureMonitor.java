@@ -213,8 +213,9 @@ public final class PostureMonitor implements LifecycleOwner {
      */
     private int lyingStreak = 0;
     /** 2.7.5：姿势不正确的起始时刻；连续满 3 秒才提示，避免孩子动一下就弹。 */
-    private long lyingSinceMs = 0L;
-    private static final long LYING_HOLD_MS = 3_000L;
+    /** 2.8.19：最近 4 秒内「判为躺」的时间戳队列（滑动窗口累计，抗抖动）。 */
+    private final java.util.ArrayDeque<Long> lyingEvidence = new java.util.ArrayDeque<>();
+    private static final long LYING_HOLD_MS = 2_500L;
     /** 设备重力在 z 轴的分量（≈9.8 = 平放朝上），用来排除平放场景。 */
     private volatile float gravityZ = 0f;
     private volatile float gravityY = 0f;
@@ -382,6 +383,58 @@ public final class PostureMonitor implements LifecycleOwner {
     private boolean isScreenOn() {
         PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
         return pm != null && (Build.VERSION.SDK_INT >= 20 ? pm.isInteractive() : pm.isScreenOn());
+    }
+
+    // ── 2.8.20：独立重力躺姿检测（不依赖摄像头）──────────────────
+    private static final android.os.Handler LYING_H = new android.os.Handler(
+            android.os.Looper.getMainLooper());
+    private final Runnable lyingTick = new Runnable() {
+        @Override
+        public void run() {
+            if (CURRENT != PostureMonitor.this) {
+                return;
+            }
+            try {
+                float gMag = (float) Math.sqrt(gravityX * gravityX
+                        + gravityY * gravityY + gravityZ * gravityZ);
+                if (!GuardState.camPosture(app) || gMag < 5f) {
+                    lyingEvidence.clear();
+                } else {
+                    float gyAbs = Math.abs(gravityY) / gMag;
+                    boolean lying = gyAbs < 0.50f;   // 坐着 gyAbs≈0.9，躺着≈0.1~0.3
+                    diagLog(String.format(java.util.Locale.US,
+                            "gravity-tick lying=%s gyAbs=%.2f g=(%.1f,%.1f,%.1f)",
+                            lying, gyAbs, gravityX, gravityY, gravityZ));
+                    if (lying) {
+                        lyingEvidence.addLast(System.currentTimeMillis());
+                    }
+                    long cutoff = System.currentTimeMillis() - 4000L;
+                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
+                        lyingEvidence.pollFirst();
+                    }
+                    if (lyingEvidence.size() >= 3) {
+                        lyingEvidence.clear();
+                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
+                        PostureBlockOverlay.show(app, "坐直一点，别躺着看手机");
+                        diag = "已提示：别躺着看";
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "gravity lying tick failed", t);
+            }
+            LYING_H.postDelayed(this, 1000L);
+        }
+    };
+
+    private void startGravityLyingCheck() {
+        LYING_H.removeCallbacks(lyingTick);
+        lyingEvidence.clear();
+        LYING_H.post(lyingTick);
+    }
+
+    private void stopGravityLyingCheck() {
+        LYING_H.removeCallbacks(lyingTick);
+        lyingEvidence.clear();
     }
 
     private void startAccel() {
@@ -967,80 +1020,51 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
             }
 
-            // 2) 姿势：用世界坐标（米）算身体轴线，躺着时轴线接近水平
-            if (GuardState.camPosture(app)) {
-                List<Landmark> w = result.worldLandmarks().isEmpty() ? null : result.worldLandmarks().get(0);
-                if (w != null && w.size() > 24) {
-                    Landmark sl = w.get(LEFT_SHOULDER), sr = w.get(RIGHT_SHOULDER);
-                    Landmark hl = w.get(LEFT_HIP), hr = w.get(RIGHT_HIP);
-                    float sx = (sl.x() + sr.x()) / 2, sy = (sl.y() + sr.y()) / 2, sz = (sl.z() + sr.z()) / 2;
-                    float hx = (hl.x() + hr.x()) / 2, hy = (hl.y() + hr.y()) / 2, hz = (hl.z() + hr.z()) / 2;
-                    float ax = hx - sx, ay = hy - sy, az = hz - sz;
-                    float len = (float) Math.sqrt(ax * ax + ay * ay + az * az);
-                    if (len > 0.12f) {
+            // 2) 姿势：躺姿判定（2.8.21 恢复人脸监测）。
+            //
+            // 真机数据对比（关键）：横屏坐着 vs 躺着，重力都是 g≈(9,3,2)，
+            // **光靠重力分不开**（这正是 2.8.20 纯重力方案误判横屏坐着的根因）。
+            // 真正的区别在人脸：
+            //   躺着侧看: 耳朵横向距离大 (earL.x=0.51, earR.x=0.27, 差0.24)，肩在下方
+            //   横屏坐着: 耳朵几乎重合  (earL.x=0.47, earR.x=0.43, 差0.04)
+            // 所以判据 = 横握重力 + 耳朵横向张开 + 脸偏上。
+            List<Landmark> w = result.worldLandmarks().isEmpty()
+                    ? null : result.worldLandmarks().get(0);
+            if (GuardState.camPosture(app) && w != null && w.size() > 24) {
+                float gMag = (float) Math.sqrt(gravityX * gravityX
+                        + gravityY * gravityY + gravityZ * gravityZ);
+                if (gMag > 5f) {
+                    NormalizedLandmark earL = lm.get(7), earR = lm.get(8);
+                    NormalizedLandmark noseLm = lm.get(0);
+                    float earSpread = (earL != null && earR != null)
+                            ? Math.abs(earL.x() - earR.x()) : 0f;
+                    float noseY = noseLm == null ? 0.5f : noseLm.y();
+                    // 横握重力（gy 小 or gx 大），加上侧躺特征（耳朵横向张开）
+                    float gyAbs = Math.abs(gravityY) / gMag;
+                    boolean phoneSideways = gyAbs < 0.55f;
+                    boolean lyingFace = earSpread > 0.14f && noseY < 0.70f;
+                    boolean lyingNow = phoneSideways && lyingFace;
 
-                        // ── 2.8.17：躺姿判定**纯用重力**，不用任何脸部坐标 ──
-                        // 真机实测（反复验证）：
-                        //   坐直举看: g=(0.1, 9.1, 4.4)  → gyAbs=0.90
-                        //   躺着横握: g=(8.3, 0.9, 5.2)  → gyAbs=0.10
-                        //   躺着竖握: g=(8.6, 3.0, 4.3)  → gyAbs=0.30
-                        // 区别极其清晰：**gyAbs 小 = 躺着，gyAbs 大 = 坐着**。
-                        // 之前的判据混入了 noseY/faceSpan 等脸部坐标，而这些坐标
-                        // 在手机旋转/倒持时会乱跳（真机：nose.x 从 0.48 变 0.17），
-                        // 导致躺下时判据不稳、不提示。现在完全去掉脸部坐标。
-                        float gMag = (float) Math.sqrt(gravityX * gravityX
-                                + gravityY * gravityY + gravityZ * gravityZ);
-                        boolean sensorOk = gMag > 5f;
-                        boolean lyingNow = false;
-                        String reason;
-                        if (sensorOk) {
-                            float gyAbs = Math.abs(gravityY) / gMag;
-                            // 手机横躺/后仰：gy 分量明显小 → 判躺
-                            lyingNow = gyAbs < 0.50f;
-                            reason = String.format(java.util.Locale.US,
-                                    "gyAbs=%.2f g=(%.1f,%.1f,%.1f)",
-                                    gyAbs, gravityX, gravityY, gravityZ);
-                        } else {
-                            reason = "no-sensor";                   // 没传感器就不判躺
-                        }
+                    diagLog(String.format(java.util.Locale.US,
+                            "posture lying=%s gyAbs=%.2f earSpread=%.2f noseY=%.2f "
+                                    + "side=%s face=%s g=(%.1f,%.1f,%.1f)",
+                            lyingNow, gyAbs, earSpread, noseY,
+                            phoneSideways, lyingFace, gravityX, gravityY, gravityZ));
 
-                        // 2.8.13：把「画面的实际朝向」也记下来 —— 用户反馈竖屏时
-                        // 人脸在画面里的方向和实际相反，光看 lying 值判断不出是哪一步错了。
-                        NormalizedLandmark dNose = lm.get(0);
-                        NormalizedLandmark dEarL = lm.get(7);
-                        NormalizedLandmark dEarR = lm.get(8);
-                        NormalizedLandmark dShL = lm.get(11);
-                        float nX = dNose == null ? -1 : dNose.x();
-                        float nY = dNose == null ? -1 : dNose.y();
-                        float earLx = dEarL == null ? -1 : dEarL.x();
-                        float earRx = dEarR == null ? -1 : dEarR.x();
-                        float shY = dShL == null ? -1 : dShL.y();
-                        diagLog(String.format(java.util.Locale.US,
-                                "posture lying=%s | %s | rot=%d upDown=%s | "
-                                        + "nose=(%.2f,%.2f) earL.x=%.2f earR.x=%.2f shL.y=%.2f | g=(%.1f,%.1f,%.1f)",
-                                lyingNow, reason, lastRotationDeg, isPhoneUpsideDown(),
-                                nX, nY, earLx, earRx, shY,
-                                gravityX, gravityY, gravityZ));
-                        // 2.8.11：**必须先把 lyingNow 累加进计时器**。
-                        // 2.8.9 重写判据时把这段漏了，导致 lyingSinceMs 永远是 0，
-                        // 于是「连续 3 秒」的判定从不成立 —— 日志里躺着一直 lying=true
-                        // 却从来没有任何提示（用户实测）。
-                        if (lyingNow) {
-                            if (lyingSinceMs == 0L) {
-                                lyingSinceMs = now;
-                            }
-                        } else {
-                            lyingSinceMs = 0L;
-                        }
-                        if (lyingSinceMs > 0 && now - lyingSinceMs >= LYING_HOLD_MS) {
-                            lyingSinceMs = 0L;
-                            violation = "坐直一点，别躺着看手机";
-                            maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
-                        }
+                    if (lyingNow) {
+                        lyingEvidence.addLast(now);
+                    }
+                    long cutoff = now - 4000L;
+                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
+                        lyingEvidence.pollFirst();
+                    }
+                    if (lyingEvidence.size() >= 3) {
+                        lyingEvidence.clear();
+                        violation = "坐直一点，别躺着看手机";
+                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
                     }
                 }
             }
-
             // 3) 边吃边看：2.5.2 真机修复。
             // 旧逻辑「20 秒内手腕到鼻子 <0.12 累计 3 帧」在手机平放时会误报
             // （手腕恰好落在鼻子附近），用户实测「坐直也一直挡着」。
