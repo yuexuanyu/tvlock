@@ -63,8 +63,38 @@ public final class QuizOverlay {
         return lastError;
     }
 
+    /**
+     * 2.6.4 真机修复：旧版只判断 root != null。
+     *
+     * <p>实测问题：addView 成功后窗口可能被系统/其他应用压成不可见
+     * （dumpsys 里 isOnScreen=false），但 root 仍非 null →
+     * {@code GuardService.onTick} 据此一直「跳过计时」，于是**再也不弹题**，
+     * 家长看到的就是「该弹不弹」。现在改为要求真的 attached 到窗口。
+     */
     public static boolean isShowing() {
-        return root != null;
+        View r = root;
+        if (r == null) {
+            return false;
+        }
+        if (r.getWindowToken() == null) {
+            return false;          // 已经脱离窗口管理器，视为没显示
+        }
+        return r.isAttachedToWindow() && r.getVisibility() == View.VISIBLE;
+    }
+
+    /** 窗口已死就清掉，避免永久卡在「正在显示」。 */
+    public static void reapIfDead() {
+        View r = root;
+        if (r != null && (r.getWindowToken() == null || !r.isAttachedToWindow())) {
+            try {
+                if (wm != null &&
+                        (android.os.Build.VERSION.SDK_INT < 19 || r.isAttachedToWindow())) {
+                    wm.removeViewImmediate(r);
+                }
+            } catch (Throwable ignored) {
+            }
+            root = null;
+        }
     }
 
     /** 显示答题页；已有则忽略。返回是否成功显示。 */

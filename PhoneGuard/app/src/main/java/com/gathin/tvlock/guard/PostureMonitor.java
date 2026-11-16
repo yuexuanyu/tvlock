@@ -170,6 +170,15 @@ public final class PostureMonitor implements LifecycleOwner {
     private final java.util.HashMap<String, Long> lastNudge = new java.util.HashMap<>();
     /** 边吃边看：连续「手到嘴边」的帧数（2.5.2 改成连续判定，避免误报）。 */
     private int eatStreak = 0;
+    /**
+     * 2.6.4 真机修复：手机平放（前置朝上）时，世界坐标里「肩→胯」轴线在设备坐标系中
+     * 本来就接近水平，单帧 cosVertical 判定必然成立 → 人坐着也被误报「别躺着看」。
+     * 改成：必须连续多帧成立，且**手机不是平放**时才判躺姿。
+     */
+    private int lyingStreak = 0;
+    /** 设备重力在 z 轴的分量（≈9.8 = 平放朝上），用来排除平放场景。 */
+    private volatile float gravityZ = 0f;
+    private volatile float gravityY = 0f;
 
     private SensorManager sensors;
     private Sensor accel;
@@ -184,6 +193,9 @@ public final class PostureMonitor implements LifecycleOwner {
             for (int i = 0; i < 3; i++) {
                 gravity[i] = alpha * gravity[i] + (1 - alpha) * e.values[i];
             }
+            // 2.6.4：把重力方向暴露给躺姿判定（排除手机平放误报）
+            gravityY = gravity[1];
+            gravityZ = gravity[2];
             double v = 0;
             for (int i = 0; i < 3; i++) {
                 double d = e.values[i] - gravity[i];
@@ -591,7 +603,18 @@ public final class PostureMonitor implements LifecycleOwner {
                     if (len > 0.12f) {
                         // 站着/坐着时脊柱基本竖直（与 y 轴夹角小）；躺着时接近水平 → |ay|/len 变小
                         float cosVertical = Math.abs(ay) / len;
-                        if (cosVertical < LYING_AXIS_COS) {
+                        // 2.6.4：手机平放时（|gravityZ| 接近 9.8、gravityY 接近 0）
+                        // 世界坐标轴线必然水平，这不是躺姿证据。只有手机大致竖直
+                        // 被持握时，轴线接近水平才算真躺。
+                        boolean phoneFlat = Math.abs(gravityZ) > 7.5f;
+                        boolean lyingNow = cosVertical < LYING_AXIS_COS && !phoneFlat;
+                        if (lyingNow) {
+                            lyingStreak++;
+                        } else {
+                            lyingStreak = 0;
+                        }
+                        if (lyingStreak >= 5) {          // 连续约 7.5 秒才判定
+                            lyingStreak = 0;
                             violation = "坐直一点，别躺着看手机";
                             maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
                         }

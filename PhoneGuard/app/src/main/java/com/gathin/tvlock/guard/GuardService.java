@@ -274,6 +274,9 @@ public class GuardService extends Service {
             }
             screenOffAt = 0L;
         }
+        // 2.6.4：先清掉「已脱离窗口」的僵尸浮层，否则 isShowing 恒真、
+        // 计时被永久跳过、再也不弹题（真机实测症状）。
+        QuizOverlay.reapIfDead();
         if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
             noteSkip("答题/休息页正在显示");
             return;                       // 答题/休息中，不计时

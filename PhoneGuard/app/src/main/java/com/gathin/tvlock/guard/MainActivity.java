@@ -1047,6 +1047,10 @@ public class MainActivity extends Activity {
         MainActivityGate.onResume();
         // 2.6.2：家长在配置/我的/诊断页时暂停计时，避免到点弹题把当前页盖住
         GuardState.setParentUiPaused(this, true);
+        // 2.6.6：真机实测——OTA 覆盖安装后 MIUI 会把 SYSTEM_ALERT_WINDOW 的 appop
+        // 重置成 ignore，此时 addView 仍"成功"但窗口 isOnScreen=false，
+        // 表现为「该弹题时什么都不弹」且家长查不出原因。这里在窗口就绪后提示。
+        warnIfOverlayLost();
         // 2.3.3：有新版就在通知栏留一条（6 小时频控，同一版本只提醒一次）
         try {
             Updater.checkQuiet(this, "guard", BuildConfig.VERSION_CODE);
@@ -1450,9 +1454,14 @@ public class MainActivity extends Activity {
         renderSelfCheck();
         renderAbout();
 
-        boolean paused = GuardState.paused(this);
+        // 2.6.4：这里只该看「家长主动设的免打扰」，不能用 GuardState.paused()
+        // ——后者 2.6.2 起还包含 parentUiPaused（家长界面在前台自动暂停），
+        // 于是配置页里会一直显示「免打扰中，还剩 0 分钟」，把家长看糊涂。
+        long pausedUntil = GuardState.pausedUntil(this);
+        int pausedLeft = GuardState.pausedLeftMinutes(this);
+        boolean paused = pausedUntil > GuardState.now() && pausedLeft > 0;
         pauseBtn.setText(paused
-                ? "免打扰中，还剩 " + GuardState.pausedLeftMinutes(this) + " 分钟（点这里关闭）"
+                ? "免打扰中，还剩 " + pausedLeft + " 分钟（点这里关闭）"
                 : "开启免打扰");
 
         // 开关按钮：开启态用橙色警示（可关闭），关闭态用蓝色 CTA（可开启）
@@ -1543,6 +1552,64 @@ public class MainActivity extends Activity {
     }
 
     /** 上次崩溃未看过的：直接弹出来。 */
+    /**
+     * 悬浮窗权限丢了就主动提示。
+     *
+     * <p>为什么必须主动：真机实测——每次 OTA 覆盖安装后 MIUI 会把
+     * SYSTEM_ALERT_WINDOW 的 appop 重置成 ignore，此时 addView 仍"成功"，
+     * 但窗口 isOnScreen=false，表现为「该弹题时什么都不弹」，家长看不出原因。
+     */
+    private void warnIfOverlayLost() {
+        try {
+            // 2.6.6：不能只信 Settings.canDrawOverlays —— 实测 MIUI 在 appop=ignore 时
+            // 它仍可能返回 true，而窗口实际 isOnScreen=false。这里再直接查一次 appops。
+            boolean ok = Settings.canDrawOverlays(this) && overlayAppOpAllowed();
+            if (ok) {
+                return;
+            }
+            if (overlayWarned) {
+                return;                    // 同一进程只提示一次
+            }
+            overlayWarned = true;
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("需要重新开启悬浮窗权限")
+                    .setMessage("系统更新或重装应用后，答题锁需要「显示在其他应用上层」权限才能到点弹题。"
+                            + "\n\n不开启的话，孩子用手机时不会弹题、也不会弹休息。")
+                    .setPositiveButton("去开启", (d, w) -> {
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable ignored) {
+                        }
+                    })
+                    .setNegativeButton("稍后", null)
+                    .show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 直接查 SYSTEM_ALERT_WINDOW 的 appops 是否 allow（MIUI 上比 canDrawOverlays 更准）。 */
+    private boolean overlayWarned = false;
+
+    private boolean overlayAppOpAllowed() {
+        try {
+            android.app.AppOpsManager aom = (android.app.AppOpsManager)
+                    getSystemService(Context.APP_OPS_SERVICE);
+            if (aom == null) {
+                return true;
+            }
+            int mode = aom.checkOpNoThrow("android:system_alert_window",
+                    android.os.Process.myUid(), getPackageName());
+            android.util.Log.i("Guard", "overlay appop mode=" + mode
+                    + " (ALLOWED=" + android.app.AppOpsManager.MODE_ALLOWED
+                    + ", canDraw=" + Settings.canDrawOverlays(this) + ")");
+            return mode == android.app.AppOpsManager.MODE_ALLOWED;
+        } catch (Throwable t) {
+            return true;               // 查不了就别打扰家长
+        }
+    }
+
     private void showCrashIfAny() {
         if (!AppCrash.consumePendingCrash(this)) {
             return;

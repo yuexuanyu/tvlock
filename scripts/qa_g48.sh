@@ -287,6 +287,13 @@ grep -q "TVLOCK_KEYSTORE" PhoneGuard/app/build.gradle && ok "构建支持切换�
 grep -q "keys-rotated/" .gitignore && ok "新证书与口令不入库" || no "凭据会进仓库"
 [ ! -f keys-rotated/tvlock-release-v2.jks ] && no "缺新证书" || ok "新证书已生成"
 
+echo "── 2.6.6 真机根因修复 ──"
+grep -q "overlayAppOpAllowed" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "直查 appops 判断悬浮窗（MIUI 上 canDrawOverlays 不可靠）" || no "只信 canDrawOverlays"
+grep -q "需要重新开启悬浮窗权限" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "OTA 后主动提示重开悬浮窗" || no "家长查不出该弹不弹"
+grep -q "reapIfDead" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "僵尸浮层自动清理" || no "会永久卡在正在显示"
+grep -q "isAttachedToWindow" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "isShowing 用真实 attached 判定" || no "只看 root 非空"
+grep -q "phoneFlat" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "手机平放不再误报躺姿" || no "躺姿仍误报"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]
