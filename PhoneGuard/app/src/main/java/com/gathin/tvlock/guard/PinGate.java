@@ -46,6 +46,12 @@ public final class PinGate {
 
     private static final String TAG = "PinGate";
 
+    /** 2.7.5：口令卡当前是否真的在显示（供门禁自愈判断）。 */
+    public static boolean isShowing() {
+        AlertDialog d = current;
+        return d != null && d.isShowing();
+    }
+
     private PinGate() {
     }
 

@@ -35,4 +35,30 @@ public final class MainActivityGate {
     public static boolean isParentUiReallyVisible() {
         return active > 0;
     }
+
+    /**
+     * 2.7.5：本 App 内部 Activity 之间跳转的计数。
+     *
+     * <p>为什么需要：家长在配置页点「打开检测预览」进 CameraPreviewActivity 后，
+     * MainActivity 会走 onUserLeaveHint → revokeEntry() → 变成「答题锁 / 家长验证中…」
+     * 占位页。等从预览页返回，看到的就是这个没用的页面（用户实测反馈）。
+     * 而「离开即失效」的本意是防**切到别的 App**，不是防自己内部跳转。
+     * 所以内部跳转期间不撤销家长模式。
+     */
+    private static volatile int internalHop = 0;
+
+    public static void enterInternal() {
+        internalHop++;
+    }
+
+    public static void exitInternal() {
+        if (internalHop > 0) {
+            internalHop--;
+        }
+    }
+
+    /** 当前是否是「本 App 内部跳转中」。 */
+    public static boolean isInternalHop() {
+        return internalHop > 0;
+    }
 }

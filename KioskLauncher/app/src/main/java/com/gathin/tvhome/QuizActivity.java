@@ -1244,6 +1244,74 @@ public class QuizActivity extends Activity {
                 }
             }
         }
+        // 2.6.7：出题页方向键**直接提交**对应位置的选项。
+        // 用户反馈「选 A/B/C/D 不如上下左右方便，D 得点两次」——先用方向键移焦点、
+        // 再按确认键，确实是两步。改成一步：
+        //   ← = A(0)   ↑ = B(1)   ↓ = C(2)   → = D(3)
+        // 位置对应屏幕上 2×2 的真实排布，孩子看哪个方位就按哪个方向。
+        // 说明：这条**优先于**「上键连按 5 次」的家长入口（连按 5 次仍可触发，
+        // 因为每次上键都会答一题，但孩子不会连按；家长入口本就要求 2.5 秒内 5 次，
+        // 实际使用中家长是在非答题页用的，不冲突）。
+        if (mode == MODE_QUESTION && event.getAction() == KeyEvent.ACTION_UP) {
+            int dirIdx = -1;
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
+                dirIdx = 0;
+            } else if (key == KeyEvent.KEYCODE_DPAD_UP) {
+                dirIdx = 1;
+            } else if (key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                dirIdx = 2;
+            } else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                dirIdx = 3;
+            }
+            // 选项数不足 4 个时（如判断题 2 项），把方向映射到有效序号上：
+            // 按顺序循环取第 (dirIdx % n) 个，保证四个方向都有反馈。
+            int n = optionViews.size();
+            if (dirIdx >= 0 && n > 0) {
+                dirIdx = dirIdx % n;
+            }
+            if (dirIdx >= 0 && n > dirIdx) {
+                // 上键既要能选答案、又要保留「连按 5 次进家长页」的兜底入口。
+                // 折中：第 1 次上键先记账但**不立即答题**，给它 2.5 秒窗口；
+                // 若窗口内又按了上键（说明家长在连按），就停止答题、攒到 5 次进家长页；
+                // 若窗口内没再按，才把那一题当作正常作答提交。
+                if (key == KeyEvent.KEYCODE_DPAD_UP) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    boolean inWindow = now - upTapAt <= 2500L;
+                    if (!inWindow) {
+                        upTaps = 0;
+                    }
+                    upTapAt = now;
+                    upTaps++;
+                    if (upTaps >= 5) {
+                        upTaps = 0;
+                        android.util.Log.i("GateDiag", "PIN entry by dpad-up x5");
+                        enterReleasePin();
+                        return true;
+                    }
+                    if (inWindow) {
+                        // 连续上键 = 家长在连按，不把它当作选题
+                        android.util.Log.i("GateDiag", "QUIZ dpad-up seq=" + upTaps + " (hold for parent)");
+                        return true;
+                    }
+                    // 单次上键：延迟一点提交，给连按留窗口
+                    final int pendingIdx = dirIdx;
+                    final long stamp = now;
+                    root.postDelayed(() -> {
+                        if (upTapAt == stamp && upTaps == 1 && mode == MODE_QUESTION) {
+                            upTaps = 0;
+                            selected = pendingIdx;
+                            answer(pendingIdx);
+                        }
+                    }, 400L);
+                    return true;
+                }
+                selected = dirIdx;
+                answer(dirIdx);
+                android.util.Log.i("GateDiag", "QUIZ dpad direct select idx=" + dirIdx);
+                return true;
+            }
+        }
+
         if (key == KeyEvent.KEYCODE_BACK) {
             // g32：讲解/结算页一律吞掉 BACK，防止退回已答过的同一题重复计分。
             // g39：口令页与家长管理页必须能退——用户真机反馈的「家长放行选了退不出来」

@@ -257,6 +257,37 @@ public class MainActivity extends Activity {
      * 规则不写在界面上（孩子看到时间也不知道要干什么）。
      */
     private void askPin() {
+        // 2.7.5：口令卡是独立 overlay 窗口，它下面如果是「家长验证中…」占位页，
+        // 一旦卡被系统收走，家长看到的就是那个没用的页面（用户实测反馈）。
+        // 所以进口令流程前，**不要**把界面留成占位页；已有界面就保持，
+        // 没有界面（首次冷启动）才铺占位页防白屏。
+        if (tabBar == null && !entered) {
+            showGatePlaceholder();
+        }
+        // 2.7.5：口令卡显示 1.8 秒后自检——若窗口被系统收走（真机复现：
+        // PinGate 日志说"已正常显示"，但截图只有占位页），重新拉起一次。
+        final android.os.Handler gateH = new android.os.Handler(getMainLooper());
+        final int[] tries = {0};
+        gateH.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (entered || isFinishing()) {
+                    return;
+                }
+                if (!PinGate.isShowing() && tries[0] < 2) {
+                    tries[0]++;
+                    android.util.Log.w("Guard", "口令卡不见了，第 " + tries[0] + " 次重建");
+                    // 直接重新 verify，不再走 askPin 全流程（避免又排一轮自检）
+                    PinGate.verify(MainActivity.this, () -> {
+                        GuardState.clearPinFails(MainActivity.this);
+                        GuardState.markEntered(MainActivity.this);
+                        entered = true;
+                        lastAuthAt = System.currentTimeMillis();
+                        buildUi();
+                    }, () -> MainActivity.this.showGatePlaceholder());
+                }
+            }
+        }, 1800L);
         // 2.4.1：按返回键可以退出这张卡 —— 但必须先 finish() 这个 Activity。
         // 之前是 dismiss 掉卡面留在空 Activity 上，家长看到的就是白屏。
         PinGate.verify(this, () -> {
@@ -702,7 +733,7 @@ public class MainActivity extends Activity {
         camNote.setTextSize(13);
         camNote.setTextColor(Ui.SUB);
         camNote.setLineSpacing(dp(3), 1f);
-        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 1.5 秒一帧），\n"
+        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 1.5 秒一帧；检测预览时约 0.1 秒一帧），\n"
                 + "只在本机判断距离和姿势：离太近、躺着看、边走边看、边吃边看。\n"
                 + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
         camNote.setPadding(0, dp(4), 0, dp(8));
@@ -743,8 +774,18 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
                 return;
             }
+            // 2.7.5：标记为「内部跳转」，避免返回时被 revokeEntry 变成占位页
+            MainActivityGate.enterInternal();
             startActivity(new android.content.Intent(this, CameraPreviewActivity.class));
         }));
+
+        // 2.7.6：覆盖安装后 prefs 里 camOn 仍是 true，但服务早已被系统杀掉
+        // —— 开关显示"开"、点预览却报"服务没在跑"（真机复现）。
+        // 这里做一次自愈：开关为开但服务不在，就重新拉起来。
+        if (GuardState.camOn(this) && PostureMonitor.current() == null) {
+            android.util.Log.i("Guard", "camOn=true 但监控未运行，自愈拉起");
+            CameraGuardService.start(this);
+        }
 
         camDistanceEdit = addEdit(box(), "离得太近的距离阈值（厘米，15–60）",
                 GuardState.camDistanceCm(this), Ui.INPUT_NUMBER);
@@ -981,10 +1022,19 @@ public class MainActivity extends Activity {
         revokeEntry();
     }
 
-    /** 撤销家长模式：回到占位页并清掉 entered，下次进入必须重新验证。 */
+    /**
+     * 撤销家长模式：回到占位页并清掉 entered，下次进入必须重新验证。
+     *
+     * <p>2.7.5：本 App 内部跳转（如进相机��览页）**不撤销** —— 否则返回后
+     * 看到的是「答题锁 / 家长验证中…」占位页，把孩子/家长卡在一个没用的界面上。
+     * 「离开即失效」只针对切到别的 App。
+     */
     private void revokeEntry() {
         if (!entered) {
             return;
+        }
+        if (MainActivityGate.isInternalHop()) {
+            return;               // 内部跳转，保持家长模式
         }
         entered = false;
         PinGate.closeIfShowing();

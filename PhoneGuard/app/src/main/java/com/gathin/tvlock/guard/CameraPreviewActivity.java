@@ -68,8 +68,8 @@ public class CameraPreviewActivity extends Activity implements PostureMonitor.Pr
         hintView.setTextColor(0xFFA9BFD4);
         hintView.setGravity(Gravity.CENTER);
         hintView.setPadding(0, Ui.dp(this, 10), 0, 0);
-        hintView.setText("每秒更新一帧 · 画面只在本机处理，不保存不上传\n"
-                + "正常状态约 1.5 秒检测一次，预览时 1 秒一次");
+        hintView.setText("实时预览（约 9 fps）· 画面只在本机处理，不保存不上传\n"
+                + "绿点=识别到的关节，橙色结论=姿势需要调整");
         root.addView(hintView);
 
         setContentView(root);
@@ -135,6 +135,8 @@ public class CameraPreviewActivity extends Activity implements PostureMonitor.Pr
 
     @Override
     protected void onDestroy() {
+        // 2.7.5：内部跳转结束，之后按正常规则判断「离开即失效」
+        MainActivityGate.exitInternal();
         // 退出即停预览，回到常态帧率；不停整个监控（家长可能还要它继续工作）
         PostureMonitor m = PostureMonitor.current();
         if (m != null) {

@@ -41,7 +41,7 @@ has "$G/PostureMonitor.java" "while (distanceWindow.size() > 7)" && ok "距离�
 # 9 瞳距常数
 has "$G/PostureMonitor.java" "IPD_M = 0.055f" && ok "瞳距常数 0.055m" || no "缺瞳距常数"
 # 10 躺姿规则
-has "$G/PostureMonitor.java" "LYING_AXIS_COS = 0.55f" && ok "躺姿轴线判定" || no "缺躺姿规则"
+has "$G/PostureMonitor.java" "LYING_AXIS_COS = 0.32f" && ok "躺姿轴线判定（2.7.5 收紧防误报）" || no "缺躺姿规则"
 # 11 走路规则（加速度计）
 has "$G/PostureMonitor.java" "TYPE_ACCELEROMETER" && ok "走路用加速度计" || no "走路规则缺失"
 # 12 边吃边看规则
@@ -201,7 +201,7 @@ has "$G/PostureBlockOverlay.java" "MAX_HOLD_MS" && ok "遮挡有超时兜底" ||
 has "$G/PostureBlockOverlay.java" "PinGate.verify" && ok "遮挡可家长放行" || no "遮挡没有出口"
 has "$G/CameraPreviewActivity.java" "implements PostureMonitor.PreviewSink" && ok "预览页存在" || no "缺预览页"
 has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "常态帧率 1.5s" || no "帧率没放宽"
-has "$G/PostureMonitor.java" "PREVIEW_GAP_MS = 1000L" && ok "预览帧率 1s" || no "预览帧率未设"
+has "$G/PostureMonitor.java" "PREVIEW_GAP_MS = 110L" && ok "预览实时约9fps" || no "预览帧率未设"
 has "$G/MainActivity.java" "revokeEntry" && ok "离开即失效（防免密进入）" || no "退出后仍免密"
 has "$G/PostureMonitor.java" "PostureBlockOverlay.show" && ok "违规即遮挡" || no "违规只提示"
 
@@ -308,6 +308,23 @@ grep -q "没学过" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOve
 grep -q "我不会" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizActivity.java && ok "手机答题 Activity 有「我不会」" || no "Activity 缺逃生口"
 grep -q "noteQuizSkip" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardState.java && ok "手机统计跳过次数（与电视对齐）" || no "手机无跳过统计"
 grep -q "skip too fast" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "跳过有防连点闸门" || no "可连点跳过"
+
+echo "── 2.6.7 电视方向键直选 ──"
+Q=KioskLauncher/app/src/main/java/com/gathin/tvhome/QuizActivity.java
+grep -q "dpad direct select" $Q && ok "方向键直接提交对应选项" || no "仍需两步"
+grep -q "KEYCODE_DPAD_LEFT" $Q && grep -q "KEYCODE_DPAD_RIGHT" $Q && ok "四个方向都映射" || no "方向不全"
+grep -q "dirIdx % n" $Q && ok "选项不足4个时循环兜底" || no "2选项时方向键失效"
+grep -q "hold for parent" $Q && ok "上键连按不进家长页冲突" || no "连按会误答"
+
+echo "── 2.7.5-2.7.7 手机相机与返回 ──"
+P=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java
+grep -q "rotateIfNeeded" $P && ok "预览画面转正（rotationDegrees）" || no "画面仍横躺"
+grep -q "mirrorAndAnnotate" $P && ok "预览镜像+关键点标注" || no "看不到标注"
+grep -q "PREVIEW_GAP_MS = 110L" $P && ok "预览实时（约9fps）" || no "仍是秒级"
+grep -q "LYING_HOLD_MS = 3_000L" $P && ok "姿势连续3秒才提示" || no "动一下就提示"
+grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报）" || no "坐直也报"
+grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
+grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
 
 echo
 echo "通过 $pass / 失败 $fail"

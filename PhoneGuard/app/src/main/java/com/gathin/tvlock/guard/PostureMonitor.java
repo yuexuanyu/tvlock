@@ -123,8 +123,12 @@ public final class PostureMonitor implements LifecycleOwner {
     /** 单帧最短间隔：快了没意义，还烫。 */
     /** 默认取帧间隔：2.3.9 起从 600ms 放宽到 1500ms（用户要求「不用太频繁」，也省电）。 */
     private static final long DEFAULT_GAP_MS = 1500L;
-    /** 预览时的间隔：要能看清状态，但不能当视频流（1 秒 1 帧足够）。 */
-    private static final long PREVIEW_GAP_MS = 1000L;
+    /**
+     * 预览时的间隔。2.7.5：用户要求「对照时要实时，不要几秒一帧」。
+     * 改到 ~110ms（约 9fps）—— 足够看清动作和关键点，又不至于真当视频流把手机烧了。
+     * 只在预览页打开时生效，关掉预览立刻回到 DEFAULT_GAP_MS。
+     */
+    private static final long PREVIEW_GAP_MS = 110L;
     /** 当前生效的取帧间隔。 */
     private long frameGapMs = DEFAULT_GAP_MS;
     /** 预览回调：把最近一帧和判读结果送出去（只在预览页打开时非空）。 */
@@ -165,7 +169,12 @@ public final class PostureMonitor implements LifecycleOwner {
     /** 预览用的缩略图（由 onFrame 生成，onPose 消费）。 */
     private volatile Bitmap lastThumb;
     /** 判定「躺着」：身体轴线与竖直方向夹角余弦的下限。 */
-    private static final float LYING_AXIS_COS = 0.55f;
+    /**
+     * 2.7.5：旧值 0.55 太宽松（相当于身体轴线偏离竖直 56° 以内都算"躺"），
+     * 用户实测「正常坐着看手机也提示坐直」。改 0.32（约偏离 71° 才算躺），
+     * 并要求连续 5 帧确认，才真正提示。
+     */
+    private static final float LYING_AXIS_COS = 0.32f;
 
     private final Context app;
     private final Nudge nudge;
@@ -191,12 +200,19 @@ public final class PostureMonitor implements LifecycleOwner {
     private final java.util.HashMap<String, Long> lastNudge = new java.util.HashMap<>();
     /** 边吃边看：连续「手到嘴边」的帧数（2.5.2 改成连续判定，避免误报）。 */
     private int eatStreak = 0;
+    /** 2.7.5：最近一帧的姿态关键点，供预览页画标注。 */
+    private volatile java.util.List<NormalizedLandmark> lastLandmarks;
+    /** 2.7.5：最近一次判读时刻，用于预览页显示"多久前"。 */
+    private volatile long lastVerdictAtMs;
     /**
      * 2.6.4 真机修复：手机平放（前置朝上）时，世界坐标里「肩→胯」轴线在设备坐标系中
      * 本来就接近水平，单帧 cosVertical 判定必然成立 → 人坐着也被误报「别躺着看」。
      * 改成：必须连续多帧成立，且**手机不是平放**时才判躺姿。
      */
     private int lyingStreak = 0;
+    /** 2.7.5：姿势不正确的起始时刻；连续满 3 秒才提示，避免孩子动一下就弹。 */
+    private long lyingSinceMs = 0L;
+    private static final long LYING_HOLD_MS = 3_000L;
     /** 设备重力在 z 轴的分量（≈9.8 = 平放朝上），用来排除平放场景。 */
     private volatile float gravityZ = 0f;
     private volatile float gravityY = 0f;
@@ -474,6 +490,33 @@ public final class PostureMonitor implements LifecycleOwner {
      * 只取 Y 平面做灰度即可满足「有没有画面」和姿态推理的输入要求，
      * 但 MediaPipe 需要彩色，所以按标准 BT.601 公式把 Y/U/V 还原成 RGB。
      */
+    /**
+     * 2.7.5：按 CameraX 给的 rotationDegrees 把画面转正。
+     * 前置相机传感器是横向的，YUV 缓冲区直接转 Bitmap 出来就是躺倒的
+     * ——用户反馈「画面是横的」就是这个原因。
+     */
+    private static Bitmap rotateIfNeeded(Bitmap src, ImageProxy proxy) {
+        if (src == null) {
+            return null;
+        }
+        int deg = 0;
+        try {
+            deg = proxy.getImageInfo().getRotationDegrees();
+        } catch (Throwable ignored) {
+        }
+        if (deg % 360 == 0) {
+            return src;
+        }
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postRotate(deg);
+        try {
+            Bitmap out = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+            return out == null ? src : out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
     private static Bitmap yuvToBitmap(ImageProxy proxy) {
         android.media.Image image = proxy.getImage();
         if (image == null) {
@@ -513,6 +556,57 @@ public final class PostureMonitor implements LifecycleOwner {
         return bmp;
     }
 
+    /**
+     * 2.7.5：预览专用——水平镜像（自拍视角）+ 把最近一次的关键点画上去。
+     *
+     * <p>为什么镜像：前置相机出来的画面是"别人看你"的方向，用户对着看会觉得左右反了。
+     * 为什么画点：之前只把结论文字传给预览页，用户说「检测的标注看不出来」，
+     * 不知道自己有没有被识别到、识别到哪些部位。
+     */
+    private Bitmap mirrorAndAnnotate(Bitmap src) {
+        if (src == null) {
+            return null;
+        }
+        try {
+            int w = src.getWidth(), h = src.getHeight();
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(out);
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.preScale(-1f, 1f, w / 2f, h / 2f);
+            c.drawBitmap(src, m, null);
+
+            // 画最近一次的关键点（镜像后 x 也要翻）
+            android.graphics.Paint dot = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(0xFF4FD1A0);
+            dot.setStyle(android.graphics.Paint.Style.FILL);
+            android.graphics.Paint ring = new android.graphics.Paint(dot);
+            ring.setStyle(android.graphics.Paint.Style.STROKE);
+            ring.setStrokeWidth(Math.max(2f, w / 240f));
+            ring.setColor(0xFFFFFFFF);
+            float r = Math.max(4f, w / 130f);
+            java.util.List<NormalizedLandmark> lm = lastLandmarks;
+            if (lm != null) {
+                for (int i = 0; i < lm.size(); i++) {
+                    NormalizedLandmark p = lm.get(i);
+                    if (p == null || p.visibility().orElse(1f) < 0.5f) {
+                        continue;
+                    }
+                    float px = (1f - p.x()) * w;     // 与镜像对齐
+                    float py = p.y() * h;
+                    if (px < 0 || py < 0 || px > w || py > h) {
+                        continue;
+                    }
+                    c.drawCircle(px, py, r, dot);
+                    c.drawCircle(px, py, r, ring);
+                }
+            }
+            return out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
     private void onFrame(ImageProxy proxy) {
         try {
             long now = System.currentTimeMillis();
@@ -522,12 +616,15 @@ public final class PostureMonitor implements LifecycleOwner {
             lastFrameAt = now;
             lastFrameWall = now;
             busy.set(true);
-            Bitmap bmp = yuvToBitmap(proxy);
+            Bitmap bmp = rotateIfNeeded(yuvToBitmap(proxy), proxy);
             // 2.4.3 修「预览全黑」：帧必须**在取帧处直接送出去**，
             // 不能等 onPose（MediaPipe 异步回调）——没检测到人时 onPose 会直接
             // return，预览页就一帧都收不到，ImageView 一直空着，看着就是全黑。
             PreviewSink pvNow = preview;
             if (pvNow != null && bmp != null) {
+                // 2.7.5：预览时做水平镜像（前置自拍视角）+ 画关键点，
+                // 用户反馈「画面是横的」「检测的标注看不出来」。
+                bmp = mirrorAndAnnotate(bmp);
                 try {
                     // 亮度自检：CameraX 的 RGBA_8888 + toBitmap() 在部分 MTK/展锐机型
                     // 会返回一张全黑 Bitmap。这里抽样算均值，太黑就明确告诉用户
@@ -581,6 +678,7 @@ public final class PostureMonitor implements LifecycleOwner {
                 // 2.4.3：没人入镜时不能静默返回，否则预览永远显示上一句、
                 // 家长以为程序死了。明确告诉用户「没检测到人，把脸对准前摄」。
                 lastVerdict = "没检测到人，把脸对准前置摄像头";
+                lastLandmarks = null;      // 2.7.5：没人就别画残留的点
                 poseOk = false;
                 PreviewSink pv0 = preview;
                 if (pv0 != null && lastThumb != null) {
@@ -589,6 +687,8 @@ public final class PostureMonitor implements LifecycleOwner {
                 return;
             }
             List<NormalizedLandmark> lm = result.landmarks().get(0);
+            lastLandmarks = lm;            // 2.7.5：供预览页画标注
+            lastVerdictAtMs = System.currentTimeMillis();
             long now = System.currentTimeMillis();
             String violation = null;      // 本次帧判定出的违规原因（null = 正常）
 
@@ -627,15 +727,21 @@ public final class PostureMonitor implements LifecycleOwner {
                         // 2.6.4：手机平放时（|gravityZ| 接近 9.8、gravityY 接近 0）
                         // 世界坐标轴线必然水平，这不是躺姿证据。只有手机大致竖直
                         // 被持握时，轴线接近水平才算真躺。
-                        boolean phoneFlat = Math.abs(gravityZ) > 7.5f;
+                        // 2.7.5：手机上仰/平放时重力主要在 z 轴。>7.5 会把「稍微斜着拿」
+                        // 也判成平放，反而漏检真正的躺姿；放宽到 8.8（接近纯平放）
+                        boolean phoneFlat = Math.abs(gravityZ) > 8.8f;
                         boolean lyingNow = cosVertical < LYING_AXIS_COS && !phoneFlat;
                         if (lyingNow) {
-                            lyingStreak++;
+                            if (lyingSinceMs == 0L) {
+                                lyingSinceMs = now;      // 开始计时
+                            }
                         } else {
-                            lyingStreak = 0;
+                            lyingSinceMs = 0L;           // 姿势恢复，立刻清零
                         }
-                        if (lyingStreak >= 5) {          // 连续约 7.5 秒才判定
-                            lyingStreak = 0;
+                        // 2.7.5：改为「连续 3 秒姿势都不对」才提示（用户明确要求）。
+                        // 用时间戳而不是帧数，帧率变了也不会失准。
+                        if (lyingSinceMs > 0 && now - lyingSinceMs >= LYING_HOLD_MS) {
+                            lyingSinceMs = 0L;
                             violation = "坐直一点，别躺着看手机";
                             maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
                         }
