@@ -79,6 +79,27 @@ public final class PostureMonitor implements LifecycleOwner {
         return pose != null;
     }
 
+    /**
+     * 相机是否真的绑定成功（异步完成。
+     *
+     * <p>2.6.7：{@link #started()} 只说明模型加载好了，不代表相机绑上了。
+     * 真机出现「开关是开的、预览页说没画面」就是因为这两件事被混为一谈。
+     */
+    public boolean cameraBound() {
+        return pose != null && analysis != null;
+    }
+
+    /** 给服务/界面用的一句话状态。 */
+    public String cameraState() {
+        if (pose == null) {
+            return "模型未加载";
+        }
+        if (analysis == null) {
+            return "相机未绑定";
+        }
+        return "正常";
+    }
+
     /** 提醒回调：key 用于冷却去重，text 是给孩子看的一句话。 */
     public interface Nudge {
         void onNudge(@NonNull String key, @NonNull String text);

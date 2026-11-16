@@ -294,6 +294,14 @@ grep -q "reapIfDead" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOv
 grep -q "isAttachedToWindow" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "isShowing 用真实 attached 判定" || no "只看 root 非空"
 grep -q "phoneFlat" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "手机平放不再误报躺姿" || no "躺姿仍误报"
 
+echo "── 2.7.x 手机端剩余问题 ──"
+grep -q "口令卡 300ms 后仍不可见" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PinGate.java && ok "口令卡延迟校验（不误判时序）" || no "show 后立即判可见会误杀"
+grep -q "setVisible(false)" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/RestOverlay.java && ok "休息页先让位再弹口令卡" || no "两个 overlay 打架"
+grep -q "removeViewImmediate" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/RestOverlay.java && ok "真正摘除窗口（不只是 GONE）" || no "MIUI 仍占槽位"
+grep -q "cameraBound" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "相机绑定单独校验" || no "模型好了就当相机好了"
+grep -q "String err = CameraGuardService.start" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "摄像头启动失败可见" || no "静默假开启"
+grep -q "showGatePlaceholder();" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && grep -q "finish();" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "取消口令卡不再卡占位页" || no "会停在家���验证中"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

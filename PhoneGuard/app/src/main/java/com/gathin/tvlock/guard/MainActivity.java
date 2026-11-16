@@ -273,7 +273,13 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
             }
-        }, this::showGatePlaceholder);
+        }, () -> {
+            // 2.6.7 真机修复：取消口��卡后旧版只把内容换成「家长验证中…」占位页，
+            // 然后**什么都不做** —— 家长看到的就是永久卡在那一句话上（真机复现）。
+            // 正确行为：取消 = 放弃进入家长模式，直接退出 Activity 回桌面。
+            showGatePlaceholder();
+            finish();
+        });
     }
 
     /** 冷却期提示：不给输入框，倒计时每秒递减；归零后自动进入口令页。 */
@@ -320,10 +326,17 @@ public class MainActivity extends Activity {
 
     /** 真正打开摄像头提醒（开关和权限回调共用）。 */
     private void enableCamera() {
+        // 2.6.7：先启动、成功才记账。旧版先 setCamOn(true) 再 start()，
+        // 而 start() 失败是静默的 —— 开关显示"开"、服务没跑、预览按钮说"请先打开"。
+        String err = CameraGuardService.start(this);
+        if (err != null) {
+            GuardState.setCamOn(this, false);
+            Toast.makeText(this, "摄像头提醒没开起来：" + err, Toast.LENGTH_LONG).show();
+            GuardState.setQuizFailReason(this, "摄像头启动失败：" + err);
+            refresh();
+            return;
+        }
         GuardState.setCamOn(this, true);
-        CameraGuardService.start(this);
-        // 2.3.8：用户反馈「点了开启没有任何反应」——原来连一句提示都没有。
-        // 现在明确告诉家长「已开始，绿灯会亮」，并说明模型随包内置、不用等下载。
         Toast.makeText(this,
                 "摄像头提醒已开启\n系统相机指示灯会亮，离太近会提醒",
                 Toast.LENGTH_LONG).show();
@@ -1441,7 +1454,9 @@ public class MainActivity extends Activity {
                     0, ViewGroup.LayoutParams.MATCH_PARENT, Math.max(0.02f, frac)));
         }
 
-        boolean overlay = Settings.canDrawOverlays(this);
+        // 2.6.7：不能只看 canDrawOverlays —— MIUI 在 appop=ignore 时它仍可能返回 true，
+        // 而窗口实际不可见（正是「该弹不弹」的根因）。两个条件都要满足。
+        boolean overlay = Settings.canDrawOverlays(this) && overlayAppOpAllowed();
         boolean usage = GameWatcher.hasPermission(this);
         // 2.2.10：两项一起显示。原来只报悬浮窗，家长看到「✓」就以为装好了，
         // 实际没有「使用情况访问」时根本无法统计时长/判断在看什么——等于白装。
@@ -1567,10 +1582,12 @@ public class MainActivity extends Activity {
             if (ok) {
                 return;
             }
-            if (overlayWarned) {
-                return;                    // 同一进程只提示一次
+            long now = System.currentTimeMillis();
+            if (overlayWarned && now - overlayWarnAt < 10 * 60_000L) {
+                return;                    // 同一进程 10 分钟内只提示一次，避免弹窗循环
             }
             overlayWarned = true;
+            overlayWarnAt = now;
             new android.app.AlertDialog.Builder(this)
                     .setTitle("需要重新开启悬浮窗权限")
                     .setMessage("系统更新或重装应用后，答题锁需要「显示在其他应用上层」权限才能到点弹题。"
@@ -1590,7 +1607,13 @@ public class MainActivity extends Activity {
     }
 
     /** 直接查 SYSTEM_ALERT_WINDOW 的 appops 是否 allow（MIUI 上比 canDrawOverlays 更准）。 */
-    private boolean overlayWarned = false;
+    /**
+     * 2.7.2 真机修复：必须是 **static** —— 之前是实例字段，
+     * 而 AlertDialog 关闭会触发 onResume → 又调 warnIfOverlayLost()
+     * → 实例字段在 Activity 重建时归 false → 弹窗无限循环，家长点不掉。
+     */
+    private static boolean overlayWarned = false;
+    private static long overlayWarnAt = 0L;
 
     private boolean overlayAppOpAllowed() {
         try {
@@ -1756,7 +1779,11 @@ public class MainActivity extends Activity {
     }
 
     private void showPauseMenu() {
-        if (GuardState.paused(this)) {
+        // 2.7.2 真机修复：这里不能用 GuardState.paused() —— 2.6.2 起它包含
+        // parentUiPaused（家长界面在前台自动暂停），在配置页里恒为 true，
+        // 于是每次点都走「关闭免打扰」分支直接 return，菜单永远打不开。
+        // 只看家长真正设过的 paused_until。
+        if (GuardState.pausedUntil(this) > GuardState.now()) {
             GuardState.clearPause(this);
             refresh();
             return;

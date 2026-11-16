@@ -126,11 +126,64 @@ public final class RestOverlay {
     }
 
     private static void askPin(Context app) {
+        // 2.6.7 真机修复：不能先 finish() 休息页再等口令卡 —— 真机上口令卡是
+        // 独立 TYPE_APPLICATION_OVERLAY 窗口，休息页一消失、上层没有可依附的
+        // 前台窗口时 dialog.show() 会失败且**不抛异常**，结果就是屏幕停在
+        // MainActivity 的「家长验证中…」占位页上，什么都没了（真机截图复现）。
+        // 现在：口令卡先在休息页之上弹出，验证通过后才关休息页。
+        if (pinAsking) {
+            return;
+        }
+        pinAsking = true;
+        // 2.6.7 真机关键发现：MIUI 上**同一个应用同时只能有一个
+        // TYPE_APPLICATION_OVERLAY 窗口可见**。休息页占着那个窗口时，
+        // 后弹的口令卡窗口 isVisible=false（日志：「口令卡 overlay 不可见」），
+        // 家长就永远输不到口令。
+        // 所以先把休息页**隐藏**（不是 finish，倒计时状态要保留），
+        // 口令卡验证完再按结果恢复或关闭。
+        setVisible(false);
         PinGate.verify(app, () -> {
+            pinAsking = false;
             GuardState.resetRest(app);
             finish();
             Toast.makeText(app, "已放行", Toast.LENGTH_SHORT).show();
-        }, () -> { /* 返回键：关掉口令卡，回到休息页 */ });
+        }, () -> {
+            // 返回键取消：恢复休息页，继续倒计时
+            pinAsking = false;
+            setVisible(true);
+        });
+    }
+
+    private static volatile boolean pinAsking = false;
+
+    /**
+     * 隐藏/恢复休息页的**内容**，但保留窗口本身。
+     * 2.6.7：MIUI 上同应用只能有一个 overlay 可见，弹口令卡前必须先让位。
+     */
+    static void setVisible(boolean on) {
+        // 2.6.9：真机验证——只设 GONE 不够！MIUI 仍认为该应用占用着
+        // APPLICATION_OVERLAY 槽位，后弹的口令卡窗口依旧 isVisible=false。
+        // 必须真正把窗口从 WindowManager 上摘掉，验证完再重新 addView。
+        try {
+            if (!on) {
+                View r = root;
+                root = null;
+                if (r != null) {
+                    UI.removeCallbacks(ticker);
+                    if (wm != null) {
+                        try {
+                            wm.removeViewImmediate(r);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            } else {
+                if (root == null && cachedApp != null) {
+                    show(cachedApp);     // 重新建窗口并恢复倒计时
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 外部强制关闭（家长关锁、或测试后清理）。 */

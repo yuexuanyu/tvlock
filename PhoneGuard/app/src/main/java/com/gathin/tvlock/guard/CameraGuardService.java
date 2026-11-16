@@ -31,7 +31,22 @@ public final class CameraGuardService extends Service implements PostureMonitor.
     private PostureMonitor monitor;
 
     /** 家长在设置里打开开关时调用（必须在前台 Activity 里调，Android 12+ 才允许起 camera 前台服务）。 */
-    public static void start(Context ctx) {
+    /**
+     * 启动摄像头前台服务。
+     *
+     * <p>2.6.7 真机修复：旧版签名是 void，异常被 catch 掉只记一条日志 ——
+     * 于是 {@code enableCamera()} 里的开关照旧显示"开"，但服务根本没跑，
+     * 直到用户点「打开检测预览」才弹一句"请先打开上面的开关"，自相矛盾。
+     * 现在返回是否真的起来了，调用方据此回滚开关并给出原因。
+     *
+     * @return null 表示已成功请求启动；非 null 是给家长看的原因
+     */
+    public static String start(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 23
+                && ctx.checkSelfPermission(android.Manifest.permission.CAMERA)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return "没有相机权限，请先允许使用相机";
+        }
         try {
             Intent i = new Intent(ctx, CameraGuardService.class);
             if (Build.VERSION.SDK_INT >= 26) {
@@ -39,8 +54,14 @@ public final class CameraGuardService extends Service implements PostureMonitor.
             } else {
                 ctx.startService(i);
             }
+            return null;
         } catch (Throwable t) {
-            Log.w(TAG, "启动摄像头服务失败（可能没给相机权限）", t);
+            Log.w(TAG, "启动摄像头服务失败", t);
+            String n = t.getClass().getSimpleName();
+            if (n.contains("ForegroundServiceStartNotAllowed")) {
+                return "系统限制后台启动，请把应用切到前台再开";
+            }
+            return "启动失败：" + n;
         }
     }
 
@@ -84,6 +105,23 @@ public final class CameraGuardService extends Service implements PostureMonitor.
                 stopSelf();
                 return;
             }
+            // 2.6.7：相机是异步绑定的，启动瞬间必然还没好。8 秒后再验一次：
+            // 仍未绑定就说明真失败（权限被回收/被别的 App 占用），关开关并留原因，
+            // 不能让家长看到「开关是开的、预览页却没画面」这种自相矛盾状态。
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (monitor == null) {
+                    return;
+                }
+                if (!monitor.cameraBound()) {
+                    String st = monitor.cameraState();
+                    Log.w(TAG, "相机 8 秒内未绑定：" + st);
+                    GuardState.setCamOn(this, false);
+                    GuardState.setQuizFailReason(this,
+                            "摄像头提醒未生效（" + st + "），请检查相机权限是否被系统回收");
+                    AppCrash.recordHandled(this, "相机未绑定：" + st, null);
+                    stopSelf();
+                }
+            }, 8_000L);
         } catch (Throwable t) {
             // 模型/相机初始化失败：记证据 + 关掉开关，避免家长以为「开着」但实际没生效
             Log.w(TAG, "摄像头提醒启动失败", t);

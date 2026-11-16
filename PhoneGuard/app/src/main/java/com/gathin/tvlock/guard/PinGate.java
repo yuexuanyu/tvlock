@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -42,6 +43,8 @@ import java.util.List;
  * 现在固定口令只剩迁移残留，统一清除（见 {@link GuardState#clearLegacyPin}）。
  */
 public final class PinGate {
+
+    private static final String TAG = "PinGate";
 
     private PinGate() {
     }
@@ -259,8 +262,54 @@ public final class PinGate {
             dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         }
         dlgRef[0] = dlg;
-        dlg.show();
-        current = dlg;
+        // 2.6.7 真机修复：overlay 窗口在部分场景（休息页/答题页自身也是 overlay、
+        // 或应用进程不在前台）会 show 失败且不抛异常，界面就停在占位页上，
+        // 家长看到的是「答题锁 / 家长验证中…」永久不动（真机截图复现）。
+        // 这里 show 之后显式校验，失败就退回「Activity 内建 dialog」重试一次。
+        boolean shown;
+        try {
+            dlg.show();
+            // 2.7.0：show() 刚返回时窗口可能还没完成 attach，getWindowToken() 仍为 null
+            // ——这属于**时序误判**，真机上表现为「明明弹出来了却报不可见、然后自己关掉」。
+            // 先看 isShowing（这个是同步的），token 校验挪到 300ms 后再做。
+            shown = dlg.isShowing();
+        } catch (Throwable t) {
+            Log.w(TAG, "口令卡 overlay show 失败", t);
+            shown = false;
+        }
+        if (shown) {
+            final AlertDialog d0 = dlg;
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    boolean real = d0.isShowing() && d0.getWindow() != null
+                            && d0.getWindow().getDecorView().getWindowToken() != null;
+                    if (!real) {
+                        Log.w(TAG, "口令卡 300ms 后仍不可见");
+                        if (onCancel != null) {
+                            onCancel.run();
+                        }
+                    } else {
+                        Log.i(TAG, "口令卡 overlay 已正常显示");
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, 300L);
+        }
+        if (!shown) {
+            Log.w(TAG, "口令卡 overlay 不可见，退回 Activity dialog");
+            try {
+                dlg.dismiss();
+            } catch (Throwable ignored) {
+            }
+            // 注意：不能拿同一个 box 再 new 一个 AlertDialog —— View 已经挂在
+            // 上一个 dialog 的窗口上，重复 setView 会抛 IllegalStateException。
+            // 正确做法：告诉调用方"这次没弹出来"，让它回退到 Activity 自己的门禁。
+            if (onCancel != null) {
+                onCancel.run();          // 让上层恢复到一个可用界面，而不是卡住
+            }
+        } else {
+            current = dlg;
+        }
         dlg.setOnDismissListener(d -> {
             if (current == dlg) {
                 current = null;
