@@ -204,6 +204,8 @@ public final class PostureMonitor implements LifecycleOwner {
     private volatile java.util.List<NormalizedLandmark> lastLandmarks;
     /** 2.7.5：最近一次判读时刻，用于预览页显示"多久前"。 */
     private volatile long lastVerdictAtMs;
+    /** 2.8.4：帧计数，用于诊断「有没有真的在取帧/推理」。 */
+    private volatile long frameCount;
     /**
      * 2.6.4 真机修复：手机平放（前置朝上）时，世界坐标里「肩→胯」轴线在设备坐标系中
      * 本来就接近水平，单帧 cosVertical 判定必然成立 → 人坐着也被误报「别躺着看」。
@@ -216,6 +218,7 @@ public final class PostureMonitor implements LifecycleOwner {
     /** 设备重力在 z 轴的分量（≈9.8 = 平放朝上），用来排除平放场景。 */
     private volatile float gravityZ = 0f;
     private volatile float gravityY = 0f;
+    private volatile float gravityX = 0f;
 
     private SensorManager sensors;
     private Sensor accel;
@@ -231,6 +234,7 @@ public final class PostureMonitor implements LifecycleOwner {
                 gravity[i] = alpha * gravity[i] + (1 - alpha) * e.values[i];
             }
             // 2.6.4：把重力方向暴露给躺姿判定（排除手机平放误报）
+            gravityX = gravity[0];
             gravityY = gravity[1];
             gravityZ = gravity[2];
             double v = 0;
@@ -238,7 +242,7 @@ public final class PostureMonitor implements LifecycleOwner {
                 double d = e.values[i] - gravity[i];
                 v += d * d;
             }
-            boolean step = Math.sqrt(v) > 1.6;
+            boolean step = Math.sqrt(v) > 1.6 && GuardState.camWalk(app);
             long now = System.currentTimeMillis();
             if (step) {
                 if (!walking) {
@@ -381,7 +385,11 @@ public final class PostureMonitor implements LifecycleOwner {
     }
 
     private void startAccel() {
-        if (sensors != null && accel != null && GuardState.camWalk(app)) {
+        // 2.8.6：**不能只在「走路提醒」开启时才注册加速度计**。
+        // 重力方向（gravityX/Y/Z）是躺姿判定的基础输入，实测日志里 gz 恒为 0.0
+        // 就是因为它没被注册 → 躺姿判据完全失效。
+        // 现在只要摄像头监控在跑就注册；走路判定本身仍受 camWalk 开关控制。
+        if (sensors != null && accel != null) {
             sensors.registerListener(accelListener, accel, SensorManager.SENSOR_DELAY_NORMAL);
         }
     }
@@ -658,7 +666,19 @@ public final class PostureMonitor implements LifecycleOwner {
             }
             long ts = Math.max(now, lastTimestamp + 1);
             lastTimestamp = ts;
+            frameCount++;
+            // 2.8.10：手机倒过来拿时，MediaPipe 按正向训练，脸被转 180° 后
+            // 关键点会错乱（用户实测「倒过来标点都不对」）。
+            // 用重力判断手机是否倒置：重力主要沿 -y 时视为倒置，先把图转正再推理。
+            // 注意：只影响**推理输入**，预览显示的图仍按原方向，家长看着不晕。
+            if (isPhoneUpsideDown()) {
+                bmp = rotateBitmap(bmp, 180f);
+            }
             MPImage img = new BitmapImageBuilder(bmp).build();
+            if (frameCount % 10 == 1) {
+                diagLog("frame#" + frameCount + " size=" + bmp.getWidth() + "x" + bmp.getHeight()
+                        + " -> detectAsync");
+            }
             pose.detectAsync(img, ts);
         } catch (Throwable t) {
             Log.w(TAG, "取帧失败", t);
@@ -670,6 +690,115 @@ public final class PostureMonitor implements LifecycleOwner {
 
     // ── 判读 ────────────────────────────────────────────────
 
+    /**
+     * 2.7.8：脸在画面里的高度占比（0~1）。
+     *
+     * <p>仰躺举着手机看时，脸离镜头很近，占比通常 >0.3；
+     * 正常坐着把手机拿在 30cm 外时一般 0.12~0.22。
+     */
+    /**
+     * 2.8.4：脸的尺寸占画面的比例（0~1）。
+     *
+     * <p><b>严重修正</b>：之前用索引 10(额头)/152(下巴)/234/454(脸颊) —— 那些是
+     * **面部网格(478 点)** 的索引，而这里拿到的是 **姿态模型(33 点)** 的 landmarks。
+     * 于是每帧抛 `IndexOutOfBoundsException: Index 152 out of bounds for length 33`，
+     * 被外层 catch 吞掉，整个判读直接中断 —— 躺姿永远判不出来（用户反馈的根因）。
+     *
+     * <p>姿态模型的正确索引：0=鼻子 2/5=眼 7/8=耳 11/12=肩 23/24=胯。
+     * 用「两耳距离」作为脸的尺度最稳（不易被遮挡），并与「鼻-肩」距离做比较，
+     * 都在 0~1 归一化坐标里，横竖屏都适用。
+     */
+    private static float faceHeightRatio(java.util.List<NormalizedLandmark> lm) {
+        try {
+            NormalizedLandmark earL = lm.get(7);
+            NormalizedLandmark earR = lm.get(8);
+            if (earL == null || earR == null) {
+                return 0f;
+            }
+            // 2.8.6：两耳在正面自拍时几乎重合（实测 y 都是 0.55、x 也接近），
+            // 间距≈0 导致 faceH 恒为 0。改用「鼻-耳」与「鼻-肩」的竖直跨度，
+            // 这两个方向对正面/仰拍都稳定。
+            NormalizedLandmark nose = lm.get(0);
+            if (nose == null) {
+                return 0f;
+            }
+            float dEar = (float) Math.sqrt(
+                    Math.pow(earR.x() - nose.x(), 2) + Math.pow(earR.y() - nose.y(), 2));
+            NormalizedLandmark shL = lm.get(11);
+            NormalizedLandmark shR = lm.get(12);
+            float dSh = 0f;
+            if (shL != null && shR != null) {
+                float sy = (shL.y() + shR.y()) / 2f;
+                dSh = Math.abs(nose.y() - sy);
+            }
+            return Math.max(dEar, dSh);
+        } catch (Throwable t) {
+            return 0f;
+        }
+    }
+
+    /**
+     * 2.8.4：把姿态判定的关键数据**自动追加到文件**，售后不用连 adb 抓日志。
+     *
+     * <p>路径：应用私有目录/CAM_DIAG.log（设置 → 我的 → 崩溃/诊断 可导出）。
+     * 只在摄像头开启期间写，单个文件上限 512KB，超过就滚动，不会失控。
+     */
+    /** 手机是否倒着拿（重力主要沿 -y 轴）。 */
+    private boolean isPhoneUpsideDown() {
+        // 只在传感器有数据时判断；没数据就当作正常方向，避免误转。
+        float gMag = (float) Math.sqrt(gravityX * gravityX
+                + gravityY * gravityY + gravityZ * gravityZ);
+        if (gMag < 5f) {
+            return false;
+        }
+        return gravityY < -6.0f;      // -y 方向重力占主导 = 屏幕朝下倒置
+    }
+
+    /** 把 Bitmap 旋转指定角度（用于纠正倒置画面）。 */
+    private static Bitmap rotateBitmap(Bitmap src, float deg) {
+        try {
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.postRotate(deg);
+            Bitmap out = Bitmap.createBitmap(src, 0, 0,
+                    src.getWidth(), src.getHeight(), m, true);
+            return out == null ? src : out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
+    private void diagLog(String line) {
+        // 2.8.5：同时打到 logcat，方便 adb 直接抓（不用再开 App 找文件）
+        Log.i(TAG, line);
+        try {
+            // 2.8.5：优先写到外置私有目录（/sdcard/Android/data/<pkg>/files），
+            // adb 可直接 pull；内部目录也行但 release 包 run-as 读不到。
+            java.io.File dir = app.getExternalFilesDir(null);
+            if (dir == null) {
+                dir = app.getFilesDir();
+            }
+            java.io.File f = new java.io.File(dir, "CAM_DIAG.log");
+            if (f.length() > 512 * 1024L) {
+                java.io.File old = new java.io.File(dir, "CAM_DIAG.old.log");
+                //noinspection ResultOfMethodCallIgnored
+                old.delete();
+                //noinspection ResultOfMethodCallIgnored
+                f.renameTo(old);
+            }
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            try {
+                w.write(new java.text.SimpleDateFormat("HH:mm:ss.SSS",
+                        java.util.Locale.US).format(new java.util.Date()));
+                w.write(' ');
+                w.write(line);
+                w.write('\n');
+            } finally {
+                w.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void onPose(PoseLandmarkerResult result, MPImage image) {
         try {
             if (result == null || result.landmarks().isEmpty()
@@ -677,9 +806,29 @@ public final class PostureMonitor implements LifecycleOwner {
                     || result.landmarks().get(0).size() < 25) {
                 // 2.4.3：没人入镜时不能静默返回，否则预览永远显示上一句、
                 // 家长以为程序死了。明确告诉用户「没检测到人，把脸对准前摄」。
-                lastVerdict = "没检测到人，把脸对准前置摄像头";
                 lastLandmarks = null;      // 2.7.5：没人就别画残留的点
+                // 2.8.0：家长要求「必须检测到人脸且姿势正确才能看」时，
+                // 人不在画面里本身就是违规——否则孩子把手机架侧边、人躲出画面就绕过去了。
+                if (GuardState.camRequireFace(app)) {
+                    lastVerdict = "没看到人，请正对手机屏幕";
+                    poseOk = false;
+                    maybeNudge("noface", "坐好看手机，要能看到脸。", 45_000L);
+                    PostureBlockOverlay.show(app, "没看到人，请正对手机屏幕");
+                    PreviewSink pvn = preview;
+                    if (pvn != null && lastThumb != null) {
+                        try {
+                            pvn.onFrame(lastThumb, lastVerdict, false);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return;
+                }
+                lastVerdict = "没检测到人，把脸对准前置摄像头";
                 poseOk = false;
+                // 没要求强制人脸时：人离开画面就撤掉遮挡，别把人锁在外面
+                if (PostureBlockOverlay.isShowing()) {
+                    PostureBlockOverlay.hide();
+                }
                 PreviewSink pv0 = preview;
                 if (pv0 != null && lastThumb != null) {
                     pv0.onFrame(lastThumb, lastVerdict, false);
@@ -693,9 +842,17 @@ public final class PostureMonitor implements LifecycleOwner {
             String violation = null;      // 本次帧判定出的违规原因（null = 正常）
 
             // 1) 距离：瞳距像素 → 厘米（针孔模型，只做趋势判断，不做精密测距）
+            // 2.8.0：先确认脸在画面里。人刚离开/脸被挡住时，旧的距离样本还留在
+            // 中位数窗口里，会让「太近」和「看不到人」两条规则来回打架，
+            // 遮罩一闪一灭（真机日志复现）。所以脸不可见就清空窗口、本帧不判距离。
             NormalizedLandmark e1 = lm.get(LEFT_EYE);
             NormalizedLandmark e2 = lm.get(RIGHT_EYE);
-            if (visible(e1) && visible(e2)) {
+            boolean faceVisible = visible(e1) && visible(e2)
+                    && faceHeightRatio(lm) > 0.08f;
+            if (!faceVisible) {
+                distanceWindow.clear();
+            }
+            if (faceVisible) {
                 float dx = e1.x() - e2.x();
                 float dy = e1.y() - e2.y();
                 float eyePx = (float) Math.sqrt(dx * dx + dy * dy) * 640f;
@@ -722,24 +879,80 @@ public final class PostureMonitor implements LifecycleOwner {
                     float ax = hx - sx, ay = hy - sy, az = hz - sz;
                     float len = (float) Math.sqrt(ax * ax + ay * ay + az * az);
                     if (len > 0.12f) {
-                        // 站着/坐着时脊柱基本竖直（与 y 轴夹角小）；躺着时接近水平 → |ay|/len 变小
-                        float cosVertical = Math.abs(ay) / len;
-                        // 2.6.4：手机平放时（|gravityZ| 接近 9.8、gravityY 接近 0）
-                        // 世界坐标轴线必然水平，这不是躺姿证据。只有手机大致竖直
-                        // 被持握时，轴线接近水平才算真躺。
-                        // 2.7.5：手机上仰/平放时重力主要在 z 轴。>7.5 会把「稍微斜着拿」
-                        // 也判成平放，反而漏检真正的躺姿；放宽到 8.8（接近纯平放）
-                        boolean phoneFlat = Math.abs(gravityZ) > 8.8f;
-                        boolean lyingNow = cosVertical < LYING_AXIS_COS && !phoneFlat;
-                        if (lyingNow) {
-                            if (lyingSinceMs == 0L) {
-                                lyingSinceMs = now;      // 开始计时
-                            }
+
+                        // ── 2.8.7：按「重力定地面 + 人脸朝向」重新设计 ──────────
+                        // 思路（用户提出）：重力传感器告诉我们「地面在哪边」，
+                        // 人脸关键点的纵向分布告诉我们「人从哪个方向在看屏幕」，
+                        // 两者结合才能区分「坐着正对」和「躺着仰视」。
+                        //
+                        // 重力分量（手机坐标系，单位 m/s²）：
+                        //   gz > 0  → 屏幕朝上（手机平放桌上）
+                        //   gy 绝对值大 → 手机竖直立着（正常坐着举着看）
+                        //   gz 明显为负/偏小且 gy 小 → 手机屏幕朝下倾斜（躺看特征）
+                        float gMag = (float) Math.sqrt(gravityX * gravityX
+                                + gravityY * gravityY + gravityZ * gravityZ);
+                        boolean sensorOk = gMag > 5f;          // 传感器有数据
+
+                        // 人脸在画面里的位置：鼻子 y 越大 = 越靠画面下方
+                        NormalizedLandmark noseLm = lm.get(0);
+                        float noseY = noseLm == null ? 0.5f : noseLm.y();
+                        // 脸的"高度尺度"：鼻到肩的竖直距离（正面/仰拍都稳定）
+                        NormalizedLandmark shL2 = lm.get(11);
+                        NormalizedLandmark shR2 = lm.get(12);
+                        float shoulderY = (shL2 != null && shR2 != null)
+                                ? (shL2.y() + shR2.y()) / 2f : -1f;
+                        float faceSpan = shoulderY > 0 ? Math.abs(noseY - shoulderY) : 0f;
+
+                        boolean lyingNow = false;
+                        String reason = "";
+
+                        if (sensorOk) {
+                            // 归一化重力（0~1），避免不同设备量程差异
+                            float nz = gravityZ / gMag;
+                            float ny = gravityY / gMag;
+
+                            // ── 关键修正（2.8.8）─────────────────────────
+                            // 真机实测：用户躺下时重力是 g=(8.3, 0.9, 5.2)
+                            // —— 主要分量在 **X 轴**（手机横过来了），而旧判据只看
+                            // nz/ny，于是完全测不到。
+                            // 换成「屏幕法线方向的倾角」：手机屏幕朝下对着脸时，
+                            // 重力在"屏幕背向"方向的分量最大。这个量与横竖屏、握法无关。
+                            //
+                            // 手机构造：+z = 屏幕朝向用户（背面朝外），
+                            // 躺看时屏幕朝下 → 重力沿 -z 方向 → gz 明显为负。
+                            // 但实测躺姿 gz=+5.2 是正的 —— 说明该机型 z 轴方向相反。
+                            // 所以用「绝对倾角」更稳：屏幕平面与水平面的夹角。
+                            //   |gz|/g 接近 1 → 屏幕水平（平放或正对脸上方）
+                            //   该值大 + 脸在画面下方 → 躺看
+                            float gzAbs = Math.abs(gravityZ) / gMag;   // 0~1，屏幕水平程度
+
+                            // 判据A：屏幕接近水平（躺着把手机举在脸上方时就是这个姿态）
+                            boolean screenFacingUp = gzAbs > 0.42f;
+                            // 判据B：仰视特征。**不能用「脸到肩跨度」** ——
+                            // 真机实测躺着举手机时画面里只有脸、肩在框外，
+                            // span 恒为 0.00，判据永远不成立（这就是漏报的直接原因）。
+                            // 改用鼻子在画面中的绝对位置：
+                            //   仰躺举着手机，脸基本充满画面且位置居中偏下（y>0.5）。
+                            boolean shoulderInFrame = shoulderY > 0f && shoulderY < 1f
+                                    && shL2 != null && shR2 != null
+                                    && shL2.visibility().orElse(1f) > 0.5f;
+                            boolean lookingUp = noseY > 0.5f && (shoulderInFrame || faceSpan < 0.05f);
+                            // 判据C：手机竖直握持（坐着端看）时 gz 很小 → 排除
+                            boolean heldUpright = gzAbs < 0.25f;
+
+                            lyingNow = screenFacingUp && lookingUp && !heldUpright;
+                            reason = String.format(java.util.Locale.US,
+                                    "gzAbs=%.2f noseY=%.2f span=%.2f faceUp=%s lookUp=%s upright=%s",
+                                    gzAbs, noseY, faceSpan, screenFacingUp, lookingUp, heldUpright);
                         } else {
-                            lyingSinceMs = 0L;           // 姿势恢复，立刻清零
+                            // 传感器没数据时退回轴线判据（不要因为传感器挂了就完全不判）
+                            lyingNow = Math.abs(ay) / len < LYING_AXIS_COS;
+                            reason = "no-sensor fallback cos=" + Math.abs(ay) / len;
                         }
-                        // 2.7.5：改为「连续 3 秒姿势都不对」才提示（用户明确要求）。
-                        // 用时间戳而不是帧数，帧率变了也不会失准。
+
+                        diagLog(String.format(java.util.Locale.US,
+                                "posture lying=%s | %s | ay=%.2f len=%.2f g=(%.1f,%.1f,%.1f)",
+                                lyingNow, reason, ay, len, gravityX, gravityY, gravityZ));
                         if (lyingSinceMs > 0 && now - lyingSinceMs >= LYING_HOLD_MS) {
                             lyingSinceMs = 0L;
                             violation = "坐直一点，别躺着看手机";
@@ -801,6 +1014,7 @@ public final class PostureMonitor implements LifecycleOwner {
             }
         } catch (Throwable t) {
             Log.w(TAG, "判读失败", t);
+            diagLog("判读失败: " + t.getClass().getSimpleName() + " " + t.getMessage());
         }
     }
 

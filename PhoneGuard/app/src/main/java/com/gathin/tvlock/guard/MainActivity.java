@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private Switch gameSwitch;
     private Switch camSwitch;
     private Switch camPosture;
+    /** 2.8.0：必须检测到人脸才允许使用。 */
+    private Switch camRequireFace;
     private Switch camWalk;
     private Switch camEat;
     private EditText camDistanceEdit;
@@ -820,6 +822,21 @@ public class MainActivity extends Activity {
         camWalk.setOnCheckedChangeListener((b, c) -> GuardState.setCamWalk(this, c));
         box().addView(camWalk);
 
+        // 2.8.0：家长可选「必须检测到人脸且姿势正确才能看」。
+        // 不勾选：人离开画面就不检测（默认，避免把正常使用锁死）。
+        // 勾选：看不到脸 = 违规。防止孩子把手机架在侧边、人躲出画面继续看。
+        camRequireFace = new Switch(this);
+        camRequireFace.setText("必须看着屏幕（看不到脸就不让看）");
+        camRequireFace.setTextSize(14);
+        camRequireFace.setTextColor(Ui.INK);
+        camRequireFace.setChecked(GuardState.camRequireFace(this));
+        camRequireFace.setOnCheckedChangeListener((b, c) -> {
+            GuardState.setCamRequireFace(this, c);
+            Toast.makeText(this, c ? "已开启：看不到脸会被拦"
+                    : "已关闭：离开画面不拦", Toast.LENGTH_SHORT).show();
+        });
+        box().addView(camRequireFace);
+
         camEat = new Switch(this);
         camEat.setText("边吃边看时提醒（误报率偏高）");
         camEat.setTextSize(14);
@@ -953,6 +970,8 @@ public class MainActivity extends Activity {
                 Updater.check(this, "guard", BuildConfig.VERSION_CODE, false)));
         box().addView(Ui.ghost(this, "隐私政策与儿童信息处理规则", v -> showPrivacy()));
         box().addView(Ui.ghost(this, "崩溃日志（发给售后）", v -> showCrashLog()));
+        // 2.8.4：摄像头判定的诊断日志——家长/售后不用连电脑就能看
+        box().addView(Ui.ghost(this, "摄像头诊断日志（发给售后）", v -> showCamDiagLog()));
         box().addView(Ui.ghost(this, "开机自启动状态", v -> showAutostartInfo()));
         page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "说明"));
@@ -1759,6 +1778,45 @@ public class MainActivity extends Activity {
     }
 
     /** 崩溃日志：家长可以一键复制发给售后，或直接看有没有。 */
+    /** 2.8.4：显示 CAM_DIAG.log 的尾部，可一键复制。 */
+    private void showCamDiagLog() {
+        String text;
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "CAM_DIAG.log");
+            if (!f.exists()) {
+                text = "还没有摄像头诊断记录。\n先打开「启用摄像头提醒」，正常用一会儿再来。";
+            } else {
+                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+                try {
+                    long len = raf.length();
+                    long from = Math.max(0, len - 8000);
+                    raf.seek(from);
+                    byte[] buf = new byte[(int) (len - from)];
+                    raf.readFully(buf);
+                    text = new String(buf, "UTF-8");
+                } finally {
+                    raf.close();
+                }
+            }
+        } catch (Throwable t) {
+            text = "读取失败：" + t;
+        }
+        final String body = text;
+        new AlertDialog.Builder(this)
+                .setTitle("摄像头诊断日志")
+                .setMessage(body)
+                .setPositiveButton("复制", (d, w) -> {
+                    android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("cam", body));
+                        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     private void showCrashLog() {
         String crash = AppCrash.pending(this);
         if (crash.isEmpty()) {

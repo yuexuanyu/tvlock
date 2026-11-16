@@ -203,6 +203,23 @@ public final class GuardState {
         return prefs(ctx).getBoolean(K_CAM_POSTURE, true);
     }
 
+    /**
+     * 2.8.0：是否要求「必须有人脸在画面里且姿势正确」才能看手机。
+     *
+     * <p>不开启时（默认）：人离开画面 = 不检测，放行。
+     * 开启后：离开画面 / 看不到脸，一律视为"无法确认姿势"，按违规处理
+     * ——防止孩子把手机架在侧边、人躲出画面继续看。
+     */
+    private static final String K_CAM_REQUIRE_FACE = "cam_require_face";
+
+    public static boolean camRequireFace(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAM_REQUIRE_FACE, false);
+    }
+
+    public static void setCamRequireFace(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CAM_REQUIRE_FACE, on).apply();
+    }
+
     public static void setCamPosture(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_CAM_POSTURE, on).apply();
     }

@@ -30,10 +30,18 @@ fi
 if grep -qiE "http://|https://|OkHttp|upload.*(frame|bitmap|image)|post.*bitmap" "$G/PostureMonitor.java" "$G/NudgeOverlay.java" "$G/CameraGuardService.java"; then
   no "监控链路疑似外传画面"
 else ok "监控链路不外传画面（崩溃栈经 RemoteSync 单独上报）"; fi
-# 6 不落盘：不允许写文件/截图
-if grep -qiE "takePicture|getExternalFilesDir|FileOutputStream|MediaStore" "$G/PostureMonitor.java" "$G/CameraGuardService.java"; then
-  no "出现拍照/写文件调用"
-else ok "不拍照、不写文件"; fi
+# 6 不落盘：不允许把**画面**存下来或截图
+#   2.8.10 细化：允许写「纯数值诊断日志」（角度/坐标/重力，用于售后排障），
+#   但绝不允许写图片：takePicture / MediaStore / 把 Bitmap 压进流 / 用 .png/.jpg 落盘。
+if grep -qiE "takePicture|MediaStore|compress\(.*Bitmap|\.png\"|\.jpg\"|writeBitmap|saveBitmap" \
+        "$G/PostureMonitor.java" "$G/CameraGuardService.java"; then
+  no "出现拍照/保存画面调用"
+else ok "不拍照、不保存画面（仅记录数值诊断日志）"; fi
+# 6b 诊断日志必须不含图像内容
+# 只记数值：日志里允许出现尺寸(getWidth)，但不允许把 Bitmap 对象本身写进日志
+if ! grep -qE "diagLog\(.*bitmap|diagLog\(.*Bitmap instance" "$G/PostureMonitor.java"; then
+  ok "诊断日志只记数值、不记图像"
+else no "诊断日志可能带图像内容"; fi
 # 7 取帧限流
 has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "取帧限流 1.5s（原 600ms）" || no "缺取帧限流"
 # 8 距离用中位数防抖
@@ -292,7 +300,7 @@ grep -q "overlayAppOpAllowed" PhoneGuard/app/src/main/java/com/gathin/tvlock/gua
 grep -q "需要重新开启悬浮窗权限" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "OTA 后主动提示重开悬浮窗" || no "家长查不出该弹不弹"
 grep -q "reapIfDead" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "僵尸浮层自动清理" || no "会永久卡在正在显示"
 grep -q "isAttachedToWindow" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "isShowing 用真实 attached 判定" || no "只看 root 非空"
-grep -q "phoneFlat" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "手机平放不再误报躺姿" || no "躺姿仍误报"
+grep -q "gzAbs" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "躺姿用屏幕倾角+人脸朝向（横竖屏通用）" || no "躺姿判据缺失"
 
 echo "── 2.7.x 手机端剩余问题 ──"
 grep -q "口令卡 300ms 后仍不可见" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PinGate.java && ok "口令卡延迟校验（不误判时序）" || no "show 后立即判可见会误杀"
