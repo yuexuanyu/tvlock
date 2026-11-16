@@ -15,7 +15,7 @@
 | 鸿蒙端 | `HarmonyKiosk/` | `com.gathin.tvlock` | 2.2.5（**已停投**，四条官方路径全封死，详见 `docs/36`） |
 | 服务端 | `server/remote_server.py` | — | **tvlock-remote/2.3.0** |
 
-- **统一签名（四端同钥匙）**：`CN=Taiyuan Home`，SHA-256 `dc77e47036817194300f4ed345fa45ba0a291ca5bf14b7f812a0f585a018dfa7`。换电脑必须带走 `keys/` + `signing.properties`，否则覆盖安装会丢累计数据。
+- **统一签名（四端同钥匙）**：`CN=Taiyuan Home`，SHA-256 `e7f1a97e581ac2822c1055820688b69b7e3dc0c1d77f8e51921baae1c8598d6f`。换电脑必须带走 `keys/` + `signing.properties`，否则覆盖安装会丢累计数据。
 - **最新交付物（磁盘实测）**：`apk/答题锁-tv-g47.apk`（sha256 `6582befa…`）、`apk/答题锁-guard-2.2.7.apk`（`dbd66b19…`）、`apk/TVLockConsole-1.0.0.apk`（手机运维助手）。
 - ⚠️ **版本漂移提醒**：`docs/知识库-电视答题锁.md`（2026-11-08）写的是 TV `2.2.1 / vc45`、服务端 `2.1.16`——那份是**旧快照**，已被本表与 `docs/00` 覆盖。以本表 + `docs/00` + `build.gradle` 为准。
 

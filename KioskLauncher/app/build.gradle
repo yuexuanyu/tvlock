@@ -46,8 +46,8 @@ android {
         minSdk 26
         targetSdk 34
         // g33：试用授权 + 在线题库 + 崩溃取证 + 家长设置加固。
-        versionCode 61
-        versionName '2.6.2'
+        versionCode 62
+        versionName '2.6.3'
     }
 
     buildTypes {
