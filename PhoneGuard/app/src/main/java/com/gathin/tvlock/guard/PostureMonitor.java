@@ -504,6 +504,11 @@ public final class PostureMonitor implements LifecycleOwner {
      * ——用户反馈「画面是横的」就是这个原因。
      */
     private static volatile int lastRotationDeg;
+    /** 2.8.16：根据重力算出的画面补偿角（0/90/180/270）。 */
+    private static volatile int lastCompDeg;
+    /** 当前补偿角是否已稳定（连续多帧一致），避免翻转瞬间误判。 */
+    private static int compCandidate;
+    private static int compStableCount;
 
     private static Bitmap rotateIfNeeded(Bitmap src, ImageProxy proxy) {
         if (src == null) {
@@ -574,6 +579,84 @@ public final class PostureMonitor implements LifecycleOwner {
      * 为什么画点：之前只把结论文字传给预览页，用户说「检测的标注看不出来」，
      * 不知道自己有没有被识别到、识别到哪些部位。
      */
+    /**
+     * 2.8.16：根据重力方向算出「把画面转正到头朝上」需要补多少度。
+     *
+     * <p>Activity 锁竖屏，rotationDegrees 恒为 270；但用户会倒着/横着拿手机，
+     * 此时画面内容相对"头朝上"是歪的。MediaPipe 按正向训练，必须先把画面补偿正。
+     *
+     * <p>重力在手机坐标系：gy>0 表示屏幕顶部朝上（正常竖握）；gy<0 倒置；
+     * gx 主导表示横握。返回需要额外旋转的角度（顺时针）。
+     * 采用迟滞：连续 3 帧方向一致才切换，避免晃动时画面来回跳。
+     */
+    private int gravityCompensationDeg() {
+        float gMag = (float) Math.sqrt(gravityX * gravityX
+                + gravityY * gravityY + gravityZ * gravityZ);
+        if (gMag < 4f) {
+            return lastCompDeg;                  // 传感器没数据，保持上一帧
+        }
+        float ax = Math.abs(gravityX), ay = Math.abs(gravityY);
+        int want;
+        if (ay >= ax) {
+            // 竖握为主：gy>0 正常(0°)，gy<0 倒置(180°)
+            want = gravityY > 0 ? 0 : 180;
+        } else {
+            // 横握为主：gx>0 左转(90°)，gx<0 右转(270°)
+            want = gravityX > 0 ? 90 : 270;
+        }
+        if (want == compCandidate) {
+            compStableCount++;
+        } else {
+            compCandidate = want;
+            compStableCount = 1;
+        }
+        if (compStableCount >= 3) {
+            return want;                         // 稳定后才切换
+        }
+        return lastCompDeg;                      // 未稳定，沿用旧角度
+    }
+
+    /** 2.8.16：只在推理图上画关键点（不再镜像，因为补偿后坐标系已一致）。 */
+    private Bitmap annotateOnly(Bitmap src) {
+        if (src == null) {
+            return null;
+        }
+        try {
+            int w = src.getWidth(), h = src.getHeight();
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(out);
+            c.drawBitmap(src, 0f, 0f, null);
+            android.graphics.Paint dot = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(0xFF4FD1A0);
+            dot.setStyle(android.graphics.Paint.Style.FILL);
+            android.graphics.Paint ring = new android.graphics.Paint(dot);
+            ring.setStyle(android.graphics.Paint.Style.STROKE);
+            ring.setStrokeWidth(Math.max(2f, w / 240f));
+            ring.setColor(0xFFFFFFFF);
+            float r = Math.max(4f, w / 130f);
+            java.util.List<NormalizedLandmark> lm = lastLandmarks;
+            if (lm != null) {
+                for (int i = 0; i < lm.size(); i++) {
+                    NormalizedLandmark pt = lm.get(i);
+                    if (pt == null || pt.visibility().orElse(1f) < 0.5f) {
+                        continue;
+                    }
+                    float px = pt.x() * w;
+                    float py = pt.y() * h;
+                    if (px < 0 || py < 0 || px > w || py > h) {
+                        continue;
+                    }
+                    c.drawCircle(px, py, r, dot);
+                    c.drawCircle(px, py, r, ring);
+                }
+            }
+            return out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
     private Bitmap mirrorAndAnnotate(Bitmap src) {
         if (src == null) {
             return null;
@@ -636,14 +719,19 @@ public final class PostureMonitor implements LifecycleOwner {
             // 现在明确分两份：
             //   inferBmp = 干净、按 rotationDegrees 转正的图（只给推理）
             //   previewBmp = inferBmp 的镜像 + 关键点标注（只给人看）
-            Bitmap inferBmp = rotateIfNeeded(yuvToBitmap(proxy), proxy);
-            if (inferBmp == null) {
+            Bitmap rawBmp = rotateIfNeeded(yuvToBitmap(proxy), proxy);
+            if (rawBmp == null) {
                 return;
             }
+            // 2.8.16：根据重力把画面补偿到「头朝上」，解决倒着/横着拿时
+            // MediaPipe 关键点错乱、预览标点跟实际对不上的问题。
+            int comp = gravityCompensationDeg();
+            Bitmap inferBmp = comp == 0 ? rawBmp : rotateBitmap(rawBmp, comp);
+            lastCompDeg = comp;
             PreviewSink pvNow = preview;
             if (pvNow != null) {
                 try {
-                    Bitmap previewBmp = mirrorAndAnnotate(inferBmp);
+                    Bitmap previewBmp = annotateOnly(inferBmp);
                     // 亮度自检（只看预览图，不影响推理）
                     int bw = previewBmp.getWidth(), bh = previewBmp.getHeight();
                     int step = Math.max(1, Math.min(bw, bh) / 16);
@@ -681,7 +769,8 @@ public final class PostureMonitor implements LifecycleOwner {
             MPImage img = new BitmapImageBuilder(inferBmp).build();
             if (frameCount % 10 == 1) {
                 diagLog("frame#" + frameCount + " size=" + inferBmp.getWidth()
-                        + "x" + inferBmp.getHeight() + " rot=" + lastRotationDeg + " -> detectAsync");
+                        + "x" + inferBmp.getHeight() + " rot=" + lastRotationDeg
+                        + " comp=" + lastCompDeg + " -> detectAsync");
             }
             pose.detectAsync(img, ts);
         } catch (Throwable t) {
