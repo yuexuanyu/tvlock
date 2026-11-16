@@ -503,6 +503,8 @@ public final class PostureMonitor implements LifecycleOwner {
      * 前置相机传感器是横向的，YUV 缓冲区直接转 Bitmap 出来就是躺倒的
      * ——用户反馈「画面是横的」就是这个原因。
      */
+    private static volatile int lastRotationDeg;
+
     private static Bitmap rotateIfNeeded(Bitmap src, ImageProxy proxy) {
         if (src == null) {
             return null;
@@ -510,6 +512,7 @@ public final class PostureMonitor implements LifecycleOwner {
         int deg = 0;
         try {
             deg = proxy.getImageInfo().getRotationDegrees();
+            lastRotationDeg = deg;
         } catch (Throwable ignored) {
         }
         if (deg % 360 == 0) {
@@ -624,26 +627,31 @@ public final class PostureMonitor implements LifecycleOwner {
             lastFrameAt = now;
             lastFrameWall = now;
             busy.set(true);
-            Bitmap bmp = rotateIfNeeded(yuvToBitmap(proxy), proxy);
-            // 2.4.3 修「预览全黑」：帧必须**在取帧处直接送出去**，
-            // 不能等 onPose（MediaPipe 异步回调）——没检测到人时 onPose 会直接
-            // return，预览页就一帧都收不到，ImageView 一直空着，看着就是全黑。
+            // ── 2.8.14：预览与推理解耦（一次性重构）──────────────
+            // 之前的致命 bug：这里 `bmp = mirrorAndAnnotate(bmp)` 把"镜像+画点"的图
+            // 覆盖了原图，然后**把这张图喂给 MediaPipe 推理**。后果：
+            //   · 竖屏时人脸左右翻转 → 用户看到"人脸方向和实际相反"
+            //   · 倒置时关键点错位 → "倒着标点都不对"
+            //   · 画的绿点会污染下一帧的推理输入
+            // 现在明确分两份：
+            //   inferBmp = 干净、按 rotationDegrees 转正的图（只给推理）
+            //   previewBmp = inferBmp 的镜像 + 关键点标注（只给人看）
+            Bitmap inferBmp = rotateIfNeeded(yuvToBitmap(proxy), proxy);
+            if (inferBmp == null) {
+                return;
+            }
             PreviewSink pvNow = preview;
-            if (pvNow != null && bmp != null) {
-                // 2.7.5：预览时做水平镜像（前置自拍视角）+ 画关键点，
-                // 用户反馈「画面是横的」「检测的标注看不出来」。
-                bmp = mirrorAndAnnotate(bmp);
+            if (pvNow != null) {
                 try {
-                    // 亮度自检：CameraX 的 RGBA_8888 + toBitmap() 在部分 MTK/展锐机型
-                    // 会返回一张全黑 Bitmap。这里抽样算均值，太黑就明确告诉用户
-                    // 「相机给了黑帧」，而不是让他以为预览坏了。
-                    int bw = bmp.getWidth(), bh = bmp.getHeight();
+                    Bitmap previewBmp = mirrorAndAnnotate(inferBmp);
+                    // 亮度自检（只看预览图，不影响推理）
+                    int bw = previewBmp.getWidth(), bh = previewBmp.getHeight();
                     int step = Math.max(1, Math.min(bw, bh) / 16);
                     long lum = 0;
                     int samples = 0;
                     for (int yy = 0; yy < bh; yy += step) {
                         for (int xx = 0; xx < bw; xx += step) {
-                            int c = bmp.getPixel(xx, yy);
+                            int c = previewBmp.getPixel(xx, yy);
                             lum += ((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF);
                             samples++;
                         }
@@ -653,10 +661,9 @@ public final class PostureMonitor implements LifecycleOwner {
                         diag = "相机返回黑帧（亮度 " + avg + "）";
                     }
                     int w = 360;
-                    int h = Math.max(1, bmp.getHeight() * w / Math.max(1, bmp.getWidth()));
-                    Bitmap thumb = Bitmap.createScaledBitmap(bmp, w, h, true);
+                    int h = Math.max(1, bh * w / Math.max(1, bw));
+                    Bitmap thumb = Bitmap.createScaledBitmap(previewBmp, w, h, true);
                     lastThumb = thumb;
-                    // 结论先沿用上一次的；模型出结果后 onPose 会再单独刷新文字
                     pvNow.onFrame(thumb,
                             lastVerdict.isEmpty() ? "正在检测…" : lastVerdict,
                             poseOk);
@@ -667,17 +674,14 @@ public final class PostureMonitor implements LifecycleOwner {
             long ts = Math.max(now, lastTimestamp + 1);
             lastTimestamp = ts;
             frameCount++;
-            // 2.8.10：手机倒过来拿时，MediaPipe 按正向训练，脸被转 180° 后
-            // 关键点会错乱（用户实测「倒过来标点都不对」）。
-            // 用重力判断手机是否倒置：重力主要沿 -y 时视为倒置，先把图转正再推理。
-            // 注意：只影响**推理输入**，预览显示的图仍按原方向，家长看着不晕。
-            if (isPhoneUpsideDown()) {
-                bmp = rotateBitmap(bmp, 180f);
-            }
-            MPImage img = new BitmapImageBuilder(bmp).build();
+            // 2.8.14：推理输入**绝不**再额外旋转 180°。
+            // MediaPipe 的归一化坐标天然跟着相机的 rotationDegrees 走，
+            // rotateIfNeeded 已经把它转正过了；再转一次反而让鼻子的 y 跑到 1.0 以上
+            // （真机日志实测），这才是"倒着标点不对"的根因。
+            MPImage img = new BitmapImageBuilder(inferBmp).build();
             if (frameCount % 10 == 1) {
-                diagLog("frame#" + frameCount + " size=" + bmp.getWidth() + "x" + bmp.getHeight()
-                        + " -> detectAsync");
+                diagLog("frame#" + frameCount + " size=" + inferBmp.getWidth()
+                        + "x" + inferBmp.getHeight() + " rot=" + lastRotationDeg + " -> detectAsync");
             }
             pose.detectAsync(img, ts);
         } catch (Throwable t) {
@@ -807,6 +811,10 @@ public final class PostureMonitor implements LifecycleOwner {
                 // 2.4.3：没人入镜时不能静默返回，否则预览永远显示上一句、
                 // 家长以为程序死了。明确告诉用户「没检测到人，把脸对准前摄」。
                 lastLandmarks = null;      // 2.7.5：没人就别画残留的点
+                if (frameCount % 5 == 0) {
+                    diagLog("no-person (n=" + (result == null || result.landmarks().isEmpty()
+                            ? 0 : result.landmarks().get(0).size()) + ")");
+                }
                 // 2.8.0：家长要求「必须检测到人脸且姿势正确才能看」时，
                 // 人不在画面里本身就是违规——否则孩子把手机架侧边、人躲出画面就绕过去了。
                 if (GuardState.camRequireFace(app)) {
@@ -950,9 +958,34 @@ public final class PostureMonitor implements LifecycleOwner {
                             reason = "no-sensor fallback cos=" + Math.abs(ay) / len;
                         }
 
+                        // 2.8.13：把「画面的实际朝向」也记下来 —— 用户反馈竖屏时
+                        // 人脸在画面里的方向和实际相反，光看 lying 值判断不出是哪一步错了。
+                        NormalizedLandmark dNose = lm.get(0);
+                        NormalizedLandmark dEarL = lm.get(7);
+                        NormalizedLandmark dEarR = lm.get(8);
+                        NormalizedLandmark dShL = lm.get(11);
+                        float nX = dNose == null ? -1 : dNose.x();
+                        float nY = dNose == null ? -1 : dNose.y();
+                        float earLx = dEarL == null ? -1 : dEarL.x();
+                        float earRx = dEarR == null ? -1 : dEarR.x();
+                        float shY = dShL == null ? -1 : dShL.y();
                         diagLog(String.format(java.util.Locale.US,
-                                "posture lying=%s | %s | ay=%.2f len=%.2f g=(%.1f,%.1f,%.1f)",
-                                lyingNow, reason, ay, len, gravityX, gravityY, gravityZ));
+                                "posture lying=%s | %s | rot=%d upDown=%s | "
+                                        + "nose=(%.2f,%.2f) earL.x=%.2f earR.x=%.2f shL.y=%.2f | g=(%.1f,%.1f,%.1f)",
+                                lyingNow, reason, lastRotationDeg, isPhoneUpsideDown(),
+                                nX, nY, earLx, earRx, shY,
+                                gravityX, gravityY, gravityZ));
+                        // 2.8.11：**必须先把 lyingNow 累加进计时器**。
+                        // 2.8.9 重写判据时把这段漏了，导致 lyingSinceMs 永远是 0，
+                        // 于是「连续 3 秒」的判定从不成立 —— 日志里躺着一直 lying=true
+                        // 却从来没有任何提示（用户实测）。
+                        if (lyingNow) {
+                            if (lyingSinceMs == 0L) {
+                                lyingSinceMs = now;
+                            }
+                        } else {
+                            lyingSinceMs = 0L;
+                        }
                         if (lyingSinceMs > 0 && now - lyingSinceMs >= LYING_HOLD_MS) {
                             lyingSinceMs = 0L;
                             violation = "坐直一点，别躺着看手机";
