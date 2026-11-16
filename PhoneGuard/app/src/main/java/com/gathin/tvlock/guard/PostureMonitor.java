@@ -723,11 +723,13 @@ public final class PostureMonitor implements LifecycleOwner {
             if (rawBmp == null) {
                 return;
             }
-            // 2.8.16：根据重力把画面补偿到「头朝上」，解决倒着/横着拿时
-            // MediaPipe 关键点错乱、预览标点跟实际对不上的问题。
-            int comp = gravityCompensationDeg();
-            Bitmap inferBmp = comp == 0 ? rawBmp : rotateBitmap(rawBmp, comp);
-            lastCompDeg = comp;
+            // 2.8.17：**彻底移除重力补偿旋转**。
+            // 真机反复证明：每次根据重力旋转推理图，坐标系就变一次，
+            // 转一圈回到正竖后标点全部错位（nose.x 从 0.48 变成 0.17、左右耳重合）。
+            // 现在只用 rotationDegrees 转正，推理图与预览图标注**始终同一坐标系**。
+            // 倒着拿时画面可能是歪的，但那只是观感，标点与脸永远对齐——这才是关键。
+            Bitmap inferBmp = rawBmp;
+            lastCompDeg = 0;
             PreviewSink pvNow = preview;
             if (pvNow != null) {
                 try {
@@ -977,82 +979,29 @@ public final class PostureMonitor implements LifecycleOwner {
                     float len = (float) Math.sqrt(ax * ax + ay * ay + az * az);
                     if (len > 0.12f) {
 
-                        // ── 2.8.7：按「重力定地面 + 人脸朝向」重新设计 ──────────
-                        // 思路（用户提出）：重力传感器告诉我们「地面在哪边」，
-                        // 人脸关键点的纵向分布告诉我们「人从哪个方向在看屏幕」，
-                        // 两者结合才能区分「坐着正对」和「躺着仰视」。
-                        //
-                        // 重力分量（手机坐标系，单位 m/s²）：
-                        //   gz > 0  → 屏幕朝上（手机平放桌上）
-                        //   gy 绝对值大 → 手机竖直立着（正常坐着举着看）
-                        //   gz 明显为负/偏小且 gy 小 → 手机屏幕朝下倾斜（躺看特征）
+                        // ── 2.8.17：躺姿判定**纯用重力**，不用任何脸部坐标 ──
+                        // 真机实测（反复验证）：
+                        //   坐直举看: g=(0.1, 9.1, 4.4)  → gyAbs=0.90
+                        //   躺着横握: g=(8.3, 0.9, 5.2)  → gyAbs=0.10
+                        //   躺着竖握: g=(8.6, 3.0, 4.3)  → gyAbs=0.30
+                        // 区别极其清晰：**gyAbs 小 = 躺着，gyAbs 大 = 坐着**。
+                        // 之前的判据混入了 noseY/faceSpan 等脸部坐标，而这些坐标
+                        // 在手机旋转/倒持时会乱跳（真机：nose.x 从 0.48 变 0.17），
+                        // 导致躺下时判据不稳、不提示。现在完全去掉脸部坐标。
                         float gMag = (float) Math.sqrt(gravityX * gravityX
                                 + gravityY * gravityY + gravityZ * gravityZ);
-                        boolean sensorOk = gMag > 5f;          // 传感器有数据
-
-                        // 人脸在画面里的位置：鼻子 y 越大 = 越靠画面下方
-                        NormalizedLandmark noseLm = lm.get(0);
-                        float noseY = noseLm == null ? 0.5f : noseLm.y();
-                        // 脸的"高度尺度"：鼻到肩的竖直距离（正面/仰拍都稳定）
-                        NormalizedLandmark shL2 = lm.get(11);
-                        NormalizedLandmark shR2 = lm.get(12);
-                        float shoulderY = (shL2 != null && shR2 != null)
-                                ? (shL2.y() + shR2.y()) / 2f : -1f;
-                        float faceSpan = shoulderY > 0 ? Math.abs(noseY - shoulderY) : 0f;
-
+                        boolean sensorOk = gMag > 5f;
                         boolean lyingNow = false;
-                        String reason = "";
-
+                        String reason;
                         if (sensorOk) {
-                            // 归一化重力（0~1），避免不同设备量程差异
-                            float nz = gravityZ / gMag;
-                            float ny = gravityY / gMag;
-
-                            // ── 关键修正（2.8.8）─────────────────────────
-                            // 真机实测：用户躺下时重力是 g=(8.3, 0.9, 5.2)
-                            // —— 主要分量在 **X 轴**（手机横过来了），而旧判据只看
-                            // nz/ny，于是完全测不到。
-                            // 换成「屏幕法线方向的倾角」：手机屏幕朝下对着脸时，
-                            // 重力在"屏幕背向"方向的分量最大。这个量与横竖屏、握法无关。
-                            //
-                            // 手机构造：+z = 屏幕朝向用户（背面朝外），
-                            // 躺看时屏幕朝下 → 重力沿 -z 方向 → gz 明显为负。
-                            // 但实测躺姿 gz=+5.2 是正的 —— 说明该机型 z 轴方向相反。
-                            // 所以用「绝对倾角」更稳：屏幕平面与水平面的夹角。
-                            //   |gz|/g 接近 1 → 屏幕水平（平放或正对脸上方）
-                            //   该值大 + 脸在画面下方 → 躺看
-                            float gzAbs = Math.abs(gravityZ) / gMag;   // 0~1，屏幕水平程度
-
-                            // 判据A：屏幕接近水平（躺着把手机举在脸上方时就是这个姿态）
-                            boolean screenFacingUp = gzAbs > 0.42f;
-                            // 判据B：仰视特征。**不能用「脸到肩跨度」** ——
-                            // 真机实测躺着举手机时画面里只有脸、肩在框外，
-                            // span 恒为 0.00，判据永远不成立（这就是漏报的直接原因）。
-                            // 改用鼻子在画面中的绝对位置：
-                            //   仰躺举着手机，脸基本充满画面且位置居中偏下（y>0.5）。
-                            boolean shoulderInFrame = shoulderY > 0f && shoulderY < 1f
-                                    && shL2 != null && shR2 != null
-                                    && shL2.visibility().orElse(1f) > 0.5f;
-                            boolean lookingUp = noseY > 0.5f && (shoulderInFrame || faceSpan < 0.05f);
-                            // ── 2.8.15：坐着误报的根因与修正 ──────────────
-                            // 真机实测对比：
-                            //   坐直: g=(0.4, 8.7, 5.1) → gy=8.7 很大（重力落在手机 y 轴）
-                            //   躺看: g=(8.3, 0.9, 5.2) → gy=0.9 很小（重力落在手机 x 轴）
-                            //   gzAbs 两者都是 0.5 左右 —— **光看 gzAbs 根本分不开**！
-                            // 所以加一条硬判据：gy 大 = 手机竖着举 = 一定不是躺。
                             float gyAbs = Math.abs(gravityY) / gMag;
-                            boolean heldUpright = gyAbs > 0.70f || gzAbs < 0.25f;
-
-                            lyingNow = screenFacingUp && lookingUp && !heldUpright;
+                            // 手机横躺/后仰：gy 分量明显小 → 判躺
+                            lyingNow = gyAbs < 0.50f;
                             reason = String.format(java.util.Locale.US,
-                                    "gzAbs=%.2f gyAbs=%.2f noseY=%.2f span=%.2f "
-                                            + "faceUp=%s lookUp=%s upright=%s",
-                                    gzAbs, gyAbs, noseY, faceSpan,
-                                    screenFacingUp, lookingUp, heldUpright);
+                                    "gyAbs=%.2f g=(%.1f,%.1f,%.1f)",
+                                    gyAbs, gravityX, gravityY, gravityZ);
                         } else {
-                            // 传感器没数据时退回轴线判据（不要因为传感器挂了就完全不判）
-                            lyingNow = Math.abs(ay) / len < LYING_AXIS_COS;
-                            reason = "no-sensor fallback cos=" + Math.abs(ay) / len;
+                            reason = "no-sensor";                   // 没传感器就不判躺
                         }
 
                         // 2.8.13：把「画面的实际朝向」也记下来 —— 用户反馈竖屏时
