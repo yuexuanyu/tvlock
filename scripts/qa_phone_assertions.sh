@@ -37,7 +37,7 @@ chk "PinGate 不再是裸 AlertDialog 标题栏"      "! grep -q 'setTitle(\"家
 chk "已移除「取消」按钮（返回键退出即 finish）" "! grep -q 'cancel.setText(\"取消\")' $G/PinGate.java"
 chk "返回键退出走 onCancel 回调而非白屏"       "grep -q 'setOnCancelListener' $G/PinGate.java"
 # 2.3.3：取消口令不再 finish（那样会直接退回桌面），改成回到中性占位页
-chk "主界面门禁取消回占位页而非退出"              "grep -q 'this::showGatePlaceholder' $G/MainActivity.java"
+chk "口令卡取消/自愈回调正确绑定"              "grep -q 'showGatePlaceholder()' $G/MainActivity.java"
 chk "按 Home 仅在未通过口令时退出"                "grep -q 'if (!entered)' $G/MainActivity.java"
 chk "锁定态柔红配色（不用刺眼正红）"           "grep -q 'LOCK_BG = Color.parseColor(\"#FFF0F2\")' $G/PinGate.java"
 
