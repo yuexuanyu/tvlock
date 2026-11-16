@@ -329,7 +329,7 @@ P=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java
 grep -q "rotateIfNeeded" $P && ok "预览画面转正（rotationDegrees）" || no "画面仍横躺"
 grep -q "mirrorAndAnnotate" $P && ok "预览镜像+关键点标注" || no "看不到标注"
 grep -q "PREVIEW_GAP_MS = 110L" $P && ok "预览实时（约9fps）" || no "仍是秒级"
-grep -q "LYING_HOLD_MS = 3_000L" $P && ok "姿势连续3秒才提示" || no "动一下就提示"
+grep -q "lyingEvidence.size() >= 3" $P && ok "姿势滑动窗口累计3帧才提示（抗抖）" || no "动一下就提示"
 grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报）" || no "坐直也报"
 grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
 grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
