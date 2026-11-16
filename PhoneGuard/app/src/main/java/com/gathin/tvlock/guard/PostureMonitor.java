@@ -945,13 +945,21 @@ public final class PostureMonitor implements LifecycleOwner {
                                     && shL2 != null && shR2 != null
                                     && shL2.visibility().orElse(1f) > 0.5f;
                             boolean lookingUp = noseY > 0.5f && (shoulderInFrame || faceSpan < 0.05f);
-                            // 判据C：手机竖直握持（坐着端看）时 gz 很小 → 排除
-                            boolean heldUpright = gzAbs < 0.25f;
+                            // ── 2.8.15：坐着误报的根因与修正 ──────────────
+                            // 真机实测对比：
+                            //   坐直: g=(0.4, 8.7, 5.1) → gy=8.7 很大（重力落在手机 y 轴）
+                            //   躺看: g=(8.3, 0.9, 5.2) → gy=0.9 很小（重力落在手机 x 轴）
+                            //   gzAbs 两者都是 0.5 左右 —— **光看 gzAbs 根本分不开**！
+                            // 所以加一条硬判据：gy 大 = 手机竖着举 = 一定不是躺。
+                            float gyAbs = Math.abs(gravityY) / gMag;
+                            boolean heldUpright = gyAbs > 0.70f || gzAbs < 0.25f;
 
                             lyingNow = screenFacingUp && lookingUp && !heldUpright;
                             reason = String.format(java.util.Locale.US,
-                                    "gzAbs=%.2f noseY=%.2f span=%.2f faceUp=%s lookUp=%s upright=%s",
-                                    gzAbs, noseY, faceSpan, screenFacingUp, lookingUp, heldUpright);
+                                    "gzAbs=%.2f gyAbs=%.2f noseY=%.2f span=%.2f "
+                                            + "faceUp=%s lookUp=%s upright=%s",
+                                    gzAbs, gyAbs, noseY, faceSpan,
+                                    screenFacingUp, lookingUp, heldUpright);
                         } else {
                             // 传感器没数据时退回轴线判据（不要因为传感器挂了就完全不判）
                             lyingNow = Math.abs(ay) / len < LYING_AXIS_COS;
