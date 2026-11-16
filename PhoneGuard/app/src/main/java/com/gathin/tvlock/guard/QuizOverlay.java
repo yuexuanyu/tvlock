@@ -51,6 +51,12 @@ public final class QuizOverlay {
 
     // 视图引用，render() 与 onPick() 共用
     private static TextView progressTxt;
+    /** 2.7.4：与电视端一致的「我不会 / 没学过」逃生口。 */
+    private static TextView skipUnknown;
+    private static TextView skipNotLearned;
+    /** 防连点：每题只允许一次跳过判定。 */
+    private static boolean skipChecked;
+    private static long shownAtMs;
     private static TextView questionTxt;
     private static TextView hintTxt;
     private static View[] dots;
@@ -263,6 +269,31 @@ public final class QuizOverlay {
             hintTxt.setPadding(Ui.dp(app, 14), Ui.dp(app, 12), Ui.dp(app, 14), Ui.dp(app, 12));
             box.addView(hintTxt, matchWrap());
 
+            // 2.7.4：与电视端对齐——每道题给两个「逃生口」。
+            // 孩子确实不会 / 还没学到，不该被迫瞎猜。电视端 2.1.3 就有，手机端一直缺，
+            // 两端逻辑不一致（用户指出）。
+            // 刻意不进 opts[] 计分链：混进去会打乱 answer 下标，把判分改坏。
+            LinearLayout skipRow = new LinearLayout(app);
+            skipRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.dp(app, 10);
+            skipUnknown = skipBtn(app, "我不会", land);
+            skipNotLearned = skipBtn(app, "没学过", land);
+            LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            s1.rightMargin = Ui.dp(app, 6);
+            LinearLayout.LayoutParams s2 = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            s2.leftMargin = Ui.dp(app, 6);
+            skipUnknown.setLayoutParams(s1);
+            skipNotLearned.setLayoutParams(s2);
+            skipUnknown.setOnClickListener(v -> onSkip(app, "unknown"));
+            skipNotLearned.setOnClickListener(v -> onSkip(app, "notlearned"));
+            skipRow.addView(skipUnknown);
+            skipRow.addView(skipNotLearned);
+            box.addView(skipRow, slp);
+
             box.addView(new View(app), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -313,6 +344,8 @@ public final class QuizOverlay {
     }
 
     private static void render(Context app) {
+        shownAtMs = System.currentTimeMillis();
+        skipChecked = false;
         if (correct >= need) {
             finishOk(app);
             return;
@@ -343,6 +376,54 @@ public final class QuizOverlay {
                 dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, app));
             }
         }
+    }
+
+    /** 2.7.4：「我不会 / 没学过」按钮样式，与电视端 skipOption 观感一致。 */
+    private static TextView skipBtn(Context app, String text, boolean land) {
+        TextView t = new TextView(app);
+        t.setText(text);
+        t.setTextSize(land ? 15 : 16);
+        t.setTextColor(Ui.SUB);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(app, 10), Ui.dp(app, 12), Ui.dp(app, 10), Ui.dp(app, 12));
+        t.setBackground(Ui.round(Ui.SOFT, 14, app));
+        t.setClickable(true);
+        t.setFocusable(true);
+        return t;
+    }
+
+    /**
+     * 2.7.4：跳过本题（我不会 / 没学过）。
+     *
+     * <p>与电视端 {@code QuizActivity.skipAnswer} 对齐：
+     * ① 计入统计（unknown / notlearned）；② 不算答错、不进「答错了」文案；
+     * ③ 换一道不同知识点的题，不让孩子原地卡住；④ 有防连点闸门。
+     */
+    private static void onSkip(Context app, String kind) {
+        if (skipChecked) {
+            return;
+        }
+        long elapsed = System.currentTimeMillis() - shownAtMs;
+        if (elapsed < 1200L) {
+            android.util.Log.i("Guard", "quiz skip too fast " + elapsed + "ms, ignored");
+            return;
+        }
+        skipChecked = true;
+        try {
+            GuardState.noteQuizSkip(app, kind);
+        } catch (Throwable ignored) {
+        }
+        // 不追加同知识点题：孩子已说这块没学到，继续抽只会原地卡住
+        idx++;
+        if (idx >= pool.size()) {
+            pool = QuestionBank.pick(Math.max(need * 2, 6));
+            idx = 0;
+        }
+        if (hintTxt != null) {
+            hintTxt.setTextColor(Ui.SUB);
+            hintTxt.setText("这道先跳过，换一道");
+        }
+        render(app);
     }
 
     private static void onPick(Context app, int which) {

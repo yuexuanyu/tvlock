@@ -42,6 +42,9 @@ public class QuizActivity extends Activity {
     private TextView progressView;
     private TextView questionView;
     private TextView hintView;
+    /** 2.7.4：与电视端一致的「我不会 / 没学过」防连点。 */
+    private boolean skipChecked;
+    private long shownAtMs;
     private View[] dots;
     private final Button[] opts = new Button[4];
 
@@ -198,8 +201,30 @@ public class QuizActivity extends Activity {
             root.addView(rowBox, rowLp);
         }
 
+        // 2.7.4：与电视端 / QuizOverlay 对齐——每道题给「我不会 / 没学过」两个逃生口。
+        LinearLayout skipRow = new LinearLayout(this);
+        skipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(this, land ? 6 : 10);
+        TextView su = skipBtn("我不会");
+        TextView sn = skipBtn("没学过");
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p1.rightMargin = Ui.dp(this, 6);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p2.leftMargin = Ui.dp(this, 6);
+        su.setLayoutParams(p1);
+        sn.setLayoutParams(p2);
+        su.setOnClickListener(v -> onSkip("unknown"));
+        sn.setOnClickListener(v -> onSkip("notlearned"));
+        skipRow.addView(su);
+        skipRow.addView(sn);
+        root.addView(skipRow, slp);
+
         root.addView(new View(this), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, land ? 14 : 28)));
 
         root.addView(new View(this), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -232,6 +257,8 @@ public class QuizActivity extends Activity {
     }
 
     private void showCurrent() {
+        shownAtMs = System.currentTimeMillis();
+        skipChecked = false;
         if (correct >= need) {
             finishOk();
             return;
@@ -265,6 +292,50 @@ public class QuizActivity extends Activity {
         for (int i = 0; i < dots.length; i++) {
             dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, this));
         }
+    }
+
+    /** 2.7.4：逃生口按钮样式，与电视端 skipOption 观感一致。 */
+    private TextView skipBtn(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE ? 15 : 16);
+        t.setTextColor(Ui.SUB);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12));
+        t.setBackground(Ui.round(Ui.SOFT, 14, this));
+        t.setClickable(true);
+        return t;
+    }
+
+    /**
+     * 2.7.4：跳过本题。与电视端 QuizActivity.skipAnswer 对齐：
+     * 计入统计、不算答错、换一道不同知识点的题、有防连点闸门。
+     */
+    private void onSkip(String kind) {
+        if (skipChecked || pool == null || idx >= pool.size()) {
+            return;
+        }
+        long elapsed = System.currentTimeMillis() - shownAtMs;
+        if (elapsed < 1200L) {
+            android.util.Log.i("Guard", "quiz skip too fast " + elapsed + "ms, ignored");
+            return;
+        }
+        skipChecked = true;
+        try {
+            GuardState.noteQuizSkip(this, kind);
+        } catch (Throwable ignored) {
+        }
+        idx++;
+        if (idx >= pool.size()) {
+            pool = QuestionBank.pick(Math.max(need * 2, 6));
+            idx = 0;
+        }
+        if (hintView != null) {
+            hintView.setTextColor(Ui.SUB);
+            hintView.setText("这道先跳过，换一道");
+        }
+        showCurrent();
     }
 
     private void onPick(int which) {

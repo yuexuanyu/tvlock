@@ -302,6 +302,13 @@ grep -q "cameraBound" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/Postu
 grep -q "String err = CameraGuardService.start" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "摄像头启动失败可见" || no "静默假开启"
 grep -q "showGatePlaceholder();" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && grep -q "finish();" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "取消口令卡不再卡占位页" || no "会停在家���验证中"
 
+echo "── 2.7.4 两端答题逻辑一致 ──"
+grep -q "我不会" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "手机答题浮层有「我不会」" || no "手机缺逃生口"
+grep -q "没学过" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "手机答题浮层有「没学过」" || no "手机缺逃生口"
+grep -q "我不会" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizActivity.java && ok "手机答题 Activity 有「我不会」" || no "Activity 缺逃生口"
+grep -q "noteQuizSkip" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardState.java && ok "手机统计跳过次数（与电视对齐）" || no "手机无跳过统计"
+grep -q "skip too fast" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "跳过有防连点闸门" || no "可连点跳过"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

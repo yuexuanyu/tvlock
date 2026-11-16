@@ -768,6 +768,19 @@ public final class GuardState {
         return prefs(ctx).getLong(K_LAST_QUIZ_MS, 0L);
     }
 
+    /**
+     * 2.7.4：记录「我不会 / 没学过」的跳过次数，与电视端 StatsStore.noteSkip 对齐。
+     * 按天累计（跟今日答题轮次同一套日切逻辑）。
+     */
+    public static void noteQuizSkip(Context ctx, String kind) {
+        String key = "skip_" + kind + "_" + today();
+        prefs(ctx).edit().putInt(key, prefs(ctx).getInt(key, 0) + 1).apply();
+    }
+
+    public static int quizSkipCount(Context ctx, String kind) {
+        return prefs(ctx).getInt("skip_" + kind + "_" + today(), 0);
+    }
+
     public static void markQuiz(Context ctx) {
         prefs(ctx).edit().putLong(K_LAST_QUIZ_MS, now()).apply();
     }
