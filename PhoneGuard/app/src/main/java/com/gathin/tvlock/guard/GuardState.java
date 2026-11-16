@@ -119,21 +119,43 @@ public final class GuardState {
      * 这里记住弹页前的前台包名，放行时 relaunch 它。
      * 拿不到包名（没授权使用情况访问）时安静失败，不报错、不假装成功。
      */
+    /**
+     * 放行后回到之前的 App。
+     *
+     * <p>2.8.18 真机修复：旧版只 `startActivity(之前的App)` —— 后台启动会被系统拦截，
+     * 而且 returnPkg 为空时直接 return 什么都不做。结果：浮层 hide 了，但答题锁的
+     * MainActivity 还停在前台，家长看到"放行后还是答题锁界面"。
+     * 现在：先尝试拉回原 App，无论如何都用 HOME intent 兜底，把答题锁推到后台。
+     */
     public static void backToPreviousApp(Context ctx) {
+        boolean launched = false;
         String pkg = returnPkg(ctx);
-        if (pkg.isEmpty()) {
-            return;
-        }
-        try {
-            android.content.Intent i = ctx.getPackageManager()
-                    .getLaunchIntentForPackage(pkg);
-            if (i != null) {
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                ctx.startActivity(i);
+        if (!pkg.isEmpty()) {
+            try {
+                android.content.Intent i = ctx.getPackageManager()
+                        .getLaunchIntentForPackage(pkg);
+                if (i != null) {
+                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                            | android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    ctx.startActivity(i);
+                    launched = true;
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
+        // 兜底：回桌面。startActivity(HOME) 是系统允许前台应用调用的，
+        // 能把答题锁的 Activity 彻底推到后台，家长不会再看到它。
+        if (!launched) {
+            try {
+                android.content.Intent home = new android.content.Intent(
+                        android.content.Intent.ACTION_MAIN);
+                home.addCategory(android.content.Intent.CATEGORY_HOME);
+                home.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(home);
+            } catch (Throwable ignored) {
+            }
+        }
+        prefs(ctx).edit().putString(K_RETURN_PKG, "").apply();
     }
 
     public static void markLocalEdit(Context ctx) {
