@@ -254,8 +254,10 @@ public class GuardService extends Service {
         }
 
         if (GuardState.paused(this)) {
-            noteSkip("免打扰中");
-            return;                       // 免打扰
+            // 2.6.2：家长在配置/预览页时也算暂停，但原因要说清，别都报成「免打扰」
+            noteSkip(GuardState.parentUiPaused(this) ? "家长界面在前台，暂停计时"
+                    : "免打扰中");
+            return;
         }
         if (pm != null && !pm.isInteractive()) {
             // 熄屏也算休息：连续熄屏 ≥5 分钟就把休息计时清零（孩子确实放下手机了）。

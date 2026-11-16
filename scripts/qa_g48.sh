@@ -276,6 +276,17 @@ grep -q "请用账号密码登录" $S && ok "扫码不再直发 30 天会话" ||
 grep -q "rev" $S | head -1 >/dev/null && ok "配置带 rev" || no "配置无版本号"
 grep -q "已绑定再扫不直接发会话" server/e2e_test.py && ok "e2e 不再固化扫码漏洞" || no "e2e 仍把漏洞当通过"
 
+echo "── 2.6.2 家长界面不计时 ──"
+grep -q "setParentUiPaused" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/CameraPreviewActivity.java && ok "相机预览页接入暂停计时" || no "预览页仍会被弹题盖住"
+grep -q "parentUiPaused(ctx)" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardState.java && ok "配置页暂停计时并入 paused()" || no "计时仍在跑"
+grep -q "volatile int active" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivityGate.java && ok "Gate 改引用计数（多 Activity 不互踩）" || no "单布尔量会踩"
+grep -q "volatile boolean parentUiPaused" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardState.java && ok "暂停标志进程被杀自动失效" || no "可能永远不计时"
+
+echo "── 2.6.2 凭据卫生 ──"
+grep -q "TVLOCK_KEYSTORE" PhoneGuard/app/build.gradle && ok "构建支持切换新证书" || no "证书写死"
+grep -q "keys-rotated/" .gitignore && ok "新证书与口令不入库" || no "凭据会进仓库"
+[ ! -f keys-rotated/tvlock-release-v2.jks ] && no "缺新证书" || ok "新证书已生成"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

@@ -551,6 +551,23 @@ public final class GuardState {
         prefs(ctx).edit().putInt("pin_fails", 0).putLong("pin_lock_until", 0L).apply();
     }
 
+    // ── 家长界面暂停计时（2.6.2）─────────────────────────
+    /**
+     * 家长在配置页 / 相机预览对照页时，不该继续累计"孩子使用时长"，
+     * 也不该到点弹题把调试页盖住。用独立布尔标志，不复用免打扰的
+     * paused_until（那是家长设的按时长，冲掉会出 bug）。
+     */
+    // 内存标志：进程被杀后自然归 false，绝不会留下「永远不计时」的死状态
+    private static volatile boolean parentUiPaused = false;
+
+    public static void setParentUiPaused(Context ctx, boolean on) {
+        parentUiPaused = on;
+    }
+
+    public static boolean parentUiPaused(Context ctx) {
+        return parentUiPaused;
+    }
+
     // ── 免打扰 ────────────────────────────────────────────
     public static long pausedUntil(Context ctx) {
         return prefs(ctx).getLong(K_PAUSED_UNTIL, 0L);
@@ -567,7 +584,8 @@ public final class GuardState {
     }
 
     public static boolean paused(Context ctx) {
-        return pausedUntil(ctx) > now();
+        // 2.6.2：家长/调试界面在前台时同样暂停计时（不累计、不弹题）
+        return parentUiPaused(ctx) || pausedUntil(ctx) > now();
     }
 
     public static int pausedLeftMinutes(Context ctx) {

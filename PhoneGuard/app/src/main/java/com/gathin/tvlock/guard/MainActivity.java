@@ -1024,8 +1024,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        super.onPause();
         MainActivityGate.onPause();
+        // 2.6.2：配置页/我的/诊断都属于家长界面，离开即恢复计时
+        GuardState.setParentUiPaused(this, false);
+        super.onPause();
     }
 
     /**
@@ -1043,6 +1045,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         MainActivityGate.onResume();
+        // 2.6.2：家长在配置/我的/诊断页时暂停计时，避免到点弹题把当前页盖住
+        GuardState.setParentUiPaused(this, true);
         // 2.3.3：有新版就在通知栏留一条（6 小时频控，同一版本只提醒一次）
         try {
             Updater.checkQuiet(this, "guard", BuildConfig.VERSION_CODE);

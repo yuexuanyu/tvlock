@@ -118,6 +118,22 @@ public class CameraPreviewActivity extends Activity implements PostureMonitor.Pr
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 2.6.2：进相机预览/对照页时，本 App 的家长界面在前台 ——
+        // 不该继续累计"孩子使用时长"，也不该到点弹题把这个调试页盖住。
+        MainActivityGate.onResume();
+        GuardState.setParentUiPaused(this, true);
+    }
+
+    @Override
+    protected void onPause() {
+        MainActivityGate.onPause();
+        GuardState.setParentUiPaused(this, false);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         // 退出即停预览，回到常态帧率；不停整个监控（家长可能还要它继续工作）
         PostureMonitor m = PostureMonitor.current();
@@ -125,6 +141,7 @@ public class CameraPreviewActivity extends Activity implements PostureMonitor.Pr
             m.setPreview(null);
         }
         ui.removeCallbacksAndMessages(null);
+        GuardState.setParentUiPaused(this, false);
         super.onDestroy();
     }
 }

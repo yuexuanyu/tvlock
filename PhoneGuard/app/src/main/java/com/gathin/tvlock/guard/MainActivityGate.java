@@ -8,26 +8,31 @@ package com.gathin.tvlock.guard;
  * 会把它误判成「我们自己的 App 在前台」，于是答题锁到点静默跳过 ——
  * 真机表现就是「看视频经常不弹题」。
  *
- * <p>这里改用 Activity 自己的生命周期：{@code onResume} 里置 true、
- * {@code onPause} 里置 false。这是**确证**，不是猜。
- * 进程被杀时静态量自然归 false，不会留下「永远躲着不弹」的假状态。
+ * <p>2.6.2：改成**引用计数**。旧版是单个布尔量，只有 MainActivity 注册；
+ * 而相机预览页 / 配置页这些同样是「家长/调试自己人」的界面没接，
+ * 于是人一进预览页，计时照跑、到点弹题把它整个盖住（用户实测反馈）。
+ * 多个 Activity 交替 onResume/onPause 时单布尔量也会互相踩，故计数。
+ *
+ * <p>进程被杀时静态量自然归 0，不会留下「永远躲着不弹」的假状态。
  */
 public final class MainActivityGate {
-    private static volatile boolean visible = false;
+    private static volatile int active = 0;
 
     private MainActivityGate() {
     }
 
     public static void onResume() {
-        visible = true;
+        active++;
     }
 
     public static void onPause() {
-        visible = false;
+        if (active > 0) {
+            active--;
+        }
     }
 
-    /** 家长界面是否真的有 Activity 在前台。 */
+    /** 本 App 是否真有「家长/调试」Activity 在前台。 */
     public static boolean isParentUiReallyVisible() {
-        return visible;
+        return active > 0;
     }
 }

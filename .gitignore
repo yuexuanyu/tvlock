@@ -18,7 +18,11 @@ apk/
 
 # ── macOS ──
 .DS_Store
-# ── 签名口令：绝不入库/不上传 GitHub（本机与交付包内保留）──
+# ── 签名凭据：绝不入库/不上传 GitHub（本机离线保管）──
 **/signing.properties
+**/*.jks
+**/*.keystore
+**/.env
+keys-rotated/
 .dsh-office.*
 .tools/

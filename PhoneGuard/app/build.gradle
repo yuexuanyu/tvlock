@@ -8,6 +8,13 @@ def signFile = rootProject.file('signing.properties')
 if (signFile.exists()) {
     signFile.withInputStream { signProps.load(it) }
 }
+// 2.6.2 证书轮换：用 TVLOCK_KEYSTORE / TVLOCK_STORE_PASS / TVLOCK_KEY_ALIAS
+// 切到新 keystore，不传就仍用旧证书。切换后所有已装设备必须卸载重装。
+def env = System.getenv()
+if (env.TVLOCK_KEYSTORE) { signProps.setProperty('keystore', env.TVLOCK_KEYSTORE) }
+if (env.TVLOCK_STORE_PASS) { signProps.setProperty('storePassword', env.TVLOCK_STORE_PASS) }
+if (env.TVLOCK_KEY_ALIAS) { signProps.setProperty('keyAlias', env.TVLOCK_KEY_ALIAS) }
+if (env.TVLOCK_KEY_PASS) { signProps.setProperty('keyPassword', env.TVLOCK_KEY_PASS) }
 
 android {
     namespace 'com.gathin.tvlock.guard'
@@ -34,8 +41,8 @@ android {
         applicationId 'com.ts.guard'
         minSdk 26
         targetSdk 34
-        versionCode 46
-        versionName '2.6.1'
+        versionCode 47
+        versionName '2.6.2'
     }
 
     buildTypes {

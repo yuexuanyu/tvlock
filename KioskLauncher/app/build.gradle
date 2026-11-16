@@ -9,6 +9,13 @@ def signFile = rootProject.file('signing.properties')
 if (signFile.exists()) {
     signFile.withInputStream { signProps.load(it) }
 }
+// 2.6.2 证书轮换：用 TVLOCK_KEYSTORE / TVLOCK_STORE_PASS / TVLOCK_KEY_ALIAS
+// 切到新 keystore，不传就仍用旧证书。切换后所有已装设备必须卸载重装。
+def env = System.getenv()
+if (env.TVLOCK_KEYSTORE) { signProps.setProperty('keystore', env.TVLOCK_KEYSTORE) }
+if (env.TVLOCK_STORE_PASS) { signProps.setProperty('storePassword', env.TVLOCK_STORE_PASS) }
+if (env.TVLOCK_KEY_ALIAS) { signProps.setProperty('keyAlias', env.TVLOCK_KEY_ALIAS) }
+if (env.TVLOCK_KEY_PASS) { signProps.setProperty('keyPassword', env.TVLOCK_KEY_PASS) }
 
 android {
     // Java 源码包名沿用上游；applicationId 与之不同是允许的（R 类仍按 namespace 生成）。
@@ -39,8 +46,8 @@ android {
         minSdk 26
         targetSdk 34
         // g33：试用授权 + 在线题库 + 崩溃取证 + 家长设置加固。
-        versionCode 60
-        versionName '2.6.1'
+        versionCode 61
+        versionName '2.6.2'
     }
 
     buildTypes {
