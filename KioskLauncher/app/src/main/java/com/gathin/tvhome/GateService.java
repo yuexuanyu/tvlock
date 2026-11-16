@@ -1,6 +1,7 @@
 package com.gathin.tvhome;
 
 import android.app.Notification;
+import android.app.PendingIntent;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
@@ -36,6 +37,17 @@ public class GateService extends Service {
 
     private static final String CHANNEL = "gate";
     private static final int NOTIFICATION_ID = 4141;
+    /**
+     * 2.6.4：HIGH 渠道，专用于 fullScreenIntent 顶起答题/休息页。
+     *
+     * <p>真机踩坑：渠道 importance **创建后不可修改**。之前用过 "gate_alert" 这个名字，
+     * 系统把它固化成 mImportance=1(IMPORTANCE_MIN)，导致 fullScreenIntent 只出通知、不顶页面。
+     * 所以换一个全新的渠道 ID，确保以 IMPORTANCE_HIGH 创建。
+     */
+    private static final String CH_ALERT = "gate_alert_high_v2";
+    private static final int NOTI_QUIZ = 4201;
+    private static final int NOTI_REST = 4202;
+    private static final int NOTI_DAYOVER = 4203;
     private static final long TICK_MS = 5_000L;
     /** 唤醒拉回桌面的去抖窗口：固件连发 SCREEN_ON 时只执行一次（g31 保留）。 */
     private static final long GO_HOME_DEBOUNCE_MS = 8_000L;
@@ -490,11 +502,28 @@ public class GateService extends Service {
         gate.setReturnTask(frontTaskId(front));
         // SINGLE_TOP + Manifest 里的 singleTop：复用已有答题页，进度不丢，
         // 也避免 CLEAR_TOP 把正在答的题重建一遍。
-        startActivity(new Intent(this, QuizActivity.class)
+        // 2.6.4：改用 fullScreenIntent —— 后台 startActivity 会被系统静默拦截（真机实测）。
+        Intent it = new Intent(this, QuizActivity.class)
                 // g39：去掉 CLEAR_TOP —— 它会把拦截页塞回 HOME task 并清栈，finish() 后
                 // 回到桌面而不是原视频 App。配合 taskAffinity="" 让拦截页待在独立 task，
                 // 结束后由系统自然回退到播放页，Activity 栈与进度原封不动。
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // 2.6.6：先直接 startActivity 并**记录结果**。电视 Android 11 上实测
+        // fullScreenIntent 的通知渠道被 ROM 降级成 IMPORTANCE_MIN（mOriginalImp=1），
+        // 顶不起页面；而本服务是前台服务，startActivity 通常是允许的。
+        // 两条路都试，用日志说清哪条成了，不靠猜。
+        boolean started = false;
+        try {
+            startActivity(it);
+            started = true;
+            android.util.Log.i("GateDiag", "openQuiz: startActivity 成功");
+        } catch (Throwable t) {
+            android.util.Log.w("GateDiag", "openQuiz: startActivity 失败 " + t.getClass().getSimpleName()
+                    + " " + t.getMessage(), t);
+        }
+        if (!started) {
+            postFullScreen("该答题啦", "答对才能继续看", it, NOTI_QUIZ);
+        }
     }
 
     /** 2.2.12：每日总量用完的拦截页（复用 RestActivity 的布局与口令流程）。 */
@@ -503,9 +532,10 @@ public class GateService extends Service {
         gate.setReturnTask(frontTaskId(front));
         android.util.Log.i("GateDiag", "DAYOVER due -> 拉日限页 today="
                 + gate.todayWatchedMinutes() + "min limit=" + gate.dailyLimitMinutes() + "min");
-        startActivity(new Intent(this, RestActivity.class)
+        Intent it = new Intent(this, RestActivity.class)
                 .putExtra(RestActivity.EXTRA_DAYOVER, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        postFullScreen("今天看够啦", "每日时长已用完，明天再来", it, NOTI_DAYOVER);
     }
 
     private void openRest(GateState gate, String front) {
@@ -514,11 +544,53 @@ public class GateService extends Service {
         // g38：同上，休息结束也要回到「刚才看到哪儿」，而不是应用首页。
         gate.setReturnTask(frontTaskId(front));
         android.util.Log.i("GateDiag", "REST due -> 拉休息页");
-        startActivity(new Intent(this, RestActivity.class)
-                // g39：去掉 CLEAR_TOP —— 它会把拦截页塞回 HOME task 并清栈，finish() 后
-                // 回到桌面而不是原视频 App。配合 taskAffinity="" 让拦截页待在独立 task，
-                // 结束后由系统自然回退到播放页，Activity 栈与进度原封不动。
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        Intent it = new Intent(this, RestActivity.class)
+                // g39 同理：靠 fullScreenIntent 顶起，不直接 startActivity
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        postFullScreen("该休息眼睛了", "看满时间了，先歇一会儿", it, NOTI_REST);
+    }
+
+    /**
+     * 2.6.4：后台启动 Activity 的唯一合法通道。
+     *
+     * <p>真机实测（2026-11-16）：电视端 `quizing=false` 但 `accumulated` 一路涨到 226 秒，
+     * 弹题页始终不出现。原因与手机端 2.4.8 修的是同一个：
+     * Android 10+ 禁止后台应用 startActivity，`openQuiz()` 里的 startActivity 被**静默丢弃**。
+     * 系统允许的例外是 HIGH 通知 + setFullScreenIntent（来电/闹钟机制）。
+     */
+    private void postFullScreen(String title, String text, Intent target, int id) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(CH_ALERT, "弹题与休息",
+                        NotificationManager.IMPORTANCE_HIGH);
+                ch.setShowBadge(true);
+                nm.createNotificationChannel(ch);
+            }
+            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pi = PendingIntent.getActivity(this, id, target, flags);
+            Notification n = new Notification.Builder(this, CH_ALERT)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setPriority(Notification.PRIORITY_MAX)
+                    .setContentIntent(pi)
+                    .setFullScreenIntent(pi, true)
+                    .build();
+            nm.notify(id, n);
+            android.util.Log.i("GateDiag", "fullScreenIntent 已发：" + title);
+        } catch (Throwable t) {
+            android.util.Log.w("GateDiag", "fullScreenIntent 发送失败", t);
+        }
     }
 
     private void startInForeground() {
