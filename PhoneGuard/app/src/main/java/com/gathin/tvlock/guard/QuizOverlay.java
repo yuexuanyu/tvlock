@@ -896,6 +896,10 @@ public final class QuizOverlay {
     }
 
     private static void finishOk(Context app) {
+        // 2.9.41：真实值打到 logcat（上一次 diag 替换失败，没生效）
+        android.util.Log.w("Guard", "finishOk correct=" + correct + " need=" + need
+                + " idx=" + idx + " poolSize=" + (pool == null ? -1 : pool.size())
+                + " finishing=" + finishing);
         // 2.9.39：**防重入**。真机定位到 finishOk 被意外触发（调用栈证实），
         // 原因是 correct 达到 need 后，方向重建/重绘会再次走 render() →
         // 又判 correct>=need → 再次 finishOk 并关掉页面。
