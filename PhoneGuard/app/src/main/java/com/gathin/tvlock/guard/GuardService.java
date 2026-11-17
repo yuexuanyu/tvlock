@@ -491,17 +491,11 @@ public class GuardService extends Service {
                 // 到点就静默跳过，家长看到的正是不弹题。
                 // 现在改成：只有在**确证**本 App 的 Activity 真的在前台（有可见窗口、
                 // 且不是靠 UsageStats 猜的）时才延后，其余一律弹。
-                // 2.9.32：引用计数泄漏兜底（与计时分支同款）。MIUI 强杀/切后台时
-                // MainActivity 的 onPause 可能不回调，active 永远 >0，
-                // 若不兜底就"永远认为家长在前台"→ 到点一直延后、不弹题。
-                boolean parentVisible = MainActivityGate.isParentUiReallyVisible();
-                if (parentVisible
-                        && System.currentTimeMillis() - MainActivityGate.lastChangeAt() > 60_000L) {
-                    MainActivityGate.forceReset();
-                    parentVisible = false;
-                    Log.w("Guard", "弹题门禁：引用计数泄漏，已强制归零");
-                }
-                if (parentVisible) {
+                // 2.9.42：判断已完全移进 MainActivityGate.isParentUiReallyVisible()，
+                // 它只看本 App Activity 的生命周期 + 8 秒新鲜度，**不再读 UsageStats**。
+                // 真机事故根源就是读了 UsageStats：视频进小窗后手动切全屏时，
+                // UsageStats 仍返回答题锁包名，误判"家长在前台"→ 到点不弹题。
+                if (MainActivityGate.isParentUiReallyVisible()) {
                     Log.i("Guard", "家长界面在前台，本轮延后弹题");
                     return;
                 }

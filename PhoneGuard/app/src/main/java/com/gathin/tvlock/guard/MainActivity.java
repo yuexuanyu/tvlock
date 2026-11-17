@@ -1148,10 +1148,30 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        stopGateHeartbeat();
         MainActivityGate.onPause();
         // 2.6.2：配置页/我的/诊断都属于家长界面，离开即恢复计时
         GuardState.setParentUiPaused(this, false);
         super.onPause();
+    }
+
+    private final android.os.Handler gateBeat =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable gateBeatTask = new Runnable() {
+        @Override
+        public void run() {
+            MainActivityGate.touchResumed();
+            gateBeat.postDelayed(this, 3000L);
+        }
+    };
+
+    private void startGateHeartbeat() {
+        gateBeat.removeCallbacks(gateBeatTask);
+        gateBeat.post(gateBeatTask);
+    }
+
+    private void stopGateHeartbeat() {
+        gateBeat.removeCallbacks(gateBeatTask);
     }
 
     /**
@@ -1175,6 +1195,9 @@ public class MainActivity extends Activity {
         }
         // 2.6.2：家长在配置/我的/诊断页时暂停计时，避免到点弹题把当前页盖住
         GuardState.setParentUiPaused(this, true);
+        // 2.9.42：家长界面在前台期间持续刷新心跳（每 3 秒一次），
+        // 否则 MainActivityGate 的 8 秒新鲜度窗口会把"静置阅读配置"误判成已离开。
+        startGateHeartbeat();
         // 2.6.6：真机实测——OTA 覆盖安装后 MIUI 会把 SYSTEM_ALERT_WINDOW 的 appop
         // 重置成 ignore，此时 addView 仍"成功"但窗口 isOnScreen=false，
         // 表现为「该弹题时什么都不弹」且家长查不出原因。这里在窗口就绪后提示。

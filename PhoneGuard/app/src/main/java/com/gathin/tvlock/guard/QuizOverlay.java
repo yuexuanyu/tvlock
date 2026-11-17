@@ -585,13 +585,22 @@ public final class QuizOverlay {
         bypass.setTextColor(Ui.PRIMARY_DK);
         bypass.setGravity(Gravity.CENTER);
         bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 4));
-        bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
-            GuardState.releaseRound(app);
-            GuardState.resumeMediaIfPaused(app);
-            hide();
-            GuardState.backToPreviousApp(app);
-            Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
-        }, () -> { }));
+        bypass.setOnClickListener(v -> {
+            // 2.9.43：**防误触**。真机调用栈证实家长免答题被误触发
+            // （QuizOverlay.lambda$buildLandscapeUi$3），答题页刚显示就消失。
+            // 显示后 2 秒内的点击一律忽略 —— 刚弹出时的触摸/穿透不算家长操作。
+            if (System.currentTimeMillis() - shownAtMs < 2000L) {
+                logDiag("家长免答题：显示不足 2 秒，忽略误触");
+                return;
+            }
+            PinGate.verify(app, () -> {
+                GuardState.releaseRound(app);
+                GuardState.resumeMediaIfPaused(app);
+                hide();
+                GuardState.backToPreviousApp(app);
+                Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
+            }, () -> { });
+        });
         right.addView(bypass, matchWrap());
         box.addView(right);
 
@@ -768,13 +777,20 @@ public final class QuizOverlay {
                 bypass.setTextColor(Ui.PRIMARY_DK);
                 bypass.setGravity(Gravity.CENTER);
                 bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 6));
-                bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
-                    GuardState.releaseRound(app);
-                    GuardState.resumeMediaIfPaused(app);   // 2.9.8：放行后恢复播放
-                    hide();
-                    GuardState.backToPreviousApp(app);
-                    Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
-                }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
+                bypass.setOnClickListener(v -> {
+                    // 2.9.43：防误触（同横屏），显示后 2 秒内的点击忽略
+                    if (System.currentTimeMillis() - shownAtMs < 2000L) {
+                        logDiag("家长免答题(竖)：显示不足 2 秒，忽略误触");
+                        return;
+                    }
+                    PinGate.verify(app, () -> {
+                        GuardState.releaseRound(app);
+                        GuardState.resumeMediaIfPaused(app);
+                        hide();
+                        GuardState.backToPreviousApp(app);
+                        Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
+                    }, () -> { });
+                });
                 box.addView(bypass, matchWrap());
         return box;
     }
