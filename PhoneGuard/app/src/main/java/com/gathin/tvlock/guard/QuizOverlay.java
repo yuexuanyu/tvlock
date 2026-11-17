@@ -120,9 +120,14 @@ public final class QuizOverlay {
             lastError = "悬浮窗被系统隐藏（MIUI 限制）";
             return;
         }
+        // 2.9.23：窗口尺寸按**当前屏幕方向**取，不用缓存的竖屏尺寸。
+        // 真机事故：横屏时 frame=[Rect(0,140-1200,2670)] —— 窗口还是竖屏的
+        // 1200×2670，画在横屏 2670×1200 上，只露出左上角，内容看不全。
+        android.graphics.Point real = new android.graphics.Point();
+        wm.getDefaultDisplay().getRealSize(real);
+        int winW = real.x, winH = real.y;
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
+                winW, winH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 variants[idx][0], variants[idx][1]);
         lp.gravity = Gravity.TOP | Gravity.START;
@@ -271,9 +276,9 @@ public final class QuizOverlay {
             idx = 0;
             correct = 0;
 
-            DisplayMetrics dm = new DisplayMetrics();
-            wm.getDefaultDisplay().getRealMetrics(dm);
-            boolean land = dm.widthPixels > dm.heightPixels;
+            android.graphics.Point rp = new android.graphics.Point();
+            wm.getDefaultDisplay().getRealSize(rp);
+            boolean land = rp.x > rp.y;
             int padH = Ui.dp(app, land ? 24 : 22);
 
             LinearLayout box = new LinearLayout(app);
@@ -348,7 +353,7 @@ public final class QuizOverlay {
 
             questionTxt = new TextView(app);
             questionTxt.setTextColor(Ui.INK);
-            questionTxt.setTextSize(land ? 22 : 30);
+            questionTxt.setTextSize(land ? 18 : 30);
             questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
             questionTxt.setMaxLines(4);
             questionTxt.setEllipsize(TextUtils.TruncateAt.END);
@@ -374,7 +379,7 @@ public final class QuizOverlay {
                 for (int col = 0; col < 2; col++) {
                     final int which = row * 2 + col;
                     Button b = Ui.option(app, "", null);
-                    b.setTextSize(land ? 20 : 26);
+                    b.setTextSize(land ? 16 : 26);
                     b.setTypeface(Typeface.DEFAULT_BOLD);
                     b.setAllCaps(false);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1f);

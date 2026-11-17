@@ -80,17 +80,12 @@ public final class PinGate {
      * 竖屏内容本来放得下，直接返回原 view，不多套一层。
      */
     private static android.view.View wrapScroll(android.content.Context ctx, android.view.View child) {
-        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
-        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
-        if (sw <= sh) {
-            return child;                 // 竖屏不套
-        }
-        android.widget.ScrollView sv = new android.widget.ScrollView(ctx);
-        sv.setFillViewport(true);
-        sv.addView(child, new android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-        return sv;
+        // 2.9.22：**横屏不再套 ScrollView**。
+        // 真机事故：横屏套 ScrollView 后，家长点数字键却触发了"返回"（onCancel），
+        // 造成"点一个数字就回到放松眼睛、反复弹口令卡"的死循环 ——
+        // ScrollView 的内容高度超过可视区，点击坐标落到了被滚动错位的"返回"按钮上。
+        // 现在直接返回 box，靠 setLayout 限高 + 数字键压缩来适配横屏。
+        return child;
     }
 
     /** 关掉当前口令卡（不触发 onOk / onCancel 的业务动作）。 */
@@ -227,8 +222,10 @@ public final class PinGate {
                 k.setBackground(Ui.round(Ui.SOFT, 14, ctx));
                 k.setClickable(true);
                 k.setFocusable(true);
+                boolean landNow = ctx.getResources().getDisplayMetrics().widthPixels
+                        > ctx.getResources().getDisplayMetrics().heightPixels;
                 LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(
-                        0, Ui.dp(ctx, 62), 1f);
+                        0, Ui.dp(ctx, landNow ? 40 : 62), 1f);
                 kLp.setMargins(Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4), 0);
                 line.addView(k, kLp);
                 keys.add(k);
