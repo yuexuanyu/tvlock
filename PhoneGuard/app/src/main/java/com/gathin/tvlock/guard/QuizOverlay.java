@@ -340,21 +340,24 @@ public final class QuizOverlay {
      * 现在用 Configuration.orientation（系统的方向配置，跟随真实旋转）。
      */
     private static boolean isLandscape(Context app) {
+        // 2.9.29：**优先用 Display.getRotation()**。
+        // 真机坑：MIUI 固定 wm size=1200x2670（竖），Configuration.orientation
+        // 也恒为 PORTRAIT，只有 getRotation() 正确报 ROTATION_90（横）。
+        // 之前先判 Configuration 的 PORTRAIT 直接 return false，导致横屏永远
+        // 被当成竖屏 —— 窗口 1200x2670 画在横屏上只占左边一半。
         try {
-            int o = app.getResources().getConfiguration().orientation;
-            if (o == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                return true;
-            }
-            if (o == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
-                return false;
-            }
-            // 未定义时退回 Display 旋转
             android.view.Display d = wm == null ? null : wm.getDefaultDisplay();
             if (d != null) {
                 int rot = d.getRotation();
                 return rot == android.view.Surface.ROTATION_90
                         || rot == android.view.Surface.ROTATION_270;
             }
+        } catch (Throwable ignored) {
+        }
+        // 拿不到 Display 时才退回 Configuration
+        try {
+            return app.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         } catch (Throwable ignored) {
         }
         return false;

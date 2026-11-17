@@ -580,11 +580,13 @@ public class GuardService extends Service {
     /** 当前是否横屏（全屏视频几乎都是横屏）。 */
     private boolean isLandscapeFullscreen() {
         try {
+            // 2.9.29：MIUI 下 getRealSize 和 Configuration.orientation 都恒为竖屏，
+            // 只有 Display.getRotation() 正确报横屏 —— 必须优先用它。
             android.view.Display d = ((android.view.WindowManager)
                     getSystemService(WINDOW_SERVICE)).getDefaultDisplay();
-            android.graphics.Point p = new android.graphics.Point();
-            d.getRealSize(p);
-            return p.x > p.y;
+            int rot = d.getRotation();
+            return rot == android.view.Surface.ROTATION_90
+                    || rot == android.view.Surface.ROTATION_270;
         } catch (Throwable t) {
             return false;
         }
