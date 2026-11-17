@@ -155,8 +155,12 @@ public final class PostureBlockOverlay {
         });
     }
 
-    /** 2.8.22：最短保持 5 秒。判躺 true/false 抖动时，遮挡不会一闪就撤。 */
-    private static final long MIN_HOLD_MS = 5_000L;
+    /**
+     * 2.8.28：最短保持改为 0（用户要求"一恢复就要立刻退出"）。
+     * 抖动问题改由 PostureMonitor 的滑动窗口处理（连续判定），
+     * 而不是靠遮挡层硬拖延 —— 拖延会让家长觉得"改好了还不退"。
+     */
+    private static final long MIN_HOLD_MS = 0L;
 
     private static void timeoutCheck() {
         if (root == null) {
