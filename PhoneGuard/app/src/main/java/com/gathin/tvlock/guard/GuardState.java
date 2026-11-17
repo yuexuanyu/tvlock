@@ -792,6 +792,10 @@ public final class GuardState {
                     .putLong(K_USED_MS, 0L)
                     .putLong(K_REST_MS, 0L)
                     .putInt(K_TODAY_QA, 0)
+                    // 2.9.32：跨天清掉休息会话，避免隔夜残留进度被恢复
+                    .putBoolean(K_REST_SESSION_ON, false)
+                    .putLong(K_REST_SESSION_MS, 0L)
+                    .putLong(K_REST_SESSION_TOTAL, 0L)
                     .apply();
         }
     }
@@ -873,6 +877,53 @@ public final class GuardState {
         prefs(ctx).edit()
                 .putLong(K_REST_MS, 0L)
                 .putLong("rest_reset_at", System.currentTimeMillis())
+                .apply();
+    }
+
+    // ── 2.9.31：休息会话进度持久化 ────────────────────────────
+    // 真机 bug「休息提示了19秒，再进就重新计时」：restedMs 只在 RestOverlay
+    // 的静态内存里，show() 每次无条件清零、finish() 也不落盘，所以退出即丢。
+    // 现在把「本次休息已休息多少」以及总时长写进 prefs，show() 优先恢复。
+    private static final String K_REST_SESSION_ON = "rest_session_on";
+    private static final String K_REST_SESSION_MS = "rest_session_ms";
+    private static final String K_REST_SESSION_TOTAL = "rest_session_total_ms";
+
+    /** 保存本次休息进度（ticker 里周期调用 + 退出前调用）。 */
+    public static void saveRestSession(Context ctx, long restedMs, long totalMs) {
+        if (ctx == null) {
+            return;
+        }
+        prefs(ctx).edit()
+                .putBoolean(K_REST_SESSION_ON, true)
+                .putLong(K_REST_SESSION_MS, Math.max(0L, restedMs))
+                .putLong(K_REST_SESSION_TOTAL, Math.max(0L, totalMs))
+                .apply();
+    }
+
+    /** 是否有进行中的休息会话。 */
+    public static boolean restSessionOn(Context ctx) {
+        return prefs(ctx).getBoolean(K_REST_SESSION_ON, false);
+    }
+
+    /** 已休息毫秒（进行中会话）。 */
+    public static long restSessionMs(Context ctx) {
+        return prefs(ctx).getLong(K_REST_SESSION_MS, 0L);
+    }
+
+    /** 本次休息总时长毫秒。 */
+    public static long restSessionTotalMs(Context ctx) {
+        return prefs(ctx).getLong(K_REST_SESSION_TOTAL, 0L);
+    }
+
+    /** 结束会话（休息真正完成 or 家长放行时调用）。 */
+    public static void clearRestSession(Context ctx) {
+        if (ctx == null) {
+            return;
+        }
+        prefs(ctx).edit()
+                .putBoolean(K_REST_SESSION_ON, false)
+                .putLong(K_REST_SESSION_MS, 0L)
+                .putLong(K_REST_SESSION_TOTAL, 0L)
                 .apply();
     }
 

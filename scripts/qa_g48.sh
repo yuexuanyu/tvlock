@@ -347,7 +347,7 @@ grep -q "a11y_desc" PhoneGuard/app/src/main/res/values/strings.xml && ok "无障
 echo "── 2.9.12 视频场景弹题 ──"
 QO=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java
 grep -q "addWithFallback" $QO && ok "overlay 多参数降级重试" || no "缺降级重试"
-grep -q "checkVisible" $QO && ok "overlay 显示后自检可见性" || no "无可见性自检"
+grep -q "overlayConfirmed" $QO && ok "overlay 同步确认(addView成功为准)" || no "无可见性确认"
 grep -q "logDiag" $QO && ok "overlay 过程写入诊断日志" || no "缺 overlay 诊断"
 grep -q "MediaPaused\|pauseMedia" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardService.java && ok "弹题时暂停视频" || no "未暂停视频"
 grep -q "resumeMediaIfPaused" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizActivity.java && ok "答完/放行后恢复播放" || no "未恢复播放"

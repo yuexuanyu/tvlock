@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private LinearLayout selfCheckBox;
     /** 2.3.3 底部四栏与主滚动容器。 */
     private TabBar tabBar;
+    /** 2.9.31：当前 setContentView 是否为门禁占位页（用于自愈，不依赖 tabBar）。 */
+    private boolean gatePlaceholderShown;
     /** 是否已通过家长口令进入正常界面。 */
     private boolean entered;
     /** 等相机权限回调后自动开启摄像头提醒。 */
@@ -481,6 +483,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        gatePlaceholderShown = false;      // 2.9.31：真正 UI 已建，不是占位页
         page = TabBar.TAB_DATA;
         // 四个栏目各自一个可滚动页；下面所有 box().addView(...) 会被
         // rootForPage() 转发到当前 page 对应的容器。
@@ -615,7 +618,7 @@ public class MainActivity extends Activity {
         box().addView(permView);
         box().addView(Ui.ghost(this, "检查 / 去授权", v -> {
             if (!Settings.canDrawOverlays(this)) {
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                openSettingsInternal(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName())));
             } else {
                 Toast.makeText(this, "悬浮窗权限已允许", Toast.LENGTH_SHORT).show();
@@ -636,7 +639,7 @@ public class MainActivity extends Activity {
                             + "\n\n在接下来的系统设置页里找到「答题锁」并打开即可。")
                     .setPositiveButton("去开启", (d, w) -> {
                         try {
-                            startActivity(new Intent(
+                            openSettingsInternal(new Intent(
                                     android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
                         } catch (Throwable ignored) {
                         }
@@ -927,7 +930,7 @@ public class MainActivity extends Activity {
 
         box().addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
             try {
-                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+                openSettingsInternal(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
             } catch (Throwable t) {
                 Toast.makeText(this,
                         "打不开设置页，请手动到 设置 → 应用 → 特殊权限 → 使用情况访问",
@@ -1083,8 +1086,24 @@ public class MainActivity extends Activity {
         showGatePlaceholder();
     }
 
+    /**
+     * 2.9.31：跳系统设置页（授权）前标记"内部跳转"。
+     * 这样离开时 revokeEntry() 不会撤销家长模式、返回后直接回到配置页，
+     * 而不是卡在"答题锁"占位页（用户实测"去开通知权限返回就卡住"）。
+     */
+    private void openSettingsInternal(Intent intent) {
+        MainActivityGate.enterInternal();
+        try {
+            startActivity(intent);
+        } catch (Throwable t) {
+            MainActivityGate.exitInternal();     // 启动失败要配平
+            throw t;
+        }
+    }
+
     /** 门禁期间显示的中性占位页（不含任何配置信息，仅防白屏）。 */
     private void showGatePlaceholder() {
+        gatePlaceholderShown = true;       // 2.9.31：标记当前是占位页，供 onResume 自愈
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
@@ -1150,6 +1169,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         MainActivityGate.onResume();
+        // 2.9.31：从系统设置页返回（内部跳转）→ 配平标记，保持原配置页不撤销
+        if (MainActivityGate.isInternalHop()) {
+            MainActivityGate.exitInternal();
+        }
         // 2.6.2：家长在配置/我的/诊断页时暂停计时，避免到点弹题把当前页盖住
         GuardState.setParentUiPaused(this, true);
         // 2.6.6：真机实测——OTA 覆盖安装后 MIUI 会把 SYSTEM_ALERT_WINDOW 的 appop
@@ -1163,11 +1186,12 @@ public class MainActivity extends Activity {
         // 正常打开 App 不会拉起它 —— 服务不在跑就完全不计时、不弹题。
         // 这里每次回到 App 都检查一次，不在跑就补上（用户态度：「修，别再出现这种」）。
         ensureGuardService();
-        // 2.8.31：真机 bug「打开程序自己蹦出答题页，答完卡在『答题锁』几个字」。
-        // 原因：答题页弹出时 MainActivity 被推到后台 → onStop → revokeEntry()
-        // 铺了占位页；答完回到 MainActivity，界面停在占位页，而**没有重新拉口令卡**。
-        // 这里自愈：已撤销家长模式且界面又回到前台时，重新弹口令卡。
-        if (!entered && tabBar == null) {
+        // 2.9.31：占位页自愈（含"从系统设置页返回"）。
+        // 旧判断 `!entered && tabBar == null` 进过一次后 tabBar 永不为空 → 死页面。
+        // 现在用显式 gatePlaceholderShown：只要当前是占位页且未进入家长模式，
+        // 回到前台就重新拉口令卡（内部跳转如系统设置页除外）。
+        if ((!entered && gatePlaceholderShown)
+                || (!entered && !MainActivityGate.isInternalHop())) {
             final android.os.Handler rp = new android.os.Handler(getMainLooper());
             rp.postDelayed(() -> {
                 if (!entered && !isFinishing() && !PinGate.isShowing()) {
@@ -1918,7 +1942,7 @@ public class MainActivity extends Activity {
                 .setMessage(sb.toString())
                 .setPositiveButton("去应用详情", (d, w) -> {
                     try {
-                        startActivity(new Intent(
+                        openSettingsInternal(new Intent(
                                 android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:" + getPackageName())));
                     } catch (Throwable ignored) {

@@ -88,15 +88,30 @@ public final class PinGate {
         return child;
     }
 
-    /** 关掉当前口令卡（不触发 onOk / onCancel 的业务动作）。 */
+    /** 2.9.31：当前口令卡的取消回调，供外部 closeIfShowing 时复位调用方状态。 */
+    private static volatile Runnable currentOnCancel;
+
+    /**
+     * 关掉当前口令卡。
+     * 2.9.31：外部强制关闭（如 MainActivity 去系统设置）时也要触发 onCancel，
+     * 否则调用方（如 RestOverlay 的 pinAsking）永远复位不了，之后点"家长放行"被吞。
+     */
     public static void closeIfShowing() {
         AlertDialog d = current;
+        Runnable cancel = currentOnCancel;
         current = null;
+        currentOnCancel = null;
         if (d != null) {
             try {
                 if (d.isShowing()) {
                     d.dismiss();
                 }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (cancel != null) {
+            try {
+                cancel.run();
             } catch (Throwable ignored) {
             }
         }
@@ -111,6 +126,7 @@ public final class PinGate {
      *                 （纯门禁场景）。传回调则允许返回键退出，并执行该回调。
      */
     public static void verify(Context ctx, Runnable onOk, Runnable onCancel) {
+        currentOnCancel = onCancel;      // 2.9.31：记录取消回调
         final boolean isActivity = ctx instanceof Activity;
         // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错。
         TrustedClock.syncAsync(ctx);

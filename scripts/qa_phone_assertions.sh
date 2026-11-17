@@ -42,7 +42,7 @@ chk "按 Home 仅在未通过口令时退出"                "grep -q 'if (!ente
 chk "锁定态柔红配色（不用刺眼正红）"           "grep -q 'LOCK_BG = Color.parseColor(\"#FFF0F2\")' $G/PinGate.java"
 
 echo "── 4. 计时与防冻结（「随便用、不限时长」的根因修复）"
-chk "看门狗 1 分钟（原 5 分钟）"                "grep -q 'WATCHDOG_INTERVAL_MS = 60L' $G/GuardService.java"
+chk "看门狗 30 秒+精确闹钟降级"              "grep -q 'WATCHDOG_INTERVAL_MS = 30L' $G/GuardService.java"
 chk "冻结后按亮屏事件补记（screenOnMs）"       "grep -q 'public static long screenOnMs' $G/GameWatcher.java"
 chk "补记封顶 15 分钟，防跨夜灌爆"             "grep -q 'MAX_CATCHUP_MS = 15L' $G/GuardService.java"
 chk "被划掉最近任务后自愈重启"                 "grep -q 'onTaskRemoved' $G/GuardService.java"

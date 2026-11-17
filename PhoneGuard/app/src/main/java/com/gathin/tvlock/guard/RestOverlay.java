@@ -41,6 +41,8 @@ public final class RestOverlay {
     /** 2.9.28：本次休息总时长（毫秒）。 */
     private static long totalRestMs;
     private static long lastTickAt;
+    /** 2.9.31：上次落盘的 restedMs，避免每秒写 prefs。 */
+    private static long lastSavedMs;
     private static Context cachedApp;
     private static final Runnable ticker = new Runnable() {
         @Override
@@ -62,10 +64,24 @@ public final class RestOverlay {
                 }
             } else {
                 restedMs += dt;
+                // 2.9.31：周期落盘，退出/重建后能接着算
+                if (Math.abs(restedMs - lastSavedMs) >= 3000L) {
+                    lastSavedMs = restedMs;
+                    GuardState.saveRestSession(cachedApp, restedMs, totalRestMs);
+                }
             }
             long left = totalRestMs - restedMs;
-            if (left <= 0) {
-                finish();
+            // 2.9.32：死循环兜底。若摄像头一直误判"在看手机"，restedMs 永不增长，
+            // 休息页就永久卡住。加墙钟硬上限：从显示起超过总时长 3 倍，
+            // 无论人脸判定如何都强制完成，避免"卡着动不了"。
+            boolean hardTimeout = startedAt > 0L
+                    && (now - startedAt) >= totalRestMs * 3L;
+            if (left <= 0 || hardTimeout) {
+                if (hardTimeout && left > 0) {
+                    GuardState.diag(cachedApp, "休息看脸上限超时，强制完成（剩余"
+                            + (left / 1000) + "s）");
+                }
+                finish(true);          // 2.9.31：真正完成
                 return;
             }
             int m = (int) (left / 60000);
@@ -148,9 +164,19 @@ public final class RestOverlay {
             }
             int minutes = GuardState.restMinutes(app);
             totalRestMs = minutes * 60_000L;
-            restedMs = 0L;                       // 2.9.28：从 0 开始累计（看远处才走）
+            // 2.9.31：**优先恢复进行中的休息会话**（用户实测"提示19秒再进重新计时"）。
+            if (GuardState.restSessionOn(app)
+                    && GuardState.restSessionTotalMs(app) > 0L) {
+                restedMs = Math.min(GuardState.restSessionMs(app),
+                        GuardState.restSessionTotalMs(app));
+                totalRestMs = GuardState.restSessionTotalMs(app);
+            } else {
+                restedMs = 0L;
+                GuardState.saveRestSession(app, 0L, totalRestMs);
+            }
+            lastSavedMs = restedMs;
             lastTickAt = 0L;
-            endAt = GuardState.now() + totalRestMs;
+            endAt = GuardState.now() + (totalRestMs - restedMs);
 
             LinearLayout box = new LinearLayout(app);
             box.setOrientation(LinearLayout.VERTICAL);
@@ -244,7 +270,8 @@ public final class RestOverlay {
             pinAsking = false;
             releasedAtMs = System.currentTimeMillis();   // 2.8.30：抑制重建
             GuardState.resetRest(app);
-            finish();
+            GuardState.clearRestSession(app);   // 2.9.31：放行=提前结束，清掉会话进度
+            finish(true);
             // 2.9.19：放行后记录状态，便于定位「填完口令又弹回家长放行」
             GuardState.diag(app, "rest释放: root=" + (root == null ? "null" : "存在")
                     + " restLeft=" + GuardState.restLeftMs(app)
@@ -307,15 +334,21 @@ public final class RestOverlay {
 
     /** 外部强制关闭（家长关锁、或测试后清理）。 */
     public static void hide() {
-        finish();
+        finish(false);     // 2.9.31：保留会话进度，下次 show() 恢复
     }
 
     private static void startCountdown() {
     // 进入③阶段时不需要额外操作，ticker 会处理倒计时显示
   }
 
-  private static void finish() {
+  /**
+   * 2.9.31：结束休息页。
+   * @param completed true = 休息真正做完（清零到点累计 + 清会话）；
+   *                  false = 被外部关闭/hide（保留会话进度，下次恢复）
+   */
+  private static void finish(boolean completed) {
         UI.removeCallbacks(ticker);
+        Context c = getApp();
         if (root != null) {
             try {
                 wm.removeView(root);
@@ -323,7 +356,16 @@ public final class RestOverlay {
             }
             root = null;
         }
-        GuardState.resetRest(getApp());
+        if (c != null) {
+            if (completed) {
+                GuardState.saveRestSession(c, restedMs, totalRestMs);
+                GuardState.clearRestSession(c);
+                GuardState.resetRest(c);
+            } else {
+                // 保留进度，供下次 show() 恢复
+                GuardState.saveRestSession(c, restedMs, totalRestMs);
+            }
+        }
     }
 
     private static Context getApp() {

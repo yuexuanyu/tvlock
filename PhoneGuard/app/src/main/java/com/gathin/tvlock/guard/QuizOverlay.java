@@ -157,114 +157,68 @@ public final class QuizOverlay {
      * <p>参数组的差异在于：格式（TRANSLUCENT/OPAQUE）、是否抢焦点、
      * 是否限制在状态栏下方。不同 ROM 对这些组合的接受度不同。
      */
+    /**
+     * 2.9.32：同步、可靠地显示 overlay。
+     *
+     * <p>旧实现是"异步探测 isShown()"再决定是否成功，有两个致命问题：
+     *   ① 无条件 return true（"已受理"），导致 GuardService 以为显示成功，
+     *      而 250ms 后其实全失败；
+     *   ② root 提前置非 null，异步失败后 isShowing() 恒 true，
+     *      GuardService 永久 `if (isShowing()) return` —— 再也不弹题。
+     *
+     * <p>新实现：**addView 不抛异常就算成功**（这是 WindowManager 的契约），
+     * 立即同步返回。窗口用 MATCH_PARENT + FILL，让系统按当前显示坐标系铺满，
+     * 不手动交换宽高（那会在竖屏坐标系里放超宽窗口导致裁切）。
+     * 这是所有 Android 版本的标准做法，不依赖任何厂商特性。
+     */
     private static boolean addWithFallback(View box) {
-        // 2.9.13：**关键修正**——不能 addView 后立刻判可见性。
-        // 真机日志显示四组参数全部 visible=false，且每组间隔只有 10~15ms，
-        // 这说明窗口还没来得及走完 measure/layout/draw，isShown() 必然是 false。
-        // 现在改成：addView 后延迟 250ms 再判；不通过才换下一组。
-        final int[][] variants = {
+        int[][] variants = {
+                // ① 标准全屏悬浮窗：可点击、不抢输入焦点给下层、保持常亮
                 {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                         PixelFormat.TRANSLUCENT},
+                // ② 不透明（个别 ROM 对半透明合成有限制）
                 {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                         PixelFormat.OPAQUE},
-                {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                        PixelFormat.TRANSLUCENT},
-                {WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE},
+                // ③ 最保守：仅标准标志
+                {WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT},
         };
-        tryVariant(box, variants, 0);
-        return true;         // 结果由异步回调决定；返回 true 表示"已受理"
-    }
-
-    /** 依次尝试第 idx 组参数；异步等 250ms 判可见性，不通过就试下一组。 */
-    private static void tryVariant(View box, int[][] variants, int idx) {
-        if (idx >= variants.length) {
-            logDiag("所有窗口参数组都不可见，放弃 overlay");
-            lastError = "悬浮窗被系统隐藏（MIUI 限制）";
-            return;
-        }
-        // 2.9.23：窗口尺寸按**当前屏幕方向**取，不用缓存的竖屏尺寸。
-        // 真机事故：横屏时 frame=[Rect(0,140-1200,2670)] —— 窗口还是竖屏的
-        // 1200×2670，画在横屏 2670×1200 上，只露出左上角，内容看不全。
-        // 2.9.25：MIUI 的 getRealSize/wm size 永远返回竖屏 1200x2670，
-        // 即使当前是横屏显示（系统做旋转合成）。所以横屏时必须**手动交换宽高**：
-        // 用 max×min 作为窗口尺寸，才能铺满整个横屏。
-        android.graphics.Point real = new android.graphics.Point();
-        wm.getDefaultDisplay().getRealSize(real);
-        int winW = real.x, winH = real.y;
-        android.content.Context winCtx = box.getContext();
-        if (isLandscape(winCtx)) {
-            winW = Math.max(real.x, real.y);
-            winH = Math.min(real.x, real.y);
-        }
-        logDiag("窗口尺寸 " + winW + "x" + winH + " landscape=" + isLandscape(winCtx));
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                winW, winH,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                variants[idx][0], variants[idx][1]);
-        lp.gravity = Gravity.TOP | Gravity.START;
-        if (idx > 0) {
+        for (int i = 0; i < variants.length; i++) {
+            // MATCH_PARENT 让 WindowManager 按当前显示方向铺满（兼容横竖屏/各 ROM）
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    variants[i][0], variants[i][1]);
+            lp.gravity = Gravity.FILL;
             try {
-                wm.removeViewImmediate(box);
-            } catch (Throwable ignored) {
+                if (i > 0) {
+                    try {
+                        wm.removeViewImmediate(box);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                wm.addView(box, lp);
+                overlayConfirmed = true;     // 2.9.32：addView 成功即确认
+                logDiag("overlay variant#" + i + " addView 成功 MATCH_PARENT");
+                return true;
+            } catch (Throwable t) {
+                String n = t.getClass().getSimpleName();
+                lastError = n.contains("BadToken")
+                        ? "悬浮窗权限被系统回收（去设置里重新打开）"
+                        : "创建失败：" + n;
+                logDiag("overlay variant#" + i + " addView 异常 " + n);
             }
         }
-        try {
-            wm.addView(box, lp);
-        } catch (Throwable t) {
-            String n = t.getClass().getSimpleName();
-            lastError = n.contains("BadToken")
-                    ? "悬浮窗权限被系统回收（去设置里重新打开）"
-                    : "创建失败：" + n;
-            logDiag("variant#" + idx + " addView 异常 " + n);
-            tryVariant(box, variants, idx + 1);
-            return;
-        }
-        // 等窗口真正画出来再判
-        box.postDelayed(() -> {
-            boolean ok = checkVisible(box);
-            logDiag("overlay variant#" + idx + " visible=" + ok
-                    + " shown=" + box.isShown() + " attached=" + box.isAttachedToWindow());
-            if (!ok) {
-                tryVariant(box, variants, idx + 1);
-            }
-        }, 250L);
+        overlayConfirmed = false;
+        return false;
     }
 
-    /** 窗口是否真的在屏幕上可见（isShown + 全局可见矩形）。 */
-    private static boolean checkVisible(View v) {
-        try {
-            // 2.9.13：**不再手动 measure/layout**。
-            // 之前那两行会打断 WindowManager 自己的布局流程，
-            // 反而让 isShown()/getGlobalVisibleRect 返回错误的 false。
-            // 现在只做纯检测：窗口已 attach + isShown + 有实际可见区域。
-            if (!v.isAttachedToWindow()) {
-                return false;
-            }
-            if (!v.isShown()) {
-                return false;
-            }
-            int w = v.getWidth();
-            int h = v.getHeight();
-            if (w <= 0 || h <= 0) {
-                return false;
-            }
-            android.graphics.Rect r = new android.graphics.Rect();
-            if (!v.getGlobalVisibleRect(r)) {
-                return false;
-            }
-            return r.width() > 100 && r.height() > 100;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
+    /** 2.9.32：addView 是否真的成功（取代不可靠的 root!=null 判断）。 */
+    private static volatile boolean overlayConfirmed = false;
 
     /** 2.9.12：把 overlay 的每一步写进 CAM_DIAG.log，售后能直接看到卡在哪。 */
     private static void logDiag(String msg) {
@@ -297,14 +251,11 @@ public final class QuizOverlay {
     }
 
     public static boolean isShowing() {
+        // 2.9.32：以 addView 成功标志为准（同步确认），
+        // 不再用 root!=null / isShown() 这些会误判的本地视图状态 —— 那会导致
+        // "显示其实失败了但 isShowing 恒 true"，GuardService 永久跳过弹题。
         View r = root;
-        if (r == null) {
-            return false;
-        }
-        if (r.getWindowToken() == null) {
-            return false;          // 已经脱离窗口管理器，视为没显示
-        }
-        return r.isAttachedToWindow() && r.getVisibility() == View.VISIBLE;
+        return overlayConfirmed && r != null;
     }
 
     /** 窗口已死就清掉，避免永久卡在「正在显示」。 */
@@ -384,8 +335,9 @@ public final class QuizOverlay {
                 } catch (Throwable ignored) {
                 }
                 root = null;
+                overlayConfirmed = false;
                 if (lastError.isEmpty()) {
-                    lastError = "悬浮窗被系统隐藏（MIUI 限制），已转通知提醒";
+                    lastError = "悬浮窗被系统隐藏，已转通知提醒";
                 }
                 return false;
             }
@@ -921,6 +873,7 @@ public final class QuizOverlay {
         }
         UI.removeCallbacks(rotationWatcher);   // 2.9.30：关闭时停掉方向监控
         shownRotation = -1;
+        overlayConfirmed = false;              // 2.9.32：同步清确认标志
         try {
             wm.removeView(root);
         } catch (Throwable ignored) {

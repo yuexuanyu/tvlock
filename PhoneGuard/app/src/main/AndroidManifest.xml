@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 2.9.32：精确闹钟权限。Android 12+ 用 setExactAndAllowWhileIdle 必须先声明；
+         未授权时代码会自动降级到非精确闹钟，不会崩（兼容各品牌 ROM）。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- 2.2.5 游戏管控：Android 11+ 默认看不到别的应用（包可见性），
          不声明这个权限 getApplicationInfo 会抛 NameNotFoundException，

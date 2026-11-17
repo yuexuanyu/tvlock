@@ -193,8 +193,9 @@ public class QuizActivity extends Activity {
                 return;
             }
             try {
-                am.moveTaskToFront(getTaskId(),
-                        android.app.ActivityManager.MOVE_TASK_WITH_HOME);
+                // 2.9.32：不要用 MOVE_TASK_WITH_HOME —— 它会把桌面 task 一起带起来，
+                // 恰恰给视频 PiP 小窗制造了浮上来的机会。用 0 只把自己的 task 顶前。
+                am.moveTaskToFront(getTaskId(), 0);
                 android.util.Log.i("QuizActivity", "被切走，已抢回前台");
             } catch (Throwable ignored) {
             }
@@ -215,16 +216,16 @@ public class QuizActivity extends Activity {
                     return;
                 }
                 try {
-                    // 用 UsageStats 判断当前前台是不是我们自己（公开 API，可靠）。
-                    // 之前用 RecentTaskInfo.isVisible 是隐藏字段，编译不过。
-                    GameWatcher.Info fi = GameWatcher.foreground(QuizActivity.this);
-                    String fg = fi == null ? null : fi.pkg;
-                    boolean mine = fg != null && fg.startsWith(getPackageName());
-                    if (!mine) {
-                        // 自己不是前台：小窗/视频 App 又浮上来了，重新把答题页顶回最前
+                    // 2.9.32：用自身生命周期状态判断（isResumed + 窗口可见），
+                    // 不再依赖 UsageStats —— MIUI PiP/小窗场景下 UsageStats 常返回
+                    // 自己包名，导致 mine=true 而永远不抢回，小窗就绕过答题了。
+                    android.view.View dv = getWindow() == null ? null
+                            : getWindow().getDecorView();
+                    // isResumed() 在此编译环境不可用，用窗口可见性代替
+                    boolean visible = dv != null && dv.isShown();
+                    if (!visible) {
                         am.moveTaskToFront(getTaskId(), 0);
-                        android.util.Log.i("QuizActivity",
-                                "答题页重新置顶（前台=" + fg + "，防小窗绕过）");
+                        android.util.Log.i("QuizActivity", "答题页重新置顶（防小窗绕过）");
                     }
                 } catch (Throwable t) {
                     android.util.Log.w("QuizActivity", "置顶检查失败", t);

@@ -125,12 +125,27 @@ public class GuardService extends Service {
             Intent i = new Intent(this, GuardService.class);
             PendingIntent pi = PendingIntent.getForegroundService(this, 7, i,
                     PendingIntent.FLAG_IMMUTABLE);
-            // 2.9.16：**改用精确闹钟**。
-            // 真机日志：ticker 停了 345s 才被看门狗重启 —— setInexactRepeating
-            // 被 MIUI/Doze 合并延迟到 6 分钟，孩子能白看 6 分钟不弹题。
-            // setExactAndAllowWhileIdle 不受 Doze 与厂商合并影响，最多 30s 就能唤醒。
-            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS, pi);
+            // 2.9.32：精确闹钟要权限（Android 12+）。以前没声明 SCHEDULE_EXACT_ALARM，
+            // setExactAndAllowWhileIdle 直接抛 SecurityException 被吞 —— 看门狗
+            // 从未真正注册，ticker 冻死后无人唤醒。
+            // 现在运行时判断：有权限用精确闹钟；没有就降级到非精确（标准 API，
+            // 各品牌 ROM 都支持），保证"至少能注册"，不因权限缺失而完全失效。
+            long trigger = SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS;
+            boolean exact = false;
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try {
+                    exact = am.canScheduleExactAlarms();
+                } catch (Throwable ignored) {
+                }
+            } else {
+                exact = true;                 // Android 11 及以下无需该权限
+            }
+            if (exact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pi);
+                Log.i("Guard", "无精确闹钟权限，已降级为非精确看门狗");
+            }
         } catch (Throwable t) {
             android.util.Log.w("Guard", "看门狗注册失败", t);
         }
@@ -476,7 +491,17 @@ public class GuardService extends Service {
                 // 到点就静默跳过，家长看到的正是不弹题。
                 // 现在改成：只有在**确证**本 App 的 Activity 真的在前台（有可见窗口、
                 // 且不是靠 UsageStats 猜的）时才延后，其余一律弹。
-                if (MainActivityGate.isParentUiReallyVisible()) {
+                // 2.9.32：引用计数泄漏兜底（与计时分支同款）。MIUI 强杀/切后台时
+                // MainActivity 的 onPause 可能不回调，active 永远 >0，
+                // 若不兜底就"永远认为家长在前台"→ 到点一直延后、不弹题。
+                boolean parentVisible = MainActivityGate.isParentUiReallyVisible();
+                if (parentVisible
+                        && System.currentTimeMillis() - MainActivityGate.lastChangeAt() > 60_000L) {
+                    MainActivityGate.forceReset();
+                    parentVisible = false;
+                    Log.w("Guard", "弹题门禁：引用计数泄漏，已强制归零");
+                }
+                if (parentVisible) {
                     Log.i("Guard", "家长界面在前台，本轮延后弹题");
                     return;
                 }
@@ -503,18 +528,12 @@ public class GuardService extends Service {
                 // 两层同时上：overlay 负责"挡住"，Activity 负责"能答题"，
                 // 任一被 ROM 限制住，另一层仍在。
                 pauseMedia();                 // 2.9.7：先把视频暂停，再弹题
-                // 2.9.27：**横屏全屏场景先用无障碍按 HOME 把视频踢到后台**。
-                // 这是根治"全屏视频盖住答题页/缩成小窗绕过"的办法——不再跟
-                // 悬浮窗层级死磕，直接让视频离开前台。HOME 是系统级无障碍动作，
-                // 不受后台启动限制/通知降级影响。之后再弹题，就没有全屏 Surface 抢焦点。
-                if (fullscreen || inGameNow) {
-                    boolean homed = QuizAccessibilityService.goHome();
-                    Log.i("Guard", "全屏场景 HOME 切后台=" + homed);
-                    try {
-                        Thread.sleep(350L);   // 等 HOME 动画走完，避免答题页被一起划走
-                    } catch (InterruptedException ignored) {
-                    }
-                }
+                // 2.9.32：**去掉 HOME**。真机实测证明：Android 12+ 按 HOME 正是
+                // 视频 App 进入画中画(PiP)的触发器 —— HOME 把视频踢后台的同时，
+                // 系统让它变成小窗，反而制造了"小窗绕过答题"。
+                // 正解：不 HOME，用 TYPE_APPLICATION_OVERLAY 全屏盖住视频
+                //（悬浮窗层级高于普通应用窗口，且不触发 PiP），再叠加 Activity。
+                // 这是所有 Android 版本的标准做法，不依赖任何厂商特性。
                 boolean canOverlay = Settings.canDrawOverlays(this);
                 boolean overlayOk = false;
                 if (canOverlay) {
@@ -536,27 +555,13 @@ public class GuardService extends Service {
         // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
         // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
         if (restLeft == 0L && !RestOverlay.justReleased()) {
-            // 2.9.27：休息到点同样先用无障碍把全屏视频踢后台，再弹休息页
-            if (isLandscapeFullscreen()) {
-                boolean homed = QuizAccessibilityService.goHome();
-                Log.i("Guard", "休息-全屏场景 HOME 切后台=" + homed);
-                if (homed) {
-                    try {
-                        Thread.sleep(350L);
-                    } catch (InterruptedException ignored) {
-                    }
-                }
-            }
-            // 2.9.15：休息页**不再暂停媒体**。
-            // 真机日志：答完 21:24:46 恢复播放(PLAYING)，21:24:47 休息页又发暂停键
-            // —— 因为答题和休息经常连着触发，用户期望的是"答完就继续看"。
-            // 休息页本身是全屏遮挡，孩子也看不了视频，不必再额外暂停音频轨道。
+            // 2.9.32：不 HOME（会触发视频 PiP），只用全屏 overlay 遮挡。
+            // 休息页本身是全屏遮挡，孩子看不了视频，不必额外暂停音频轨道。
             boolean shown = RestOverlay.show(this);
-            if (!shown || isLandscapeFullscreen()) {
-                // 2.4.6：与答题页同理，横屏全屏视频下浮层不可靠，改用通知+兜底
-                if (shown) {
-                    RestOverlay.hide();
-                }
+            // 2.9.32：去掉 `|| isLandscapeFullscreen()` —— 旧逻辑只要横屏就把
+            // 刚显示的休息页立刻 hide 掉，是"看到一半又没"的确定性 bug。
+            // 现在只有真正显示失败才走通知兜底。
+            if (!shown) {
                 notifyRest();
             }
         }
