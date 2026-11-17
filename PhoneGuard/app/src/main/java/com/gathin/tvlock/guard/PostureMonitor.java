@@ -1128,19 +1128,18 @@ public final class PostureMonitor implements LifecycleOwner {
                     PostureBlockOverlay.show(app, violation);
                 }
                 diagLog("grade bad=" + (badMs / 1000) + "s fullscreen="
-                        + (badMs >= FULLSCREEN_AFTER_MS));
+                        + (badMs >= FULLSCREEN_AFTER_MS)
+                        + " median=" + medianDistance()
+                        + " limit=" + GuardState.camDistanceCm(app));
             } else {
-                // 2.9.46：恢复正常也要**连续确认**才撤，避免阈值抖动导致遮罩闪一下就没了
-                normalStreak++;
+                // 2.9.47：**一恢复正常就立刻撤**（用户明确要求，不要等待确认）
+                normalStreak = 0;
                 badSinceMs = 0L;
                 badReason = "";
-                if (normalStreak >= RELEASE_CONFIRM_FRAMES) {
-                    normalStreak = 0;
-                    if (PostureBlockOverlay.isShowing()) {
-                        PostureBlockOverlay.hide();
-                    }
-                    NudgeOverlay.hide();
+                if (PostureBlockOverlay.isShowing()) {
+                    PostureBlockOverlay.hide();
                 }
+                NudgeOverlay.hide();
             }
 
             // 预览：帧已经在 onFrame 里送过了，这里只刷新判读文字

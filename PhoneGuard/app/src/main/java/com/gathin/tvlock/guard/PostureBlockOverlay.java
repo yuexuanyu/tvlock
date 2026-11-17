@@ -161,12 +161,12 @@ public final class PostureBlockOverlay {
      * 而不是靠遮挡层硬拖延 —— 拖延会让家长觉得"改好了还不退"。
      */
     /**
-     * 2.9.46：最短保持 3 秒。
-     * 之前设成 0 —— 判据在阈值边缘抖一下就立刻 hide，
-     * 真机表现就是"遮罩弹一下就消失，但人根本没动"。
-     * 现在至少显示 3 秒；家长手动放行仍走 hideNow() 立即撤，不受限制。
+     * 2.9.47：**最短保持 = 0，纠正后立刻撤**（用户明确要求）。
+     * 遮罩"弹一下就消失"的真正原因不在这里，而在判据抖动 ——
+     * 那个由 PostureMonitor 的"违规需连续确认才弹出"解决，
+     * 不能靠遮挡层硬拖延（家长改好了还不消失，体验更差）。
      */
-    private static final long MIN_HOLD_MS = 3_000L;
+    private static final long MIN_HOLD_MS = 0L;
 
     private static void timeoutCheck() {
         if (root == null) {
