@@ -1156,6 +1156,13 @@ public class MainActivity extends Activity {
         // 重置成 ignore，此时 addView 仍"成功"但窗口 isOnScreen=false，
         // 表现为「该弹题时什么都不弹」且家长查不出原因。这里在窗口就绪后提示。
         warnIfOverlayLost();
+        // 2.9.12：**确保计时服务在跑**。
+        // 真机反复出现的「突然不弹题了」根因就是它：adb 重装 / MIUI 强杀后
+        // GuardService 停止且不会自动回来（BOOT_COMPLETED 收不到），
+        // 而 startServiceCompat() 只在「打开开关」「恢复免打扰」时调用，
+        // 正常打开 App 不会拉起它 —— 服务不在跑就完全不计时、不弹题。
+        // 这里每次回到 App 都检查一次，不在跑就补上（用户态度：「修，别再出现这种」）。
+        ensureGuardService();
         // 2.8.31：真机 bug「打开程序自己蹦出答题页，答完卡在『答题锁』几个字」。
         // 原因：答题页弹出时 MainActivity 被推到后台 → onStop → revokeEntry()
         // 铺了占位页；答完回到 MainActivity，界面停在占位页，而**没有重新拉口令卡**。
@@ -2010,6 +2017,34 @@ public class MainActivity extends Activity {
         GuardState.setParentPin(this, p);
         refresh();
         Toast.makeText(this, "已设置自定义口令", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 2.9.12：确认 GuardService 活着，不在跑就拉起。
+     * 用 ActivityManager 查运行中的服务，比只发 start 更可靠
+     * （重复 startForegroundService 是幂等的，但先查能避免无谓唤醒）。
+     */
+    private void ensureGuardService() {
+        try {
+            if (!GuardState.enabled(this)) {
+                return;                       // 总开关关着，不该有服务
+            }
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                for (android.app.ActivityManager.RunningServiceInfo rsi
+                        : am.getRunningServices(Integer.MAX_VALUE)) {
+                    if (rsi.service != null
+                            && GuardService.class.getName()
+                            .equals(rsi.service.getClassName())) {
+                        return;               // 已在跑
+                    }
+                }
+            }
+            startServiceCompat();
+        } catch (Throwable t) {
+            android.util.Log.w("MainActivity", "确保计时服务启动失败", t);
+        }
     }
 
     private void startServiceCompat() {

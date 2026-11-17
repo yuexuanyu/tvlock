@@ -127,6 +127,50 @@ public final class GuardState {
      * MainActivity 还停在前台，家长看到"放行后还是答题锁界面"。
      * 现在：先尝试拉回原 App，无论如何都用 HOME intent 兜底，把答题锁推到后台。
      */
+    /**
+     * 2.9.8：答完题 / 家长放行后，恢复之前暂停的视频播放。
+     *
+     * <p>与 {@code GuardService.pauseMedia()} 对应：弹题时发了媒体暂停键，
+     * 这里发播放键。只在「当初确实暂停过」时才发 —— 用 {@link #mediaPaused()}
+     * 标记，避免给本来没在播放的应用发按键、导致莫名其妙开始放音乐。
+     */
+    public static void resumeMediaIfPaused(Context ctx) {
+        if (!mediaPaused(ctx)) {
+            return;
+        }
+        setMediaPaused(ctx, false);
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            // 先发一次 PAUSE 再发 PLAY 更稳：部分播放器只认"切换"语义
+            android.view.KeyEvent d1 = new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY, 0);
+            android.view.KeyEvent u1 = new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_UP,
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY, 0);
+            am.dispatchMediaKeyEvent(d1);
+            am.dispatchMediaKeyEvent(u1);
+            android.util.Log.i("Guard", "已发送媒体播放键（恢复）");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final String K_MEDIA_PAUSED = "media_paused_by_guard";
+
+    /** 标记「这次暂停是答题锁发的」，只有它才负责恢复。 */
+    public static void setMediaPaused(Context ctx, boolean paused) {
+        prefs(ctx).edit().putBoolean(K_MEDIA_PAUSED, paused).apply();
+    }
+
+    public static boolean mediaPaused(Context ctx) {
+        return prefs(ctx).getBoolean(K_MEDIA_PAUSED, false);
+    }
+
     public static void backToPreviousApp(Context ctx) {
         boolean launched = false;
         String pkg = returnPkg(ctx);

@@ -109,6 +109,7 @@ public class QuizActivity extends Activity {
         idx = 0;
         correct = 0;
 
+        openInstance = this;
         buildUi();
         keepOnTop();
     }
@@ -148,9 +149,25 @@ public class QuizActivity extends Activity {
      * 2.9.3：一旦被切走（视频 App 进小窗/用户切回视频），立刻抢回来。
      * 比 1 秒轮询更及时：onPause 就是"我不再是最前"的可靠信号。
      */
+    /** 2.9.5：双层保障——overlay 那层答完/放行时，把本 Activity 也收掉。 */
+    static void dismissIfOpen() {
+        try {
+            QuizActivity cur = openInstance;
+            if (cur != null && !cur.isFinishing()) {
+                cur.finish();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static volatile QuizActivity openInstance;
+
     @Override
     protected void onPause() {
         super.onPause();
+        if (isFinishing()) {
+            openInstance = null;
+        }
         if (isFinishing()) {
             return;                 // 正常结束（答完/放行）不要抢回
         }
@@ -374,6 +391,7 @@ public class QuizActivity extends Activity {
             bypass.setOnClickListener(v -> PinGate.verify(this, () -> {
                 GuardState.releaseRound(this);
                 Toast.makeText(this, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
+                GuardState.resumeMediaIfPaused(this);   // 2.9.8：放行后恢复播放
                 finish();
                 GuardState.backToPreviousApp(this);
             }, () -> { /* 返回键：关掉口令卡，回到答题页继续答题 */ }));
@@ -491,6 +509,7 @@ public class QuizActivity extends Activity {
         // 与悬浮窗路径保持一致：先记一轮答题（学习进度/记录），再清轮次。
         GuardState.addHistory(this, correct, need);
         GuardState.completeRound(this);
+        GuardState.resumeMediaIfPaused(this);   // 2.9.8：答完后恢复播放
         Toast.makeText(this, "答对啦，可以继续使用", Toast.LENGTH_SHORT).show();
         finish();
     }

@@ -77,6 +77,130 @@ public final class QuizOverlay {
      * {@code GuardService.onTick} 据此一直「跳过计时」，于是**再也不弹题**，
      * 家长看到的就是「该弹不弹」。现在改为要求真的 attached 到窗口。
      */
+    /**
+     * 2.9.12：按多组窗口参数依次尝试，直到 overlay 真的可见。
+     *
+     * <p>为什么需要它：MIUI 上 addView 成功但窗口不可见是"假成功"，
+     * 光看异常判断不出来。这里用 {@link View#isShown()} +
+     * {@link View#getGlobalVisibleRect} 双重确认，不可见就换参数重建。
+     *
+     * <p>参数组的差异在于：格式（TRANSLUCENT/OPAQUE）、是否抢焦点、
+     * 是否限制在状态栏下方。不同 ROM 对这些组合的接受度不同。
+     */
+    private static boolean addWithFallback(View box) {
+        // [窗口腔标志, PixelFormat]
+        int[][] variants = {
+                // ① 原参数（2.9.9 验证过能挡住 PiP 小窗）+ 加 NOT_FOCUSABLE 让视频层不抢
+                {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        PixelFormat.TRANSLUCENT},
+                // ② 不透明（有些 ROM 对半透明 overlay 有额外的合成限制）
+                {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        PixelFormat.OPAQUE},
+                // ③ 去掉 NO_LIMITS（避免被判定超出屏幕范围而不绘制）
+                {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        PixelFormat.TRANSLUCENT},
+                // ④ 最保守
+                {WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        PixelFormat.OPAQUE},
+        };
+        for (int i = 0; i < variants.length; i++) {
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    variants[i][0], variants[i][1]);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            try {
+                if (i > 0) {
+                    // 换参数前先把上一组摘掉
+                    try {
+                        wm.removeViewImmediate(box);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                wm.addView(box, lp);
+            } catch (Throwable t) {
+                String n = t.getClass().getSimpleName();
+                lastError = n.contains("BadToken")
+                        ? "悬浮窗权限被系统回收（去设置里重新打开）"
+                        : "创建失败：" + n;
+                logDiag("overlay variant#" + i + " addView 异常 " + n);
+                continue;
+            }
+            // 自检：等一帧让布局走完，再判断是否真的画出来了
+            boolean ok = checkVisible(box);
+            logDiag("overlay variant#" + i + " visible=" + ok);
+            if (ok) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 窗口是否真的在屏幕上可见（isShown + 全局可见矩形）。 */
+    private static boolean checkVisible(View v) {
+        try {
+            // 同步跑一次 measure/layout，避免"还没布局就判不可见"
+            v.measure(View.MeasureSpec.makeMeasureSpec(
+                            v.getResources().getDisplayMetrics().widthPixels,
+                            View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(
+                            v.getResources().getDisplayMetrics().heightPixels,
+                            View.MeasureSpec.EXACTLY));
+            v.layout(0, 0, v.getResources().getDisplayMetrics().widthPixels,
+                    v.getResources().getDisplayMetrics().heightPixels);
+            if (!v.isShown()) {
+                return false;
+            }
+            android.graphics.Rect r = new android.graphics.Rect();
+            if (!v.getGlobalVisibleRect(r)) {
+                return false;
+            }
+            // 面积太小说明被裁掉了
+            return r.width() > 100 && r.height() > 100;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 2.9.12：把 overlay 的每一步写进 CAM_DIAG.log，售后能直接看到卡在哪。 */
+    private static void logDiag(String msg) {
+        android.util.Log.i("Guard", msg);
+        try {
+            android.content.Context c = root == null ? null : root.getContext();
+            if (c == null) {
+                return;
+            }
+            java.io.File dir = c.getExternalFilesDir(null);
+            if (dir == null) {
+                dir = c.getFilesDir();
+            }
+            java.io.File f = new java.io.File(dir, "CAM_DIAG.log");
+            if (f.length() > 512 * 1024L) {
+                return;
+            }
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            try {
+                w.write(new java.text.SimpleDateFormat("HH:mm:ss.SSS",
+                        java.util.Locale.US).format(new java.util.Date()));
+                w.write(" [overlay] ");
+                w.write(msg);
+                w.write('\n');
+            } finally {
+                w.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static boolean isShowing() {
         View r = root;
         if (r == null) {
@@ -306,27 +430,41 @@ public final class QuizOverlay {
             bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 6));
             bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
                 GuardState.releaseRound(app);
+                GuardState.resumeMediaIfPaused(app);   // 2.9.8：放行后恢复播放
                 hide();
                 GuardState.backToPreviousApp(app);
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
             }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
             box.addView(bypass, matchWrap());
 
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                    PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.START;
-
-            wm.addView(box, lp);
+            // 2.9.12：**一次性解决「视频播放时弹不出题」**。
+            //
+            // 历史（每个都真机验证过）：
+            //   fullScreenIntent → MIUI 把渠道降成 IMPORTANCE_MIN，只出通知不顶页
+            //   startActivity   → Android 10+ 后台启动被拦（result=102 START_CANCELED）
+            //   无障碍顶起       → MIUI 记 MIUILOG-Permission Denied，visibleRequested=false
+            //   overlay        → **唯一能挡住 PiP 小窗的通道**（2.9.4/2.9.5 真机确认）
+            //
+            // 但 overlay 有 MIUI 的"假成功"：addView 不抛异常、lastError 为空，
+            // 窗口却 isShown()=false（用户看到的现象就是"要下拉通知才露面"）。
+            // 所以这里不再猜某一种窗口参数，而是**加完立刻自检可见性**，
+            // 不可见就换下一组参数重建，并把每次结果写进诊断日志。
             lastError = "";
             root = box;
             render(app);
-            android.util.Log.i("Guard", "overlay shown");
+            boolean visible = addWithFallback(box);
+            if (!visible) {
+                // 全部参数组都不可见：把 box 收掉，交给上层走通知兜底
+                try {
+                    wm.removeViewImmediate(box);
+                } catch (Throwable ignored) {
+                }
+                root = null;
+                if (lastError.isEmpty()) {
+                    lastError = "悬浮窗被系统隐藏（MIUI 限制），已转通知提醒";
+                }
+                return false;
+            }
             return true;
         } catch (Throwable t) {
             android.util.Log.w("Guard", "overlay addView failed", t);
@@ -462,8 +600,12 @@ public final class QuizOverlay {
     private static void finishOk(Context app) {
         GuardState.addHistory(app, correct, need);
         GuardState.completeRound(app);
+        GuardState.resumeMediaIfPaused(app);      // 2.9.8：答完后恢复播放
         Toast.makeText(app, "答对啦，可以继续使用", Toast.LENGTH_SHORT).show();
         hide();
+        // 2.9.5：双层保障下，overlay 这层答完要把下面那层 Activity 也收掉，
+        // 否则孩子看到两个答题界面叠着。
+        QuizActivity.dismissIfOpen();
     }
 
     public static void hide() {

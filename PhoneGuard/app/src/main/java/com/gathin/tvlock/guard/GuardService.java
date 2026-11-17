@@ -397,21 +397,32 @@ public class GuardService extends Service {
                 // 唯一允许后台顶起 Activity 的通道是通知的 setFullScreenIntent。
                 // 统一走它：先收掉浮层，再发带全屏意图的 HIGH 通知，
                 // 系统会直接把 QuizActivity 盖到全屏播放器之上。
-                if (fullscreen || inGameNow || !Settings.canDrawOverlays(this)) {
-                    QuizOverlay.hide();
-                    GuardState.setQuizFailReason(this,
-                            "全屏/游戏场景：用全屏通知顶起答题页（浮层不可靠）");
-                    notifyQuizFullScreen();
-                } else {
-                    boolean shown = QuizOverlay.show(this);
-                    if (!shown) {
-                        String why = QuizOverlay.lastError();
-                        GuardState.setQuizFailReason(this, why);
-                        notifyQuizFullScreen();   // 浮层失败也走全屏通知
-                    } else {
-                        GuardState.setQuizFailReason(this, "");
+                // 2.9.4：**横屏/游戏场景也优先用 overlay**。
+                // 旧逻辑认为"横屏全屏下浮层会被 Surface 盖住"，所以主动 hide 掉改走
+                // Activity —— 但 Activity 层级低于画中画小窗，孩子点一下小窗就能
+                // 放大回去继续看（真机复现：B 站 PiP 绕过答题）。
+                // TYPE_APPLICATION_OVERLAY 的层级**高于 PiP 小窗**，能真正盖住，
+                // 所以现在只要拿到悬浮窗权限就用 overlay；真的 show 失败才退回 Activity。
+                // 2.9.5：**双层保障**（用户直接要求，不再二选一）。
+                //   第 1 层：QuizOverlay —— TYPE_APPLICATION_OVERLAY，层级高于 PiP 小窗，
+                //            能盖住悬浮窗，孩子无法点小窗放大绕过。
+                //   第 2 层：QuizActivity —— 通过无障碍/通知顶起，保证有完整交互页面。
+                // 两层同时上：overlay 负责"挡住"，Activity 负责"能答题"，
+                // 任一被 ROM 限制住，另一层仍在。
+                pauseMedia();                 // 2.9.7：先把视频暂停，再弹题
+                boolean canOverlay = Settings.canDrawOverlays(this);
+                boolean overlayOk = false;
+                if (canOverlay) {
+                    overlayOk = QuizOverlay.show(this);
+                    if (!overlayOk) {
+                        Log.w("Guard", "overlay 层失败：" + QuizOverlay.lastError());
                     }
                 }
+                // Activity 层始终也上（overlay 成功也上，形成双层）
+                notifyQuizFullScreen();
+                GuardState.setQuizFailReason(this, overlayOk
+                        ? "双层：overlay + 答题页"
+                        : (canOverlay ? "overlay 失败，仅答题页" : "无悬浮窗权限，仅答题页"));
             }
             return;
         }
@@ -420,6 +431,7 @@ public class GuardService extends Service {
         // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
         // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
         if (restLeft == 0L && !RestOverlay.justReleased()) {
+            pauseMedia();                 // 2.9.7：休息到点也先暂停视频
             boolean shown = RestOverlay.show(this);
             if (!shown || isLandscapeFullscreen()) {
                 // 2.4.6：与答题页同理，横屏全屏视频下浮层不可靠，改用通知+兜底
@@ -469,19 +481,61 @@ public class GuardService extends Service {
      * 系统的例外通道是 HIGH 通知配 setFullScreenIntent（来电/闹钟机制），
      * 它会把目标 Activity 直接推到前台，能盖在任何全屏播放器之上。
      */
+    /**
+     * 2.9.7：暂停正在播放的视频/音乐。
+     *
+     * <p>用户要求：弹题时把视频暂停，不然孩子"一边看一边答题"（甚至遮罩挡不住
+     * 音频，声音还在放）。用 {@link AudioManager#dispatchMediaKeyEvent} 发一个
+     * 媒体暂停键——这是公开 API，不需要额外权限，也不需要无障碍，
+     * 当前持有媒体焦点的播放器会响应。
+     *
+     * <p>只在**弹题/休息**时调用；学生答完不会自动续播（需要自己点播放），
+     * 这是刻意的：避免"刚答完就自动继续看"。
+     */
+    private void pauseMedia() {
+        try {
+            android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) {
+                return;
+            }
+            // 只有在真的有音频在放时才发暂停键，避免给"没在播放"的应用发无用按键
+            if (!am.isMusicActive()) {
+                Log.i("Guard", "当前没有媒体在播放，跳过暂停");
+                return;
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            android.view.KeyEvent down = new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, 0);
+            android.view.KeyEvent up = new android.view.KeyEvent(now, now,
+                    android.view.KeyEvent.ACTION_UP,
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, 0);
+            GuardState.setMediaPaused(this, true);   // 2.9.8：记录这次暂停由本应用发起
+            am.dispatchMediaKeyEvent(down);
+            am.dispatchMediaKeyEvent(up);
+            Log.i("Guard", "已发送媒体暂停键");
+        } catch (Throwable t) {
+            Log.w("Guard", "暂停媒体失败", t);
+        }
+    }
+
     private void notifyQuizFullScreen() {
         Intent i = new Intent(this, QuizActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        // 2.9.0：优先用无障碍服务顶起——它不受后台启动限制，
-        // 也不依赖通知渠道重要性，是横屏全屏/游戏场景最稳的通道。
-        if (QuizAccessibilityService.requestLaunch(i)) {
-            Log.i("Guard", "已通过无障碍服务顶起答题页");
-            return;
-        }
+        // 2.9.6：**无障碍成功后不再 return**。
+        // 真机实测：无障碍 startActivity 会被 MIUI 记录成
+        // 「MIUILOG- Permission Denied Activity」且 visibleRequested=false，
+        // 页面起来了却不可见；而通知（fullScreenIntent）反而能真正顶到前台
+        // ——用户看到的现象就是"下拉一下才弹出来"。
+        // 所以两条通道都发，不做二选一。
+        boolean a11y = QuizAccessibilityService.requestLaunch(i);
+        Log.i("Guard", a11y ? "无障碍已发起顶起（同时发通知双保险）"
+                : "无障碍未授权，只发通知");
         PendingIntent pi = PendingIntent.getActivity(this, 2, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         postFullScreen(NOTI_ID + 1, "该答题啦", "答对才能继续使用", pi);
-        Log.i("Guard", "全屏场景：已发 fullScreenIntent 顶起答题页");
+        Log.i("Guard", "已发 fullScreenIntent 顶起答题页");
     }
 
     /** 全屏意图通知：系统会直接把目标 Activity 推到前台（后台启动限制的唯一例外）。 */

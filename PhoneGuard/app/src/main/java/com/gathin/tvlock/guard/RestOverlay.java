@@ -27,6 +27,13 @@ public final class RestOverlay {
     private static WindowManager wm;
     private static View root;
     private static TextView countdown;
+    /** 2.9.9：护眼引导（与电视端 RestActivity 同一套流程）。 */
+    private static TextView titleView;
+    private static TextView tipView;
+    private static TextView guideView;
+    private static long startedAt;
+    /** 引导阶段：0=刚进来 1=站起来 2=远眺数数 3=保持休息 */
+    private static int guidePhase;
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static long endAt;
     private static Context cachedApp;
@@ -44,9 +51,49 @@ public final class RestOverlay {
             int m = (int) (left / 60000);
             int s = (int) ((left % 60000) / 1000);
             countdown.setText(String.format(java.util.Locale.US, "%d:%02d", m, s));
+            updateGuide();
             UI.postDelayed(this, 1000);
         }
     };
+
+    /**
+     * 2.9.9：护眼引导（与电视端 RestActivity 一致的三阶段）。
+     *
+     * <p>用户要求「手机的休息引导还是没有加上呀，提示放松眼睛、看远处，
+     * 和电视上一样的」。电视端是：站起来 → 走到窗边看六米外数 24 下 → 保持休息。
+     * 手机屏幕小、孩子不必离开座位，所以把"站起来离开沙发"改成更贴合的
+     * "把手机放下、抬头看远处"，其余节拍与电视端对齐。
+     */
+    private static void updateGuide() {
+        if (titleView == null || guideView == null) {
+            return;
+        }
+        long elapsed = GuardState.now() - startedAt;
+        if (elapsed < PHASE1_MS) {
+            // 阶段①：放下手机（对齐电视端的「先站起来，离开沙发」）
+            long left = (PHASE1_MS - elapsed) / 1000L;
+            titleView.setText("到时间啦");
+            tipView.setText("把手机放下，抬头看看别处");
+            guideView.setText("先松开手，让眼睛离开屏幕　" + left);
+        } else if (elapsed < PHASE1_MS + PHASE2_MS) {
+            // 阶段②：远眺数数（对齐电视端的「看着六米以外，跟着节拍数 1/24」）
+            int n = (int) ((elapsed - PHASE1_MS) / 1000L) + 1;
+            if (n > 24) {
+                n = 24;
+            }
+            titleView.setText("看看远处");
+            tipView.setText("望向窗外或房间最远的地方");
+            guideView.setText("看到 6 米以外，慢慢数 " + n + " / 24");
+        } else {
+            // 阶段③：保持休息，等倒计时走完
+            titleView.setText("眼睛休息中");
+            tipView.setText("别急着凑回屏幕前");
+            guideView.setText("可以轻轻闭上眼，或看看远处的绿色");
+        }
+    }
+
+    private static final long PHASE1_MS = 10_000L;
+    private static final long PHASE2_MS = 24_000L;
 
     public static boolean isShowing() {
         return root != null;
@@ -65,6 +112,8 @@ public final class RestOverlay {
         }
         final Context app = ctx.getApplicationContext();
         cachedApp = app;          // finish() 里 resetRest 要用
+        startedAt = GuardState.now();   // 2.9.9：引导计时起点
+        guidePhase = 0;
         try {
             wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
             if (wm == null) {
@@ -81,7 +130,8 @@ public final class RestOverlay {
             box.setPadding(pad, pad, pad, pad);
 
             TextView title = new TextView(app);
-            title.setText("休息一下");
+            titleView = title;
+            title.setText("到时间啦");
             title.setTextColor(Ui.INK);
             title.setTextSize(34);
             title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -89,12 +139,23 @@ public final class RestOverlay {
             box.addView(title, matchWrap());
 
             TextView tip = new TextView(app);
-            tip.setText("眼睛和手机都歇一会儿～");
+            tipView = tip;
+            tip.setText("先站起来，活动一下");
             tip.setTextColor(Ui.SUB);
             tip.setTextSize(16);
             tip.setGravity(Gravity.CENTER);
             tip.setPadding(0, Ui.dp(app, 10), 0, Ui.dp(app, 24));
             box.addView(tip, matchWrap());
+
+            // 2.9.9：护眼引导行（与电视端一致的"看远处"指引）
+            guideView = new TextView(app);
+            guideView.setText("");
+            guideView.setTextColor(Ui.PRIMARY_DK);
+            guideView.setTextSize(17);
+            guideView.setGravity(Gravity.CENTER);
+            guideView.setPadding(0, Ui.dp(app, 6), 0, Ui.dp(app, 14));
+            guideView.setLineSpacing(0f, 1.25f);
+            box.addView(guideView, matchWrap());
 
             countdown = new TextView(app);
             countdown.setText(minutes + ":00");
