@@ -307,15 +307,18 @@ public class MainActivity extends Activity {
             // 必须走 runGuarded：/admin/grant 是累加语义，连点两次 = 客户多拿 30 天
             runGuarded("授权", this::grant);
         });
-        // 行内按钮不要自己的 topMargin，改由行容器给
-        LinearLayout.LayoutParams rp = ConsoleUi.slot(this, true);
-        rp.height = ConsoleUi.dp(this, ConsoleUi.TOUCH);
-        refreshBtn.setLayoutParams(rp);
-        LinearLayout.LayoutParams gp = ConsoleUi.slot(this, false);
-        gp.height = ConsoleUi.dp(this, ConsoleUi.TOUCH);
+        // 2.9.58：真机截图发现「给这台电视授权」在等宽两列里被压成两行、下半截被裁掉。
+        // 改为**纵向两行**：主操作独占整行，次要操作在下面一行。窄屏/大字体都不会再截断。
+        acts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ConsoleUi.dp(this, ConsoleUi.TOUCH));
         grantBtn.setLayoutParams(gp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ConsoleUi.dp(this, ConsoleUi.TOUCH));
+        rp.topMargin = ConsoleUi.dp(this, ConsoleUi.S2);
+        refreshBtn.setLayoutParams(rp);
+        acts.addView(grantBtn);     // 主操作在上
         acts.addView(refreshBtn);
-        acts.addView(grantBtn);
         card.addView(acts);
 
         root.addView(card);
