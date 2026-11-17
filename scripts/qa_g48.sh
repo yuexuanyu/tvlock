@@ -300,7 +300,7 @@ grep -q "overlayAppOpAllowed" PhoneGuard/app/src/main/java/com/gathin/tvlock/gua
 grep -q "需要重新开启悬浮窗权限" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "OTA 后主动提示重开悬浮窗" || no "家长查不出该弹不弹"
 grep -q "reapIfDead" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "僵尸浮层自动清理" || no "会永久卡在正在显示"
 grep -q "isAttachedToWindow" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "isShowing 用真实 attached 判定" || no "只看 root 非空"
-grep -q "gyAbs < 0.50f" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "躺姿纯用 gyAbs（与画面旋转解耦）" || no "躺姿判据缺失"
+grep -q "cosTorso < 0.55f" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "躺姿用 3D躯干轴vs重力轴（与握法无关）" || no "躺姿判据缺失"
 
 echo "── 2.7.x 手机端剩余问题 ──"
 grep -q "口令卡 300ms 后仍不可见" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PinGate.java && ok "口令卡延迟校验（不误判时序）" || no "show 后立即判可见会误杀"
@@ -329,7 +329,7 @@ P=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java
 grep -q "rotateIfNeeded" $P && ok "预览画面转正（rotationDegrees）" || no "画面仍横躺"
 grep -q "mirrorAndAnnotate" $P && ok "预览镜像+关键点标注" || no "看不到标注"
 grep -q "PREVIEW_GAP_MS = 110L" $P && ok "预览实时（约9fps）" || no "仍是秒级"
-grep -q "lyingEvidence.size() >= 3" $P && ok "姿势滑动窗口累计3帧才提示（抗抖）" || no "动一下就提示"
+grep -q "lyingEvidence.size() >= 2" $P && ok "姿势滑动窗口累计2帧才提示（抗抖）" || no "动一下就提示"
 grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报）" || no "坐直也报"
 grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
 grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
