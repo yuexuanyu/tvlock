@@ -128,7 +128,7 @@ public final class PostureBlockOverlay {
                 pass.setOnClickListener(v -> PinGate.verify(app, () -> {
                     // 家长放行：立刻撤掉遮挡。**不改开关**——家长是「这次放过」，
                     // 不是「以后都不管」；要关功能请去设置里关。
-                    hide();
+                    hideNow();
                 }, null));
                 col.addView(pass);
 
@@ -155,6 +155,9 @@ public final class PostureBlockOverlay {
         });
     }
 
+    /** 2.8.22：最短保持 5 秒。判躺 true/false 抖动时，遮挡不会一闪就撤。 */
+    private static final long MIN_HOLD_MS = 5_000L;
+
     private static void timeoutCheck() {
         if (root == null) {
             return;
@@ -169,6 +172,20 @@ public final class PostureBlockOverlay {
 
     /** 撤掉遮挡。检测恢复正常时由 PostureMonitor 调用。 */
     public static void hide() {
+        MAIN.post(() -> {
+            // 2.8.22：最短保持 5 秒，避免判据抖动时 show/hide 高频切换「一直闪」。
+            // 家长手动放行走 hideNow() 不受此限制。
+            long held = System.currentTimeMillis() - shownAt;
+            if (root != null && held < MIN_HOLD_MS) {
+                MAIN.postDelayed(PostureBlockOverlay::hideNow, MIN_HOLD_MS - held);
+                return;
+            }
+            hideNow();
+        });
+    }
+
+    /** 立即撤掉（家长放行 / 超时 / 最短保持已到）。 */
+    private static void hideNow() {
         MAIN.post(() -> {
             View v = root;
             root = null;

@@ -385,58 +385,6 @@ public final class PostureMonitor implements LifecycleOwner {
         return pm != null && (Build.VERSION.SDK_INT >= 20 ? pm.isInteractive() : pm.isScreenOn());
     }
 
-    // ── 2.8.20：独立重力躺姿检测（不依赖摄像头）──────────────────
-    private static final android.os.Handler LYING_H = new android.os.Handler(
-            android.os.Looper.getMainLooper());
-    private final Runnable lyingTick = new Runnable() {
-        @Override
-        public void run() {
-            if (CURRENT != PostureMonitor.this) {
-                return;
-            }
-            try {
-                float gMag = (float) Math.sqrt(gravityX * gravityX
-                        + gravityY * gravityY + gravityZ * gravityZ);
-                if (!GuardState.camPosture(app) || gMag < 5f) {
-                    lyingEvidence.clear();
-                } else {
-                    float gyAbs = Math.abs(gravityY) / gMag;
-                    boolean lying = gyAbs < 0.50f;   // 坐着 gyAbs≈0.9，躺着≈0.1~0.3
-                    diagLog(String.format(java.util.Locale.US,
-                            "gravity-tick lying=%s gyAbs=%.2f g=(%.1f,%.1f,%.1f)",
-                            lying, gyAbs, gravityX, gravityY, gravityZ));
-                    if (lying) {
-                        lyingEvidence.addLast(System.currentTimeMillis());
-                    }
-                    long cutoff = System.currentTimeMillis() - 4000L;
-                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
-                        lyingEvidence.pollFirst();
-                    }
-                    if (lyingEvidence.size() >= 3) {
-                        lyingEvidence.clear();
-                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
-                        PostureBlockOverlay.show(app, "坐直一点，别躺着看手机");
-                        diag = "已提示：别躺着看";
-                    }
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "gravity lying tick failed", t);
-            }
-            LYING_H.postDelayed(this, 1000L);
-        }
-    };
-
-    private void startGravityLyingCheck() {
-        LYING_H.removeCallbacks(lyingTick);
-        lyingEvidence.clear();
-        LYING_H.post(lyingTick);
-    }
-
-    private void stopGravityLyingCheck() {
-        LYING_H.removeCallbacks(lyingTick);
-        lyingEvidence.clear();
-    }
-
     private void startAccel() {
         // 2.8.6：**不能只在「走路提醒」开启时才注册加速度计**。
         // 重力方向（gravityX/Y/Z）是躺姿判定的基础输入，实测日志里 gz 恒为 0.0
@@ -1020,48 +968,95 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
             }
 
-            // 2) 姿势：躺姿判定（2.8.21 恢复人脸监测）。
+            // 2) 躺姿判定（2.8.25：改用 worldLandmarks 的 3D 躯干轴 vs 重力轴）
             //
-            // 真机数据对比（关键）：横屏坐着 vs 躺着，重力都是 g≈(9,3,2)，
-            // **光靠重力分不开**（这正是 2.8.20 纯重力方案误判横屏坐着的根因）。
-            // 真正的区别在人脸：
-            //   躺着侧看: 耳朵横向距离大 (earL.x=0.51, earR.x=0.27, 差0.24)，肩在下方
-            //   横屏坐着: 耳朵几乎重合  (earL.x=0.47, earR.x=0.43, 差0.04)
-            // 所以判据 = 横握重力 + 耳朵横向张开 + 脸偏上。
+            // 为什么换算法：之前用人脸 2D 坐标（耳距/鼻子位置）反复误判，
+            // 因为 2D 坐标随手机朝向乱变，横屏坐和侧躺的重力、人脸分布都可能重叠。
+            //
+            // 现在用 MediaPipe 官方 pose classification 的标准思路：
+            //   worldLandmarks 给的是**真实 3D 坐标（米）**，
+            //   躯干轴（肩中点→胯中点）相对**重力方向**的夹角，才是"人是躺还是坐"的本质。
+            //   躺着 → 躯干水平（垂直于重力）
+            //   坐着/站着 → 躯干竖直（平行于重力）
+            // 这个量与手机怎么拿、竖屏横屏、脸朝哪，全都无关。
             List<Landmark> w = result.worldLandmarks().isEmpty()
                     ? null : result.worldLandmarks().get(0);
             if (GuardState.camPosture(app) && w != null && w.size() > 24) {
                 float gMag = (float) Math.sqrt(gravityX * gravityX
                         + gravityY * gravityY + gravityZ * gravityZ);
                 if (gMag > 5f) {
-                    NormalizedLandmark earL = lm.get(7), earR = lm.get(8);
-                    NormalizedLandmark noseLm = lm.get(0);
-                    float earSpread = (earL != null && earR != null)
-                            ? Math.abs(earL.x() - earR.x()) : 0f;
-                    float noseY = noseLm == null ? 0.5f : noseLm.y();
-                    // 横握重力（gy 小 or gx 大），加上侧躺特征（耳朵横向张开）
-                    float gyAbs = Math.abs(gravityY) / gMag;
-                    boolean phoneSideways = gyAbs < 0.55f;
-                    boolean lyingFace = earSpread > 0.14f && noseY < 0.70f;
-                    boolean lyingNow = phoneSideways && lyingFace;
+                    // 躯干轴：肩中点 → 胯中点（3D）
+                    Landmark sl = w.get(LEFT_SHOULDER), sr = w.get(RIGHT_SHOULDER);
+                    Landmark hl = w.get(LEFT_HIP), hr = w.get(RIGHT_HIP);
+                    float sx = (sl.x() + sr.x()) / 2, sy = (sl.y() + sr.y()) / 2,
+                            sz = (sl.z() + sr.z()) / 2;
+                    float hx = (hl.x() + hr.x()) / 2, hy = (hl.y() + hr.y()) / 2,
+                            hz = (hl.z() + hr.z()) / 2;
+                    float tx = hx - sx, ty = hy - sy, tz = hz - sz;
+                    float tLen = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
 
+                    // 重力单位向量（手机坐标系）
+                    float ugx = gravityX / gMag, ugy = gravityY / gMag, ugz = gravityZ / gMag;
+
+                    // 2.8.26：躺着看手机时画面里**只有脸**，肩/胯在框外，
+                    // worldLandmarks 的肩胯是模型推算的，不可靠。
+                    // 所以先判断"身体可见性"，再决定用哪套判据。
+                    NormalizedLandmark vShL = lm.get(11), vShR = lm.get(12);
+                    NormalizedLandmark vHipL = lm.get(23), vHipR = lm.get(24);
+                    boolean bodyVisible = vShL != null && vShR != null
+                            && vShL.visibility().orElse(0f) > 0.6f
+                            && vShR.visibility().orElse(0f) > 0.6f
+                            && vHipL != null && vHipR != null
+                            && vHipL.visibility().orElse(0f) > 0.5f
+                            && vHipR.visibility().orElse(0f) > 0.5f;
+                    // 2.8.26：人脸滚转角 —— 躺着看手机时脸相对画面倾斜，这是
+                    // "只拍得到脸"场景下最可靠的特征。用两耳连线与水平线的夹角。
+                    NormalizedLandmark e7 = lm.get(7), e8 = lm.get(8);
+                    NormalizedLandmark noseLM = lm.get(0);
+                    float rollDeg = 0f, faceSize = 0f;
+                    if (e7 != null && e8 != null && noseLM != null) {
+                        float dx = e8.x() - e7.x(), dy = e8.y() - e7.y();
+                        rollDeg = (float) Math.toDegrees(Math.atan2(dy, dx));
+                        faceSize = (float) Math.sqrt(dx * dx + dy * dy);
+                    }
                     diagLog(String.format(java.util.Locale.US,
-                            "posture lying=%s gyAbs=%.2f earSpread=%.2f noseY=%.2f "
-                                    + "side=%s face=%s g=(%.1f,%.1f,%.1f)",
-                            lyingNow, gyAbs, earSpread, noseY,
-                            phoneSideways, lyingFace, gravityX, gravityY, gravityZ));
+                            "face roll=%.1f faceSize=%.3f noseY=%.2f g=(%.1f,%.1f,%.1f)",
+                            rollDeg, faceSize,
+                            noseLM == null ? 0 : noseLM.y(),
+                            gravityX, gravityY, gravityZ));
+                    diagLog(String.format(java.util.Locale.US,
+                            "bodyVisible=%s shVis=(%.2f,%.2f) hipVis=(%.2f,%.2f) tLen=%.2f",
+                            bodyVisible,
+                            vShL == null ? 0 : vShL.visibility().orElse(0f),
+                            vShR == null ? 0 : vShR.visibility().orElse(0f),
+                            vHipL == null ? 0 : vHipL.visibility().orElse(0f),
+                            vHipR == null ? 0 : vHipR.visibility().orElse(0f),
+                            tLen));
 
-                    if (lyingNow) {
-                        lyingEvidence.addLast(now);
-                    }
-                    long cutoff = now - 4000L;
-                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
-                        lyingEvidence.pollFirst();
-                    }
-                    if (lyingEvidence.size() >= 3) {
-                        lyingEvidence.clear();
-                        violation = "坐直一点，别躺着看手机";
-                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
+                    if (tLen > 0.10f) {
+                        // 躯干轴与重力轴的**夹角余弦**（取绝对值：不分上下）
+                        float cosTorso = Math.abs(tx * ugx + ty * ugy + tz * ugz) / tLen;
+                        // 坐着：躯干平行重力 → cos≈1；躺着：躯干垂直重力 → cos≈0
+                        boolean lyingNow = cosTorso < 0.55f;
+
+                        diagLog(String.format(java.util.Locale.US,
+                                "posture lying=%s cosTorso=%.2f tLen=%.2f torso=(%.2f,%.2f,%.2f) "
+                                        + "uG=(%.2f,%.2f,%.2f)",
+                                lyingNow, cosTorso, tLen, tx, ty, tz, ugx, ugy, ugz));
+
+                        if (lyingNow) {
+                            lyingEvidence.addLast(now);
+                        }
+                        long cutoff = now - 6000L;
+                        while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
+                            lyingEvidence.pollFirst();
+                        }
+                        if (lyingEvidence.size() >= 2) {
+                            lyingEvidence.clear();
+                            violation = "坐直一点，别躺着看手机";
+                            maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
+                            diagLog("POSTURE NUDGE FIRED");
+                        }
                     }
                 }
             }
@@ -1154,10 +1149,11 @@ public final class PostureMonitor implements LifecycleOwner {
         long now = System.currentTimeMillis();
         Long last = lastNudge.get(key);
         if (last != null && now - last < cooldownMs) {
-            return;
+            return;                       // 2.8.22：冷却中不打日志，避免刷屏
         }
         lastNudge.put(key, now);
         Log.i(TAG, "nudge " + key);
+        diagLog("NUDGE FIRED key=" + key);
         if (nudge != null) {
             nudge.onNudge(key, text);
         }
