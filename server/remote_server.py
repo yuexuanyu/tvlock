@@ -387,6 +387,26 @@ def remote_allowed(sub):
     return bool(sub) and sub.get("state") in ("active", "grace")
 
 
+def remote_data_allowed(sub, account_id):
+    """
+    2.9.57：远程看数据 = **旧订阅有效 AND remote_data 功能已开通**。
+
+    <p>为什么两个都要：旧订阅管「是否在服务期内」，功能授权管「是否买了这个付费点」。
+    两者都满足才允许远程看/改/停。这样：
+      - 会员到期 → 停止（旧逻辑不变）
+      - 只买摄像头、没买远程数据 → 也不能远程看（新逻辑）
+
+    判定**只在服务端**做，客户端改本地数据无效（docs/56 架构红线）。
+    """
+    if not remote_allowed(sub):
+        return False
+    try:
+        st = STORE.feature_state(account_id, "remote_data")
+        return bool(st.get("enabled"))
+    except Exception:
+        return False
+
+
 def _fmt_date(ts):
     return time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "—"
 
@@ -2802,8 +2822,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             "phone": STORE.get_phone_status(acc),
             "subscription": {
                 "state": sub["state"] if sub else "none",
-                "allowed": remote_allowed(sub),
+                "allowed": remote_data_allowed(sub, acc),
                 "notice": sub_notice(sub) if sub else "还没有订阅",
+                # 2.9.57：区分「订阅到期」与「远程数据功能未开通」两种原因
+                "need": "" if remote_data_allowed(sub, acc)
+                        else ("remote_data" if remote_allowed(sub) else "subscription"),
             },
         })
 
@@ -2814,8 +2837,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(401, {"error": "login required"})
         acc = me["account_id"]
         sub = STORE.subscription(acc)
-        if not remote_allowed(sub):
-            return self._json(403, {"error": sub_notice(sub) if sub else "远程看护不可用"})
+        # 2.9.57：远程看数据需「订阅有效 + remote_data 已开通」
+        if not remote_data_allowed(sub, acc):
+            return self._json(403, {
+                "error": sub_notice(sub) if not remote_allowed(sub) else "远程数据功能未开通",
+                "need": "remote_data"})
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0 or n > 8192:
             return self._json(400, {"error": "bad length"})
@@ -2928,9 +2954,14 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         # 2.1.12：到期只停「远程命令」，本地管控/桌面/局域网手机页完全不受影响。
         # 注意：/api/v1/poll 一律继续 200 —— 状态上报、绑定码轮换、OTA 都不能掐。
         sub = STORE.subscription(me["account_id"])
-        if not remote_allowed(sub):
-            self.log_message("cmd blocked sub=%s account=%s", sub["state"] if sub else "none", me["account_id"])
-            return self._json(403, {"error": sub["notice"] if sub else "远程看护不可用"})
+        # 2.9.57：远程看数据需「订阅有效 + remote_data 已开通」
+        if not remote_data_allowed(sub, me["account_id"]):
+            self.log_message("cmd blocked sub=%s account=%s",
+                             sub["state"] if sub else "none", me["account_id"])
+            return self._json(403, {
+                "error": sub["notice"] if (sub and not remote_allowed(sub))
+                         else "远程数据功能未开通",
+                "need": "remote_data" if remote_allowed(sub) else ""})
         n = int(self.headers.get("Content-Length") or 0)
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}

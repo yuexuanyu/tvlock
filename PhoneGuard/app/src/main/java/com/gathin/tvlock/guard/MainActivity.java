@@ -75,6 +75,8 @@ public class MainActivity extends Activity {
     private LinearLayout loginBox;
     private LinearLayout deviceBox;
     private TextView deviceSummary;
+    /** 2.9.57：远程数据（会员功能）开通入口。 */
+    private Button remoteDataBtn;
     private TextView pinModeInfo;
     private static final String[] GRADES =
             {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级"};
@@ -588,6 +590,9 @@ public class MainActivity extends Activity {
         box().addView(deviceBox);
 
         box().addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
+        // 2.9.57：远程数据是会员功能，家长需要一个能看到状态、能开试用的入口
+        remoteDataBtn = Ui.ghost(this, "", v -> onRemoteDataTrial());
+        box().addView(remoteDataBtn);
 
         // ── 自检（2.3.2）：家长自己就能看出「为什么不提醒」 ──
         page = TabBar.TAB_DIAG;
@@ -1244,6 +1249,59 @@ public class MainActivity extends Activity {
     }
 
     /** 拉账号下的设备清单并重建卡片。 */
+    /**
+     * 2.9.57：远程数据（会员功能）—— 显示状态 + 一键开始 7 天试用。
+     * 判定在云端（FeatureGate），客户端只负责展示与发起。
+     */
+    private void onRemoteDataTrial() {
+        String r = FeatureGate.reason(FeatureGate.REMOTE_DATA);
+        if ("granted".equals(r) || "trial".equals(r)) {
+            Toast.makeText(this, FeatureGate.describe(this, FeatureGate.REMOTE_DATA),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!"not_started".equals(r)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("远程数据")
+                    .setMessage(FeatureGate.describe(this, FeatureGate.REMOTE_DATA)
+                            + "\n\n试用已结束，需要开通后才能继续远程查看。"
+                            + "请把账号或设备码发给售后开通。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("开启远程数据（免费试用 7 天）")
+                .setMessage("不开通也能在本机管控，只是\"不在家时看不到、也停不了\"。\n\n"
+                        + "试用期 7 天，到期后需要开通才能继续使用。"
+                        + "\n\n判定在服务器，换设备登录同样生效。")
+                .setPositiveButton("开始试用", (d, w) -> {
+                    Toast.makeText(this, "正在开通…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        final boolean ok = FeatureGate.startTrial(this, FeatureGate.REMOTE_DATA);
+                        runOnUiThread(() -> {
+                            Toast.makeText(this, ok ? "已开始 7 天试用" : "开通失败，请检查网络或先登录",
+                                    Toast.LENGTH_LONG).show();
+                            refreshDevices();
+                        });
+                    }, "trial").start();
+                })
+                .setNegativeButton("先不用", null)
+                .show();
+    }
+
+    /** 刷新远程数据按钮上的状态文案（配合云端结果）。 */
+    private void refreshRemoteDataBtn() {
+        if (remoteDataBtn == null) {
+            return;
+        }
+        String txt = "远程数据：" + FeatureGate.describe(this, FeatureGate.REMOTE_DATA);
+        if ("not_started".equals(FeatureGate.reason(FeatureGate.REMOTE_DATA))) {
+            txt = "远程数据 —— 点这里免费试用 7 天";
+        }
+        remoteDataBtn.setText(txt);
+    }
+
     private void refreshDevices() {
         if (!ConfigSync.loggedIn(this)) {
             if (deviceSummary != null) {
@@ -1280,11 +1338,22 @@ public class MainActivity extends Activity {
         org.json.JSONArray devs = r.optJSONArray("devices");
         int tvCount = devs == null ? 0 : devs.length();
 
+        // 2.9.57：区分「订阅到期」与「远程数据功能未开通」——
+        // 家长看到"续费"和"开通功能"是两件不同的事，不能混成一句话。
+        String need = sub == null ? "" : sub.optString("need", "");
+        String why;
+        if (paid) {
+            why = "";
+        } else if ("remote_data".equals(need)) {
+            why = "远程数据功能未开通（会员功能，可免费试用 7 天）";
+        } else {
+            why = "订阅未开通（" + (sub == null ? "" : sub.optString("notice", "")) + "）";
+        }
         deviceSummary.setText(paid
                 ? "账号下 " + tvCount + " 台电视 · 远程管控可用"
-                : "账号下 " + tvCount + " 台电视 · 远程管控未开通（"
-                + (sub == null ? "" : sub.optString("notice", "")) + "）");
+                : "账号下 " + tvCount + " 台电视 · " + why);
         deviceSummary.setTextColor(paid ? Ui.GOOD_TXT : Ui.BAD_TXT);
+        refreshRemoteDataBtn();      // 2.9.57：同步会员功能状态
 
         // 电视卡片
         for (int i = 0; i < tvCount; i++) {
