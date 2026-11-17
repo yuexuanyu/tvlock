@@ -33,6 +33,7 @@
     <!-- 2.2.5 游戏管控：先把游戏顶到后台，再杀掉它的进程。
          前台应用杀不动，所以顺序是「回桌面 → killBackgroundProcesses」。 -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
 
     <application
         android:allowBackup="false"

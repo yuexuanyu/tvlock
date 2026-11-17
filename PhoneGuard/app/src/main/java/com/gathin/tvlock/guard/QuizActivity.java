@@ -110,6 +110,7 @@ public class QuizActivity extends Activity {
         correct = 0;
 
         buildUi();
+        keepOnTop();
     }
 
     /**
@@ -129,6 +130,79 @@ public class QuizActivity extends Activity {
         } catch (Throwable t) {
             android.util.Log.w("QuizActivity", "旋转后重建布局失败", t);
         }
+    }
+
+    /**
+     * 2.9.3：抢回前台。
+     *
+     * <p>真机 bug「B 站缩成悬浮窗，不答题也能放大继续看」：
+     * 视频 App 被顶到后台后会进入画中画/小窗（日志里 lastNonFullscreenBounds 就是那个小窗），
+     * 小窗浮在答题页之上，用户点一下就能放大回去继续看 —— 答题页形同虚设。
+     *
+     * <p>对策：答题页活着期间，每秒检查一次自己是否仍是最前面的可见 Activity，
+     * 不是就用 {@link ActivityManager#moveTaskToFront} 把自己重新顶上来。
+     * 这比依赖 Android 的 FLAG_KEEP_SCREEN_ON 等窗口标志可靠 ——
+     * 小窗是系统层面的另一个 task，只有拿回 task 焦点才能盖住。
+     */
+    /**
+     * 2.9.3：一旦被切走（视频 App 进小窗/用户切回视频），立刻抢回来。
+     * 比 1 秒轮询更及时：onPause 就是"我不再是最前"的可靠信号。
+     */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (isFinishing()) {
+            return;                 // 正常结束（答完/放行）不要抢回
+        }
+        final android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am == null) {
+            return;
+        }
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            try {
+                am.moveTaskToFront(getTaskId(),
+                        android.app.ActivityManager.MOVE_TASK_WITH_HOME);
+                android.util.Log.i("QuizActivity", "被切走，已抢回前台");
+            } catch (Throwable ignored) {
+            }
+        }, 300L);
+    }
+
+    private void keepOnTop() {
+        final android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am == null) {
+            return;
+        }
+        final android.os.Handler h = new android.os.Handler(getMainLooper());
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                try {
+                    // 用 UsageStats 判断当前前台是不是我们自己（公开 API，可靠）。
+                    // 之前用 RecentTaskInfo.isVisible 是隐藏字段，编译不过。
+                    GameWatcher.Info fi = GameWatcher.foreground(QuizActivity.this);
+                    String fg = fi == null ? null : fi.pkg;
+                    boolean mine = fg != null && fg.startsWith(getPackageName());
+                    if (!mine) {
+                        // 自己不是前台：小窗/视频 App 又浮上来了，重新把答题页顶回最前
+                        am.moveTaskToFront(getTaskId(), 0);
+                        android.util.Log.i("QuizActivity",
+                                "答题页重新置顶（前台=" + fg + "，防小窗绕过）");
+                    }
+                } catch (Throwable t) {
+                    android.util.Log.w("QuizActivity", "置顶检查失败", t);
+                }
+                h.postDelayed(this, 1000L);
+            }
+        }, 1000L);
     }
 
     /** 2.9.2：构建/重建答题 UI。屏幕旋转时也要重新调用。 */
