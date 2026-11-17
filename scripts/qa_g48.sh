@@ -334,6 +334,16 @@ grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报�
 grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
 grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
 
+echo "── 2.9.0 无障碍顶题 ──"
+A=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizAccessibilityService.java
+M=PhoneGuard/app/src/main/AndroidManifest.xml
+[ -f "$A" ] && ok "无障碍服务类存在" || no "缺无障碍服务"
+grep -q "BIND_ACCESSIBILITY_SERVICE" $M && ok "无障碍服务已注册（权限绑定）" || no "未注册无障碍服务"
+grep -q "canRetrieveWindowContent=\"false\"" PhoneGuard/app/src/main/res/xml/quiz_accessibility_config.xml && ok "无障碍不读取界面内容（隐私）" || no "可能读取界面内容"
+grep -q "quiz_accessibility_config" $M && ok "无障碍配置文件已挂载" || no "缺无障碍配置"
+grep -q "QuizAccessibilityService.requestLaunch" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/GuardService.java && ok "答题/休息页优先走无障碍顶起" || no "未接入无障碍"
+grep -q "a11y_desc" PhoneGuard/app/src/main/res/values/strings.xml && ok "无障碍用途说明已写明（合规）" || no "缺无障碍说明"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

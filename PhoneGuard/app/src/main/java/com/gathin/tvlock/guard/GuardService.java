@@ -466,6 +466,12 @@ public class GuardService extends Service {
     private void notifyQuizFullScreen() {
         Intent i = new Intent(this, QuizActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // 2.9.0：优先用无障碍服务顶起——它不受后台启动限制，
+        // 也不依赖通知渠道重要性，是横屏全屏/游戏场景最稳的通道。
+        if (QuizAccessibilityService.requestLaunch(i)) {
+            Log.i("Guard", "已通过无障碍服务顶起答题页");
+            return;
+        }
         PendingIntent pi = PendingIntent.getActivity(this, 2, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         postFullScreen(NOTI_ID + 1, "该答题啦", "答对才能继续使用", pi);
@@ -548,10 +554,14 @@ public class GuardService extends Service {
     }
 
     private void notifyRest() {
-        // 2.4.8：休息页同样走 fullScreenIntent（后台直接 startActivity 会被拦）
         Intent i = new Intent(this, QuizActivity.class)
                 .putExtra("force_rest", true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // 2.9.0：休息页同样优先走无障碍服务
+        if (QuizAccessibilityService.requestLaunch(i)) {
+            Log.i("Guard", "已通过无障碍服务顶起休息页");
+            return;
+        }
         PendingIntent pi = PendingIntent.getActivity(this, 4, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         postFullScreen(NOTI_ID + 2, "该休息眼睛了",

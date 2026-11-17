@@ -621,6 +621,29 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "悬浮窗权限已允许", Toast.LENGTH_SHORT).show();
             }
         }));
+        // 2.9.0：无障碍服务授权入口。横屏全屏/游戏场景靠它稳定顶起答题页，
+        // 没有它就只能退回通知提醒（在 MIUI 上通知可能不弹全屏）。
+        box().addView(Ui.ghost(this, "无障碍权限（横屏弹题更稳）", v -> {
+            if (QuizAccessibilityService.isReady()) {
+                Toast.makeText(this, "无障碍服务已开启", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("开启无障碍服务")
+                    .setMessage("开启后，横屏看视频或玩游戏到点时，"
+                            + "答题页能稳定弹出（Android 10 起普通应用无法从后台打开页面）。\n\n"
+                            + "本服务只感知当前用哪个应用，不读取、不记录、不上传任何屏幕内容。"
+                            + "\n\n在接下来的系统设置页里找到「答题锁」并打开即可。")
+                    .setPositiveButton("去开启", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Throwable ignored) {
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        }));
 
         // ── 规则 ──
         page = TabBar.TAB_CONFIG;
