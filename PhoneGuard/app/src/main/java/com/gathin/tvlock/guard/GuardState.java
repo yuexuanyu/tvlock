@@ -138,6 +138,9 @@ public final class GuardState {
         if (!mediaPaused(ctx)) {
             return;
         }
+        // 2.9.38：记录调用来源，定位"答题页自己关掉"的真凶
+        diag(ctx, "resumeMedia 调用栈尾: " + android.util.Log.getStackTraceString(
+                new Throwable()).split("\\n")[2]);
         setMediaPaused(ctx, false);
         try {
             android.media.AudioManager am =

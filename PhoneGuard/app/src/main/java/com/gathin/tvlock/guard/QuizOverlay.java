@@ -64,17 +64,21 @@ public final class QuizOverlay {
     /** 2.3.2：上次 show() 失败的原因，供自检页显示。 */
     private static String lastError = "";
 
-    // ── 2.9.30：方向变化自动重建 ──────────────────────────────
-    // 悬浮窗不像 Activity 有 onConfigurationChanged，创建后屏幕旋转不会重建，
-    // 于是横屏创建的窗口转回竖屏时只显示一部分（用户实测"占半个屏幕"）。
-    // 这里显示期间每秒检查 getRotation()，变了就重建布局。
-    private static int shownRotation = -1;
-    /** 2.9.33：方向防抖。MIUI 横屏视频时 getRotation 在 0/3 间反复跳，
-     *  每秒重建会让答题页永远显示不稳定（用户实测"不弹窗"）。
-     *  必须连续 3 次（3 秒）读数一致才认为方向真的变了。 */
-    private static int pendingRotation = -1;
+    // ── 2.9.37：只按「布局形式」重建，不按原始 rotation 值 ─────────
+    // 历史教训链：
+    //   2.9.30 每秒查 getRotation 变了就重建 → 2.9.33 加 3 秒防抖
+    //   真机仍然「有时出有时不出」：MIUI 横屏视频里 getRotation 在 0/3 间
+    //   反复切换（有时持续 >3 秒），每次切换都把刚显示的答题页拆掉重建。
+    // 关键认知：**布局只有两种形式（横屏两栏 / 竖屏单栏）**，ROTATION_0 与
+    // ROTATION_180、ROTATION_90 与 ROTATION_270 的布局完全相同，不需要重建。
+    // 现在只在「横屏↔竖屏」这一档真正切换、且稳定 3 秒时才重建，
+    // 并限制最多重建 3 次，避免任何抖动导致无限拆建。
+    private static boolean shownLandscape = false;
+    private static boolean pendingLandscape = false;
     private static int pendingCount = 0;
+    private static int rebuildCount = 0;
     private static final int ROTATION_STABLE_TICKS = 3;
+    private static final int MAX_REBUILDS = 3;
     private static final Runnable rotationWatcher = new Runnable() {
         @Override
         public void run() {
@@ -82,24 +86,27 @@ public final class QuizOverlay {
                 return;                       // 已关闭，停止巡检
             }
             try {
-                int rot = currentRotation();
-                if (shownRotation >= 0 && rot != shownRotation) {
-                    // 方向不同：累计稳定计数，不立即重建
-                    if (rot == pendingRotation) {
+                if (rebuildCount >= MAX_REBUILDS) {
+                    return;                   // 已达上限，不再重建
+                }
+                boolean land = isLandscape(root.getContext());
+                if (land != shownLandscape) {
+                    if (land == pendingLandscape) {
                         pendingCount++;
                     } else {
-                        pendingRotation = rot;
+                        pendingLandscape = land;
                         pendingCount = 1;
                     }
                     if (pendingCount >= ROTATION_STABLE_TICKS) {
-                        logDiag("方向稳定变化 " + shownRotation + "→" + rot + "，重建答题页");
                         pendingCount = 0;
+                        rebuildCount++;
+                        logDiag("布局形式变化 " + (shownLandscape ? "横" : "竖")
+                                + "→" + (land ? "横" : "竖") + "，重建（第"
+                                + rebuildCount + "次）");
                         rebuildForRotation();
                     }
                 } else {
-                    // 方向与当前一致，清掉待定计数（抖动被忽略）
-                    pendingRotation = -1;
-                    pendingCount = 0;
+                    pendingCount = 0;         // 回到与当前一致，清掉待定
                 }
             } catch (Throwable ignored) {
             }
@@ -117,7 +124,15 @@ public final class QuizOverlay {
         }
     }
 
-    /** 方向变了：移除旧窗口，按新方向重建（答题进度 pool/idx/correct 是静态字段，不丢）。 */
+    /**
+     * 2.9.37：屏幕方向变化后按新方向重建布局。
+     *
+     * <p>关键：窗口尺寸**不再手动计算** winW/winH。之前按 max/min 算出绝对像素，
+     * 一旦 getRotation 抖动或系统合成坐标系与预期不同，就会把窗口写成错误方向
+     * 的尺寸，表现为"答题页刚弹出就被拆掉重建、或只显示一半"。
+     * 现在统一用 MATCH_PARENT + Gravity.FILL，让 WindowManager 按当前显示
+     * 方向自己铺满 —— 与首次 show() 的路径完全一致，各品牌 ROM 都适用。
+     */
     private static void rebuildForRotation() {
         Context app = root == null ? null : root.getContext();
         if (app == null) {
@@ -128,29 +143,26 @@ public final class QuizOverlay {
         } catch (Throwable ignored) {
         }
         root = null;
-        // 用缓存的 need 重建（show 时已设置），进度不变
-        android.graphics.Point rp = new android.graphics.Point();
-        wm.getDefaultDisplay().getRealSize(rp);
+        overlayConfirmed = false;
         boolean land = isLandscape(app);
-        int winW = land ? Math.max(rp.x, rp.y) : Math.min(rp.x, rp.y);
-        int winH = land ? Math.min(rp.x, rp.y) : Math.max(rp.x, rp.y);
         View box = land ? buildLandscapeUi(app) : buildPortraitUi(app);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                winW, winH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.gravity = Gravity.FILL;
         try {
             wm.addView(box, lp);
             root = box;
-            shownRotation = currentRotation();
-            pendingRotation = -1;
+            overlayConfirmed = true;
+            shownLandscape = land;
             pendingCount = 0;
             render(app);
-            logDiag("方向重建完成 " + winW + "x" + winH);
+            logDiag("布局重建完成（MATCH_PARENT, land=" + land + "）");
         } catch (Throwable t) {
             logDiag("方向重建失败 " + t.getClass().getSimpleName());
         }
@@ -241,6 +253,8 @@ public final class QuizOverlay {
 
     /** 2.9.32：addView 是否真的成功（取代不可靠的 root!=null 判断）。 */
     private static volatile boolean overlayConfirmed = false;
+    /** 2.9.39：finishOk 防重入。 */
+    private static volatile boolean finishing = false;
 
     /** 2.9.12：把 overlay 的每一步写进 CAM_DIAG.log，售后能直接看到卡在哪。 */
     private static void logDiag(String msg) {
@@ -327,6 +341,7 @@ public final class QuizOverlay {
             pool = QuestionBank.pick(Math.max(need * 2, 6));
             idx = 0;
             correct = 0;
+            finishing = false;          // 2.9.39：新会话复位防重入
 
             View box = isLandscape(app) ? buildLandscapeUi(app) : buildPortraitUi(app);
 
@@ -346,9 +361,9 @@ public final class QuizOverlay {
             root = box;
             render(app);
             // 2.9.30：启动方向监控，记录创建时的屏幕方向
-            shownRotation = currentRotation();
-            pendingRotation = -1;
+            shownLandscape = isLandscape(app);
             pendingCount = 0;
+            rebuildCount = 0;
             UI.removeCallbacks(rotationWatcher);
             UI.post(rotationWatcher);
             boolean visible = addWithFallback(box);
@@ -881,6 +896,14 @@ public final class QuizOverlay {
     }
 
     private static void finishOk(Context app) {
+        // 2.9.39：**防重入**。真机定位到 finishOk 被意外触发（调用栈证实），
+        // 原因是 correct 达到 need 后，方向重建/重绘会再次走 render() →
+        // 又判 correct>=need → 再次 finishOk 并关掉页面。
+        // 没人操作却"答题页自己消失"就是这条链。
+        if (finishing) {
+            return;
+        }
+        finishing = true;
         GuardState.addHistory(app, correct, need);
         GuardState.completeRound(app);
         GuardState.resumeMediaIfPaused(app);      // 2.9.8：答完后恢复播放
@@ -896,8 +919,10 @@ public final class QuizOverlay {
             return;
         }
         UI.removeCallbacks(rotationWatcher);   // 2.9.30：关闭时停掉方向监控
-        shownRotation = -1;
+        rebuildCount = 0;
         overlayConfirmed = false;              // 2.9.32：同步清确认标志
+        finishing = false;                     // 2.9.39：复位防重入
+        correct = 0;                           // 2.9.39：清进度，避免下次 show 前被旧值误判
         try {
             wm.removeView(root);
         } catch (Throwable ignored) {
