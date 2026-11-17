@@ -17,18 +17,34 @@ package com.gathin.tvlock.guard;
  */
 public final class MainActivityGate {
     private static volatile int active = 0;
+    /** 2.9.21：最后一次 onResume/onPause 的时刻，用于检测引用计数泄漏。 */
+    private static volatile long lastChangeAt = System.currentTimeMillis();
 
     private MainActivityGate() {
     }
 
     public static void onResume() {
         active++;
+        lastChangeAt = System.currentTimeMillis();
     }
 
     public static void onPause() {
         if (active > 0) {
             active--;
         }
+        lastChangeAt = System.currentTimeMillis();
+    }
+
+    /** 2.9.21：进程/Activity 被强杀时 onPause/onDestroy 可能不回调，导致 active 泄漏。
+     *  这里提供强制归零，供 GuardService 在发现"标志与实际不符"时调用。 */
+    public static void forceReset() {
+        active = 0;
+        internalHop = 0;
+        lastChangeAt = System.currentTimeMillis();
+    }
+
+    public static long lastChangeAt() {
+        return lastChangeAt;
     }
 
     /** 本 App 是否真有「家长/调试」Activity 在前台。 */

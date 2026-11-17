@@ -331,6 +331,21 @@ public class GuardService extends Service {
             boolean usageSaysMine = fgCheck != null
                     && fgCheck.pkg.startsWith(getPackageName());
             boolean activityReallyFront = MainActivityGate.isParentUiReallyVisible();
+            // active 是引用计数，MIUI 强杀/崩溃时 onPause 不回调会泄漏（永远 >0）。
+            // 如果计数超过 60 秒没有任何 onResume/onPause 变化，且 UsageStats
+            // 也说前台不是我们，就判定为泄漏，强制归零。
+            // 真机坑：MIUI 下 UsageStats 也说前台是 com.ts.guard（识前台=com.ts.guard），
+            // 所以不能拿 usageSaysMine 当"没泄漏"的证据。
+            // 只要 active>0 但 60 秒没有任何生命周期变化，就视为泄漏并归零 ——
+            // 真实家长在配置页静止 60 秒也不会有变化，但那种情况宁可恢复计时
+            // （顶多家长设置时弹一次题），也不能让计时永久停摆。
+            if (activityReallyFront
+                    && System.currentTimeMillis() - MainActivityGate.lastChangeAt() > 60_000L) {
+                MainActivityGate.forceReset();
+                activityReallyFront = false;
+                GuardState.setParentUiPaused(this, false);
+                Log.w("Guard", "MainActivityGate 引用计数泄漏（60s无变化），已强制归零恢复计时");
+            }
             if (!usageSaysMine || !activityReallyFront) {
                 GuardState.setParentUiPaused(this, false);   // 清掉陈旧标志
                 Log.w("Guard", "家长界面标志陈旧（usage="

@@ -334,9 +334,9 @@ public final class QuizOverlay {
                 dotsBox.addView(more);
             }
 
-            // 弹性留白：把题目压到视觉中心
+            // 弹性留白：把题目压到视觉中心（横屏时压缩，避免内容被挤出屏幕）
             box.addView(new View(app), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 0.85f));
 
             // ── 题目卡 ──
             LinearLayout qCard = new LinearLayout(app);
@@ -358,11 +358,11 @@ public final class QuizOverlay {
             box.addView(qCard, matchWrap());
 
             box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 18)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 18)));
 
             // ── 选项：2×2 网格，单手可及 ──
             opts = new Button[4];
-            int cellH = Ui.dp(app, land ? 56 : 92);
+            int cellH = Ui.dp(app, land ? 44 : 92);
             int gap = Ui.dp(app, 12);
             for (int row = 0; row < 2; row++) {
                 LinearLayout rowBox = new LinearLayout(app);
@@ -390,7 +390,7 @@ public final class QuizOverlay {
             }
 
             box.addView(new View(app), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 20)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 20)));
 
             // ── 反馈条：紧贴选项下方 ──
             // 为什么不在屏幕最底：孩子点完选项，视线正落在选项区（屏幕上半），
@@ -430,7 +430,7 @@ public final class QuizOverlay {
             box.addView(skipRow, slp);
 
             box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 1f));
 
             // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
             TextView bypass = new TextView(app);
