@@ -69,6 +69,12 @@ public final class QuizOverlay {
     // 于是横屏创建的窗口转回竖屏时只显示一部分（用户实测"占半个屏幕"）。
     // 这里显示期间每秒检查 getRotation()，变了就重建布局。
     private static int shownRotation = -1;
+    /** 2.9.33：方向防抖。MIUI 横屏视频时 getRotation 在 0/3 间反复跳，
+     *  每秒重建会让答题页永远显示不稳定（用户实测"不弹窗"）。
+     *  必须连续 3 次（3 秒）读数一致才认为方向真的变了。 */
+    private static int pendingRotation = -1;
+    private static int pendingCount = 0;
+    private static final int ROTATION_STABLE_TICKS = 3;
     private static final Runnable rotationWatcher = new Runnable() {
         @Override
         public void run() {
@@ -78,8 +84,22 @@ public final class QuizOverlay {
             try {
                 int rot = currentRotation();
                 if (shownRotation >= 0 && rot != shownRotation) {
-                    logDiag("方向变化 " + shownRotation + "→" + rot + "，重建答题页");
-                    rebuildForRotation();
+                    // 方向不同：累计稳定计数，不立即重建
+                    if (rot == pendingRotation) {
+                        pendingCount++;
+                    } else {
+                        pendingRotation = rot;
+                        pendingCount = 1;
+                    }
+                    if (pendingCount >= ROTATION_STABLE_TICKS) {
+                        logDiag("方向稳定变化 " + shownRotation + "→" + rot + "，重建答题页");
+                        pendingCount = 0;
+                        rebuildForRotation();
+                    }
+                } else {
+                    // 方向与当前一致，清掉待定计数（抖动被忽略）
+                    pendingRotation = -1;
+                    pendingCount = 0;
                 }
             } catch (Throwable ignored) {
             }
@@ -127,6 +147,8 @@ public final class QuizOverlay {
             wm.addView(box, lp);
             root = box;
             shownRotation = currentRotation();
+            pendingRotation = -1;
+            pendingCount = 0;
             render(app);
             logDiag("方向重建完成 " + winW + "x" + winH);
         } catch (Throwable t) {
@@ -325,6 +347,8 @@ public final class QuizOverlay {
             render(app);
             // 2.9.30：启动方向监控，记录创建时的屏幕方向
             shownRotation = currentRotation();
+            pendingRotation = -1;
+            pendingCount = 0;
             UI.removeCallbacks(rotationWatcher);
             UI.post(rotationWatcher);
             boolean visible = addWithFallback(box);
