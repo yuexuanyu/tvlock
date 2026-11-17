@@ -476,7 +476,10 @@ public class GuardService extends Service {
         // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
         // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
         if (restLeft == 0L && !RestOverlay.justReleased()) {
-            pauseMedia();                 // 2.9.7：休息到点也先暂停视频
+            // 2.9.15：休息页**不再暂停媒体**。
+            // 真机日志：答完 21:24:46 恢复播放(PLAYING)，21:24:47 休息页又发暂停键
+            // —— 因为答题和休息经常连着触发，用户期望的是"答完就继续看"。
+            // 休息页本身是全屏遮挡，孩子也看不了视频，不必再额外暂停音频轨道。
             boolean shown = RestOverlay.show(this);
             if (!shown || isLandscapeFullscreen()) {
                 // 2.4.6：与答题页同理，横屏全屏视频下浮层不可靠，改用通知+兜底
@@ -538,6 +541,11 @@ public class GuardService extends Service {
      * 这是刻意的：避免"刚答完就自动继续看"。
      */
     private void pauseMedia() {
+        // 2.9.15：已经暂停过就不再重复发暂停键（避免答完恢复后又被休息暂停）
+        if (GuardState.mediaPaused(this)) {
+            Log.i("Guard", "媒体已暂停，跳过重复暂停");
+            return;
+        }
         try {
             android.media.AudioManager am =
                     (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
