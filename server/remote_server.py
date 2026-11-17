@@ -1514,7 +1514,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/2.6.3"
+SERVER_VERSION = "tvlock-remote/2.7.1"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1669,6 +1669,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_consent()
         if p == "/api/v1/privacy":
             return self.api_privacy()
+        # 2.9.57：功能级授权（会员制）。判定只在云端，客户端不本地算。
+        if p == "/api/v1/feature":
+            return self.api_feature()
         # 2.2.5：题库管理页（家长/我们自己加题用）
         # 2.3.3：手机端崩溃日志查看。手机不在手上时，靠这条接口把栈取回来。
         if p == "/admin/phone-status":
