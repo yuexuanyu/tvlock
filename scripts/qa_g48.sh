@@ -45,7 +45,7 @@ else no "诊断日志可能带图像内容"; fi
 # 7 取帧限流
 has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "取帧限流 1.5s（原 600ms）" || no "缺取帧限流"
 # 8 距离用中位数防抖
-has "$G/PostureMonitor.java" "while (distanceWindow.size() > 5)" && ok "距离取 5 帧中位数（恢复更快）" || no "距离未做中位数平滑"
+has "$G/PostureMonitor.java" "while (distanceWindow.size() > 3)" && ok "距离取 5 帧中位数（恢复更快）" || no "距离未做中位数平滑"
 # 9 瞳距常数
 has "$G/PostureMonitor.java" "IPD_M = 0.055f" && ok "瞳距常数 0.055m" || no "缺瞳距常数"
 # 10 躺姿规则

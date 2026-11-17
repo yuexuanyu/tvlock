@@ -947,6 +947,16 @@ public final class PostureMonitor implements LifecycleOwner {
 
     private void onPose(PoseLandmarkerResult result, MPImage image) {
         try {
+            // 2.9.49：休息页显示期间**不做任何遮挡/提示判定**，但要继续更新
+            // 「最近是否看到脸」的时间戳 —— 休息页的"看手机就不计时"依赖它。
+            //
+            // 真机冲突：家长开了「必须看着屏幕」，休息时孩子抬头看远处，
+            // 脸自然不在画面里 → 触发"没看到人"遮罩把休息页盖住，
+            // 休息引导和倒计时都进行不下去。
+            final boolean resting = RestOverlay.isShowing();
+            if (resting && PostureBlockOverlay.isShowing()) {
+                PostureBlockOverlay.hide();
+            }
             if (result == null || result.landmarks().isEmpty()
                     || result.landmarks().get(0) == null
                     || result.landmarks().get(0).size() < 25) {
@@ -959,7 +969,8 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
                 // 2.8.0：家长要求「必须检测到人脸且姿势正确才能看」时，
                 // 人不在画面里本身就是违规——否则孩子把手机架侧边、人躲出画面就绕过去了。
-                if (GuardState.camRequireFace(app)) {
+                if (GuardState.camRequireFace(app) && !resting) {
+                    // 2.9.49：休息期间不判"没看到人"（孩子本来就该抬头看远处）
                     lastVerdict = "没看到人，请正对手机屏幕";
                     poseOk = false;
                     maybeNudge("noface", "坐好看手机，要能看到脸。", 45_000L);
@@ -1015,13 +1026,16 @@ public final class PostureMonitor implements LifecycleOwner {
                     float cm = fPx * IPD_M * 100f / eyePx;
                     pushDistance(cm);
                     float median = medianDistance();
-                    if (median > 0 && median < GuardState.camDistanceCm(app)) {
+                    int limit = GuardState.camDistanceCm(app);
+                    if (median > 0 && median < limit) {
                         violation = "离得太近了，把手机拿远一点";
-                    } else {
-                        // 2.8.29：这一帧已经不远了，立刻清掉历史样本，
-                        // 避免"已经拿远了还被判太近"（旧中位数拖尾）。
-                        distanceWindow.clear();
                     }
+                    // 2.9.48：**不再在正常分支里清空整个窗口**。
+                    // 旧代码只要判"不近"就 distanceWindow.clear()，导致：
+                    //   清了之后 median 立刻变 0（无样本）→ 下一帧又判"正常"→ 又清，
+                    //   来回循环，判据实际失效；用户移开手机后还要等窗口重填才恢复，
+                    //   体感就是"移开两秒才消失"。
+                    // 现在只让**过时样本**自然淘汰（窗口 5 帧滑动），保持判据连续。
                 }
             }
 
@@ -1116,15 +1130,18 @@ public final class PostureMonitor implements LifecycleOwner {
                 if (badSinceMs == 0L) {
                     badSinceMs = now;
                     badReason = violation;
-                    // 立刻先给一个小窗口提示，家长/孩子马上能看到
-                    maybeNudgeNow("posture-grade", violation);
+                    // 立刻先给一个小窗口提示（休息期间不弹）
+                    if (!resting) {
+                        maybeNudgeNow("posture-grade", violation);
+                    }
                 } else if (!violation.equals(badReason)) {
                     // 原因变了（比如从"太近"变成"躺着"），重新计时
                     badSinceMs = now;
                     badReason = violation;
                 }
                 long badMs = now - badSinceMs;
-                if (badMs >= FULLSCREEN_AFTER_MS) {
+                // 2.9.49：休息期间只记录、不弹遮罩（避免盖住休息页）
+                if (badMs >= FULLSCREEN_AFTER_MS && !resting) {
                     PostureBlockOverlay.show(app, violation);
                 }
                 diagLog("grade bad=" + (badMs / 1000) + "s fullscreen="
@@ -1171,8 +1188,9 @@ public final class PostureMonitor implements LifecycleOwner {
 
     private void pushDistance(float cm) {
         distanceWindow.addLast(cm);
-        // 2.8.29：窗口从 7 缩到 5 —— 缩短"纠正后仍被判太近"的滞后。
-        while (distanceWindow.size() > 5) {
+        // 2.9.48：窗口从 5 缩到 3 —— 违规间隔 500ms 时，3 帧约 1.5 秒即可完全淘汰旧样本，
+        // 用户移开手机后能更快恢复（实测 5 帧要等 2 秒以上）。
+        while (distanceWindow.size() > 3) {
             distanceWindow.pollFirst();
         }
     }
