@@ -901,15 +901,17 @@ class Store:
         with self.lock, self._conn() as c:
             try:
                 now = int(time.time())
-                # 2.1.12：首年含在装机价里 —— 新注册账号直接送一年，不是 free。
-                # 否则家长刚装完、绑定完却发现「远程看护未开通」，是最难解释的投诉。
+                # 2.9.55：**新账号只送 7 天试用**（原来是 365 天首年赠送）。
+                # 用户明确要求：新账号不送一年了，只送 7 天。
+                # 试用期满需开通；两个付费功能另有各自的 7 天试用（feature_grants）。
+                TRIAL_DAYS = 7
                 cur = c.execute(
                     "INSERT INTO accounts(username,salt,pwd,created,expires_at,plan,status) "
                     "VALUES(?,?,?,?,?,?,?)",
-                    (username, salt, pwd, now, now + 365 * SUB_DAY, "trial_year", "active"))
+                    (username, salt, pwd, now, now + TRIAL_DAYS * SUB_DAY, "trial", "active"))
                 uid = cur.lastrowid
                 c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
-                          "VALUES(?,?,?,?,?)", (uid, "first_year", 365, "首年含在装机价里", now))
+                          "VALUES(?,?,?,?,?)", (uid, "trial", TRIAL_DAYS, "新账号 7 天试用", now))
                 return uid
             except sqlite3.IntegrityError:
                 return None
