@@ -88,83 +88,94 @@ public final class QuizOverlay {
      * 是否限制在状态栏下方。不同 ROM 对这些组合的接受度不同。
      */
     private static boolean addWithFallback(View box) {
-        // [窗口腔标志, PixelFormat]
-        int[][] variants = {
-                // ① 原参数（2.9.9 验证过能挡住 PiP 小窗）+ 加 NOT_FOCUSABLE 让视频层不抢
+        // 2.9.13：**关键修正**——不能 addView 后立刻判可见性。
+        // 真机日志显示四组参数全部 visible=false，且每组间隔只有 10~15ms，
+        // 这说明窗口还没来得及走完 measure/layout/draw，isShown() 必然是 false。
+        // 现在改成：addView 后延迟 250ms 再判；不通过才换下一组。
+        final int[][] variants = {
                 {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                         PixelFormat.TRANSLUCENT},
-                // ② 不透明（有些 ROM 对半透明 overlay 有额外的合成限制）
                 {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                         PixelFormat.OPAQUE},
-                // ③ 去掉 NO_LIMITS（避免被判定超出屏幕范围而不绘制）
                 {WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                         PixelFormat.TRANSLUCENT},
-                // ④ 最保守
-                {WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                        PixelFormat.OPAQUE},
+                {WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE},
         };
-        for (int i = 0; i < variants.length; i++) {
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    variants[i][0], variants[i][1]);
-            lp.gravity = Gravity.TOP | Gravity.START;
+        tryVariant(box, variants, 0);
+        return true;         // 结果由异步回调决定；返回 true 表示"已受理"
+    }
+
+    /** 依次尝试第 idx 组参数；异步等 250ms 判可见性，不通过就试下一组。 */
+    private static void tryVariant(View box, int[][] variants, int idx) {
+        if (idx >= variants.length) {
+            logDiag("所有窗口参数组都不可见，放弃 overlay");
+            lastError = "悬浮窗被系统隐藏（MIUI 限制）";
+            return;
+        }
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                variants[idx][0], variants[idx][1]);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        if (idx > 0) {
             try {
-                if (i > 0) {
-                    // 换参数前先把上一组摘掉
-                    try {
-                        wm.removeViewImmediate(box);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                wm.addView(box, lp);
-            } catch (Throwable t) {
-                String n = t.getClass().getSimpleName();
-                lastError = n.contains("BadToken")
-                        ? "悬浮窗权限被系统回收（去设置里重新打开）"
-                        : "创建失败：" + n;
-                logDiag("overlay variant#" + i + " addView 异常 " + n);
-                continue;
-            }
-            // 自检：等一帧让布局走完，再判断是否真的画出来了
-            boolean ok = checkVisible(box);
-            logDiag("overlay variant#" + i + " visible=" + ok);
-            if (ok) {
-                return true;
+                wm.removeViewImmediate(box);
+            } catch (Throwable ignored) {
             }
         }
-        return false;
+        try {
+            wm.addView(box, lp);
+        } catch (Throwable t) {
+            String n = t.getClass().getSimpleName();
+            lastError = n.contains("BadToken")
+                    ? "悬浮窗权限被系统回收（去设置里重新打开）"
+                    : "创建失败：" + n;
+            logDiag("variant#" + idx + " addView 异常 " + n);
+            tryVariant(box, variants, idx + 1);
+            return;
+        }
+        // 等窗口真正画出来再判
+        box.postDelayed(() -> {
+            boolean ok = checkVisible(box);
+            logDiag("overlay variant#" + idx + " visible=" + ok
+                    + " shown=" + box.isShown() + " attached=" + box.isAttachedToWindow());
+            if (!ok) {
+                tryVariant(box, variants, idx + 1);
+            }
+        }, 250L);
     }
 
     /** 窗口是否真的在屏幕上可见（isShown + 全局可见矩形）。 */
     private static boolean checkVisible(View v) {
         try {
-            // 同步跑一次 measure/layout，避免"还没布局就判不可见"
-            v.measure(View.MeasureSpec.makeMeasureSpec(
-                            v.getResources().getDisplayMetrics().widthPixels,
-                            View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(
-                            v.getResources().getDisplayMetrics().heightPixels,
-                            View.MeasureSpec.EXACTLY));
-            v.layout(0, 0, v.getResources().getDisplayMetrics().widthPixels,
-                    v.getResources().getDisplayMetrics().heightPixels);
+            // 2.9.13：**不再手动 measure/layout**。
+            // 之前那两行会打断 WindowManager 自己的布局流程，
+            // 反而让 isShown()/getGlobalVisibleRect 返回错误的 false。
+            // 现在只做纯检测：窗口已 attach + isShown + 有实际可见区域。
+            if (!v.isAttachedToWindow()) {
+                return false;
+            }
             if (!v.isShown()) {
+                return false;
+            }
+            int w = v.getWidth();
+            int h = v.getHeight();
+            if (w <= 0 || h <= 0) {
                 return false;
             }
             android.graphics.Rect r = new android.graphics.Rect();
             if (!v.getGlobalVisibleRect(r)) {
                 return false;
             }
-            // 面积太小说明被裁掉了
             return r.width() > 100 && r.height() > 100;
         } catch (Throwable t) {
             return false;

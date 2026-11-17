@@ -104,6 +104,7 @@ public class GuardService extends Service {
         QuizSync.requestSync(this, false);
         catchUpAfterRestart();
         handler.post(ticker);
+        startTickerWatchdog();      // 2.9.14：独立看门狗，防 ticker 被 MIUI 冻结
         // 看门狗：国产 ROM（小米 MIUI 等）会杀后台服务，杀掉后计时就停了，孩子能一直刷抖音不弹题。
         // 用 AlarmManager 每 5 分钟把自己拉起来一次；系统杀进程时 onDestroy 不一定跑，
         // 所以这里只挂不撤（撤的动作放在家长「关闭答题锁」时）。
@@ -143,6 +144,50 @@ public class GuardService extends Service {
             am.cancel(pi);
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * 2.9.14：ticker 看门狗。
+     *
+     * <p>真机事故：GuardService 明明 isForeground=true 活着，但 ticker 停止调度
+     * （logcat 里状态日志 6 分钟没打、本轮剩=0s 却完全不弹题）。
+     * MIUI 会冻结 Handler 的回调队列，而 ticker 的"卡死自愈"依赖 ticker 自己跑，
+     * 它一旦被冻就永远醒不过来 —— 死锁。
+     *
+     * <p>这里用**另一个 Handler 线程**独立巡检：每 10 秒看一次 ticker 上次活动时间，
+     * 超过 30 秒没动就强制 removeCallbacks + 重新 post，把链条重新接上。
+     */
+    private final android.os.Handler watchdog =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final long WATCHDOG_MS = 10_000L;
+    private static final long TICKER_DEAD_MS = 30_000L;
+
+    private final Runnable watchdogTick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                long since = GuardState.now() - lastTickerWall;
+                if (since > TICKER_DEAD_MS) {
+                    Log.w("Guard", "ticker 已停 " + (since / 1000) + "s，看门狗重启");
+                    if (handler != null) {
+                        handler.removeCallbacks(ticker);
+                        // 重置基准，避免重启后被当成"冻结很久"而一次补记一大段
+                        lastTickAt = SystemClock.elapsedRealtime();
+                        lastWallMs = GuardState.now();
+                        lastTickerWall = GuardState.now();
+                        handler.post(ticker);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w("Guard", "watchdog failed", t);
+            }
+            watchdog.postDelayed(this, WATCHDOG_MS);
+        }
+    };
+
+    private void startTickerWatchdog() {
+        watchdog.removeCallbacks(watchdogTick);
+        watchdog.postDelayed(watchdogTick, WATCHDOG_MS);
     }
 
     private final Runnable ticker = new Runnable() {
