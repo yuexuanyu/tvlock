@@ -64,6 +64,76 @@ public final class QuizOverlay {
     /** 2.3.2：上次 show() 失败的原因，供自检页显示。 */
     private static String lastError = "";
 
+    // ── 2.9.30：方向变化自动重建 ──────────────────────────────
+    // 悬浮窗不像 Activity 有 onConfigurationChanged，创建后屏幕旋转不会重建，
+    // 于是横屏创建的窗口转回竖屏时只显示一部分（用户实测"占半个屏幕"）。
+    // 这里显示期间每秒检查 getRotation()，变了就重建布局。
+    private static int shownRotation = -1;
+    private static final Runnable rotationWatcher = new Runnable() {
+        @Override
+        public void run() {
+            if (root == null) {
+                return;                       // 已关闭，停止巡检
+            }
+            try {
+                int rot = currentRotation();
+                if (shownRotation >= 0 && rot != shownRotation) {
+                    logDiag("方向变化 " + shownRotation + "→" + rot + "，重建答题页");
+                    rebuildForRotation();
+                }
+            } catch (Throwable ignored) {
+            }
+            UI.postDelayed(this, 1000L);
+        }
+    };
+
+    /** 当前屏幕旋转（MIUI 下只有这个可信）。 */
+    private static int currentRotation() {
+        try {
+            android.view.Display d = wm == null ? null : wm.getDefaultDisplay();
+            return d == null ? -1 : d.getRotation();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 方向变了：移除旧窗口，按新方向重建（答题进度 pool/idx/correct 是静态字段，不丢）。 */
+    private static void rebuildForRotation() {
+        Context app = root == null ? null : root.getContext();
+        if (app == null) {
+            return;
+        }
+        try {
+            wm.removeViewImmediate(root);
+        } catch (Throwable ignored) {
+        }
+        root = null;
+        // 用缓存的 need 重建（show 时已设置），进度不变
+        android.graphics.Point rp = new android.graphics.Point();
+        wm.getDefaultDisplay().getRealSize(rp);
+        boolean land = isLandscape(app);
+        int winW = land ? Math.max(rp.x, rp.y) : Math.min(rp.x, rp.y);
+        int winH = land ? Math.min(rp.x, rp.y) : Math.max(rp.x, rp.y);
+        View box = land ? buildLandscapeUi(app) : buildPortraitUi(app);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                winW, winH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        try {
+            wm.addView(box, lp);
+            root = box;
+            shownRotation = currentRotation();
+            render(app);
+            logDiag("方向重建完成 " + winW + "x" + winH);
+        } catch (Throwable t) {
+            logDiag("方向重建失败 " + t.getClass().getSimpleName());
+        }
+    }
+
     /** 上一次弹页失败的原因（空=没有失败记录）。 */
     public static String lastError() {
         return lastError;
@@ -302,6 +372,10 @@ public final class QuizOverlay {
             lastError = "";
             root = box;
             render(app);
+            // 2.9.30：启动方向监控，记录创建时的屏幕方向
+            shownRotation = currentRotation();
+            UI.removeCallbacks(rotationWatcher);
+            UI.post(rotationWatcher);
             boolean visible = addWithFallback(box);
             if (!visible) {
                 // 全部参数组都不可见：把 box 收掉，交给上层走通知兜底
@@ -845,6 +919,8 @@ public final class QuizOverlay {
         if (root == null) {
             return;
         }
+        UI.removeCallbacks(rotationWatcher);   // 2.9.30：关闭时停掉方向监控
+        shownRotation = -1;
         try {
             wm.removeView(root);
         } catch (Throwable ignored) {
