@@ -259,6 +259,12 @@ public final class RestOverlay {
             return;
         }
         pinAsking = true;
+        // 2.9.34：**点家长放行的这一刻就抑制重建**。
+        // 真机日志：口令卡显示后 3 秒，GuardService 的 tick 看到 restLeft==0
+        // 又调 RestOverlay.show() 把休息页重建，盖住口令卡 —— 家长来不及输入。
+        // 旧逻辑只在"验证成功"时才设 releasedAtMs，太晚了。
+        // 现在弹口令卡前就设，覆盖整个输入过程；取消时会恢复休息页（见 onCancel）。
+        releasedAtMs = System.currentTimeMillis();
         // 2.6.7 真机关键发现：MIUI 上**同一个应用同时只能有一个
         // TYPE_APPLICATION_OVERLAY 窗口可见**。休息页占着那个窗口时，
         // 后弹的口令卡窗口 isVisible=false（日志：「口令卡 overlay 不可见」），
@@ -280,6 +286,9 @@ public final class RestOverlay {
         }, () -> {
             // 返回键取消：恢复休息页，继续倒计时
             pinAsking = false;
+            // 2.9.34：清掉"点放行时"设的抑制标记，否则 setVisible(true)→show()
+            // 会被 justReleased() 拦住而恢复不了休息页。
+            releasedAtMs = 0L;
             GuardState.diag(app, "rest口令取消: 恢复休息页");
             setVisible(true);
         });
@@ -299,6 +308,11 @@ public final class RestOverlay {
 
     /** 家长刚放行（10 秒内不再弹休息页，覆盖 QuizActivity 回到前台的时序）。 */
     public static boolean justReleased() {
+        // 2.9.34：家长正在输口令（pinAsking）期间无条件抑制重建，
+        // 否则 GuardService 的 tick 会把休息页重新弹出来盖掉口令卡。
+        if (pinAsking) {
+            return true;
+        }
         return System.currentTimeMillis() - releasedAtMs < 10_000L;
     }
 

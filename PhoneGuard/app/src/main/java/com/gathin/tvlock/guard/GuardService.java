@@ -881,7 +881,10 @@ public class GuardService extends Service {
      * 检查：超过 3 分钟没 tick 过，说明 handler 链断了，直接重建 ticker + 重发通知。
      * 这样即使进程活着但 handler 卡死，也能自己爬起来，孩子用的时候一直在管控。
      */
-    private static final long STALL_MS = 3L * 60_000L;
+    // 2.9.35：与独立看门狗 TICKER_DEAD_MS 统一为 30 秒。
+    // 旧值 3 分钟导致：闹钟每 30s 唤醒服务，但 ensureTickerAlive 要等满 3 分钟
+    // 才认定 ticker 死了，孩子白看 3 分钟不弹题。
+    private static final long STALL_MS = 30_000L;
     private long lastTickerWall;
 
     private void ensureTickerAlive() {
