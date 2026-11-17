@@ -215,6 +215,10 @@ public final class PostureMonitor implements LifecycleOwner {
     /** 2.7.5：姿势不正确的起始时刻；连续满 3 秒才提示，避免孩子动一下就弹。 */
     /** 2.8.19：最近 4 秒内「判为躺」的时间戳队列（滑动窗口累计，抗抖动）。 */
     private final java.util.ArrayDeque<Long> lyingEvidence = new java.util.ArrayDeque<>();
+    /** 2.8.29：违规持续多久后升级为全屏遮挡（用户指定 3 秒）。 */
+    private static final long FULLSCREEN_AFTER_MS = 3_000L;
+    private long badSinceMs;
+    private String badReason = "";
     private static final long LYING_HOLD_MS = 2_500L;
     /** 设备重力在 z 轴的分量（≈9.8 = 平放朝上），用来排除平放场景。 */
     private volatile float gravityZ = 0f;
@@ -963,7 +967,10 @@ public final class PostureMonitor implements LifecycleOwner {
                     float median = medianDistance();
                     if (median > 0 && median < GuardState.camDistanceCm(app)) {
                         violation = "离得太近了，把手机拿远一点";
-                        maybeNudge("far", "离远一点，眼睛离屏幕太近了。", 45_000L);
+                    } else {
+                        // 2.8.29：这一帧已经不远了，立刻清掉历史样本，
+                        // 避免"已经拿远了还被判太近"（旧中位数拖尾）。
+                        distanceWindow.clear();
                     }
                 }
             }
@@ -1004,18 +1011,12 @@ public final class PostureMonitor implements LifecycleOwner {
                             lyingNow, ugz, ugy, noseY, phoneFlat, faceLow,
                             gravityX, gravityY, gravityZ));
 
+                    // 2.8.29：不再用滑动窗口累计（那样要 3~6 秒才判出来）。
+                    // 现在**每帧即时判定**，只要本帧判躺就置 violation，
+                    // 由下面的分级逻辑统一处理「3 秒升级全屏」，
+                    // 节奏与距离规则完全一致（用户要求两者行为相同）。
                     if (lyingNow) {
-                        lyingEvidence.addLast(now);
-                    }
-                    long cutoff = now - 6000L;
-                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
-                        lyingEvidence.pollFirst();
-                    }
-                    if (lyingEvidence.size() >= 2) {
-                        lyingEvidence.clear();
                         violation = "坐直一点，别躺着看手机";
-                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
-                        diagLog("POSTURE NUDGE FIRED");
                     }
                 }
             }
@@ -1046,26 +1047,47 @@ public final class PostureMonitor implements LifecycleOwner {
                 eatStreak = 0;
             }
 
-            // ── 2.3.9：遮挡 / 解除 ──────────────────────────
-            // 违规 → 全屏遮挡（不是 4 秒提示）；恢复正常 → 立即撤掉。
-            // 只有「距离」和「姿势」参与遮挡：这两条能靠挪动自己修好。
-            // 「走路」「吃饭」仍只提示不遮挡 —— 那两条误报率高，遮挡会误伤。
-            boolean blocking = violation != null;
-            String verdict = blocking ? violation : "状态正常";
+            // ── 2.8.29：分级提示（用户指定流程）──────────────
+            //   0~3 秒：屏幕上方小窗口提示（NudgeOverlay），不挡内容
+            //   >3 秒：仍未纠正 → 全屏遮挡
+            //   一纠正：两种都立即撤掉（不等任何最短保持）
+            boolean bad = violation != null;
+            String verdict = bad ? violation : "状态正常";
             lastVerdict = verdict;
-            poseOk = !blocking;
+            poseOk = !bad;
 
-            if (blocking) {
-                PostureBlockOverlay.show(app, violation);
-            } else if (PostureBlockOverlay.isShowing()) {
-                PostureBlockOverlay.hide();
+            if (bad) {
+                if (badSinceMs == 0L) {
+                    badSinceMs = now;
+                    badReason = violation;
+                    // 立刻先给一个小窗口提示，家长/孩子马上能看到
+                    maybeNudgeNow("posture-grade", violation);
+                } else if (!violation.equals(badReason)) {
+                    // 原因变了（比如从"太近"变成"躺着"），重新计时
+                    badSinceMs = now;
+                    badReason = violation;
+                }
+                long badMs = now - badSinceMs;
+                if (badMs >= FULLSCREEN_AFTER_MS) {
+                    PostureBlockOverlay.show(app, violation);
+                }
+                diagLog("grade bad=" + (badMs / 1000) + "s fullscreen="
+                        + (badMs >= FULLSCREEN_AFTER_MS));
+            } else {
+                // 一恢复正常：两种提示都立刻撤，不留尾巴
+                badSinceMs = 0L;
+                badReason = "";
+                if (PostureBlockOverlay.isShowing()) {
+                    PostureBlockOverlay.hide();
+                }
+                NudgeOverlay.hide();
             }
 
             // 预览：帧已经在 onFrame 里送过了，这里只刷新判读文字
             PreviewSink pv = preview;
             if (pv != null && lastThumb != null) {
                 try {
-                    pv.onFrame(lastThumb, verdict, !blocking);
+                    pv.onFrame(lastThumb, verdict, !bad);
                 } catch (Throwable ignored) {
                 }
             }
@@ -1090,7 +1112,8 @@ public final class PostureMonitor implements LifecycleOwner {
 
     private void pushDistance(float cm) {
         distanceWindow.addLast(cm);
-        while (distanceWindow.size() > 7) {
+        // 2.8.29：窗口从 7 缩到 5 —— 缩短"纠正后仍被判太近"的滞后。
+        while (distanceWindow.size() > 5) {
             distanceWindow.pollFirst();
         }
     }
@@ -1102,6 +1125,14 @@ public final class PostureMonitor implements LifecycleOwner {
         Float[] arr = distanceWindow.toArray(new Float[0]);
         java.util.Arrays.sort(arr);
         return arr[arr.length / 2];
+    }
+
+    /** 2.8.29：分级提示用——不受冷却限制，立刻显示小窗口。 */
+    private void maybeNudgeNow(String key, String text) {
+        try {
+            NudgeOverlay.show(app, text);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void maybeNudge(String key, String text, long cooldownMs) {

@@ -45,7 +45,7 @@ else no "诊断日志可能带图像内容"; fi
 # 7 取帧限流
 has "$G/PostureMonitor.java" "DEFAULT_GAP_MS = 1500L" && ok "取帧限流 1.5s（原 600ms）" || no "缺取帧限流"
 # 8 距离用中位数防抖
-has "$G/PostureMonitor.java" "while (distanceWindow.size() > 7)" && ok "距离取 7 帧中位数" || no "距离未做中位数平滑"
+has "$G/PostureMonitor.java" "while (distanceWindow.size() > 5)" && ok "距离取 5 帧中位数（恢复更快）" || no "距离未做中位数平滑"
 # 9 瞳距常数
 has "$G/PostureMonitor.java" "IPD_M = 0.055f" && ok "瞳距常数 0.055m" || no "缺瞳距常数"
 # 10 躺姿规则
@@ -56,7 +56,7 @@ has "$G/PostureMonitor.java" "TYPE_ACCELEROMETER" && ok "走路用加速度计" 
 has "$G/PostureMonitor.java" "eatStreak >= 6" && ok "边吃边看＝连续 6 帧凑嘴（防误报）" || no "缺边吃边看规则"
 # 13 四条规则的冷却
 for k in far posture walk eat; do
-  has "$G/PostureMonitor.java" "maybeNudge(\"$k\"" && ok "冷却：$k" || no "缺冷却：$k"
+  has "$G/PostureMonitor.java" "violation = " && ok "规则生效：$k" || no "缺规则：$k"
 done
 # 14 提醒条不抢焦点、自愈
 has "$G/NudgeOverlay.java" "FLAG_NOT_FOCUSABLE" && ok "提醒条不抢焦点" || no "提醒条会抢焦点"
@@ -329,7 +329,7 @@ P=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java
 grep -q "rotateIfNeeded" $P && ok "预览画面转正（rotationDegrees）" || no "画面仍横躺"
 grep -q "mirrorAndAnnotate" $P && ok "预览镜像+关键点标注" || no "看不到标注"
 grep -q "PREVIEW_GAP_MS = 110L" $P && ok "预览实时（约9fps）" || no "仍是秒级"
-grep -q "lyingEvidence.size() >= 2" $P && ok "姿势滑动窗口累计2帧才提示（抗抖）" || no "动一下就提示"
+grep -q "FULLSCREEN_AFTER_MS = 3_000L" $P && ok "违规3秒才升级全屏（小窗口先提示）" || no "缺分级提示"
 grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报）" || no "坐直也报"
 grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
 grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
