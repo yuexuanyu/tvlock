@@ -135,7 +135,12 @@ public final class PostureMonitor implements LifecycleOwner {
      * 就是 2~3 秒的观感延迟。违规时加密到 500ms（约 2 次/秒），纠正几乎立刻生效。
      * 只在"当前有违规"时启用，平时仍是 1.5 秒，不额外耗电。
      */
-    private static final long ALERT_GAP_MS = 500L;
+    /**
+     * 2.9.50：违规期间取帧间隔 200ms（用户要求"更快一点"）。
+     * 之前 500ms 意味着移开后最多要等 500ms 才有下一帧判断，
+     * 加上 3 帧窗口就是 1.5 秒体感延迟。200ms + 2 帧窗口 ≈ 400ms 恢复。
+     */
+    private static final long ALERT_GAP_MS = 200L;
     /** 当前生效的取帧间隔。 */
     private long frameGapMs = DEFAULT_GAP_MS;
     /** 2.9.44：当前是否处于违规态（决定是否用 ALERT_GAP_MS）。 */
@@ -1190,7 +1195,7 @@ public final class PostureMonitor implements LifecycleOwner {
         distanceWindow.addLast(cm);
         // 2.9.48：窗口从 5 缩到 3 —— 违规间隔 500ms 时，3 帧约 1.5 秒即可完全淘汰旧样本，
         // 用户移开手机后能更快恢复（实测 5 帧要等 2 秒以上）。
-        while (distanceWindow.size() > 3) {
+        while (distanceWindow.size() > 2) {
             distanceWindow.pollFirst();
         }
     }
