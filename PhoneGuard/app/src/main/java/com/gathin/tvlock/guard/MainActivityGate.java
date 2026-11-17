@@ -47,9 +47,24 @@ public final class MainActivityGate {
         return lastChangeAt;
     }
 
-    /** 本 App 是否真有「家长/调试」Activity 在前台。 */
+    /**
+     * 2.9.35：本 App 是否真有「家长/调试」Activity 在前台。
+     *
+     * <p>**自愈式判断**：不依赖 GuardService 的 ticker 来清理泄漏。
+     * MIUI 下 onPause 常不回调，active 泄漏成 >0，若只等 ticker 里的 60s 兜底，
+     * 而 ticker 又被冻住，就会"永远认为家长在前台"→ 到点不弹题（真机实测）。
+     * 现在任何调用点读这个值时，只要发现 active>0 但超过 60 秒没有任何
+     * onResume/onPause 变化，就地归零并返回 false —— 自愈不依赖任何后台任务。
+     */
     public static boolean isParentUiReallyVisible() {
-        return active > 0;
+        if (active <= 0) {
+            return false;
+        }
+        if (System.currentTimeMillis() - lastChangeAt > 60_000L) {
+            forceReset();                 // 就地自愈，不依赖 ticker
+            return false;
+        }
+        return true;
     }
 
     /**
