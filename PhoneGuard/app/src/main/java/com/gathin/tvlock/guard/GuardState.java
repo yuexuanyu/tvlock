@@ -768,7 +768,20 @@ public final class GuardState {
     }
 
     public static void resetRest(Context ctx) {
-        prefs(ctx).edit().putLong(K_REST_MS, 0L).apply();
+        // 2.9.1：除了清零累计，还要通知 GuardService 重置 tick 基准。
+        // 真机 bug「家长放行后又卡死」：resetRest 清零了 K_REST_MS，但
+        // GuardService 的 lastTickAt 仍停在放行前，下一次 tick 的 delta 会把
+        // 放行前那段时间重新补记回去（addUsedMs），restLeftMs 立刻又归零
+        // → 又判定该休息 → 休息页被重建，看起来就是"卡死"。
+        prefs(ctx).edit()
+                .putLong(K_REST_MS, 0L)
+                .putLong("rest_reset_at", System.currentTimeMillis())
+                .apply();
+    }
+
+    /** 上次 resetRest 的时刻（0 = 从未放过行）。 */
+    public static long restResetAt(Context ctx) {
+        return prefs(ctx).getLong("rest_reset_at", 0L);
     }
 
     /** 临时放行一轮：只清本轮累计，不动今日统计，**也不清休息计时**（放行的是答题，不是眼睛）。 */

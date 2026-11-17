@@ -200,6 +200,12 @@ public class GuardService extends Service {
         // 2.4.1：服务被冻结过（Doze / MIUI 清理 / 游戏加速）时，tick 之间会空出几十秒到几十分钟。
         // 原来 Math.min(gap, TICK_MS*3) 一次最多补 15 秒，等于把中间那段观看全丢了。
         // 现在用使用情况事件的亮屏区间回算，拿不到事件才退回「按间隔补，封顶 15 分钟」。
+        // 2.9.1：家长刚放行时，把 tick 基准拉到现在，避免把放行前的时间补记回来
+        long resetAt = GuardState.restResetAt(this);
+        if (resetAt > 0 && resetAt > lastWallMs) {
+            lastTickAt = tickAt;
+            lastWallMs = resetAt;
+        }
         long gap = tickAt - lastTickAt;
         long delta;
         if (gap > TICK_MS * 3) {

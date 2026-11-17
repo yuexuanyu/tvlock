@@ -53,6 +53,13 @@ public final class RestOverlay {
     }
 
     public static boolean show(Context ctx) {
+        // 2.9.1：**抑制检查必须放在 show() 内部**，不能只放在 GuardService。
+        // 真机日志（18:49:44 rest shown → 18:49:45 口令卡 → 18:49:47 rest shown）
+        // 证明放行后 2 秒内休息页就被重建了 —— 因为 QuizActivity 也在调 show()，
+        // 绕过了 GuardService 里的抑制判断。现在所有调用源都被这一道闸拦住。
+        if (justReleased()) {
+            return true;
+        }
         if (root != null) {
             return true;
         }
@@ -167,9 +174,9 @@ public final class RestOverlay {
      */
     private static volatile long releasedAtMs = 0L;
 
-    /** 家长刚放行（5 秒内不应再弹休息页）。 */
+    /** 家长刚放行（10 秒内不再弹休息页，覆盖 QuizActivity 回到前台的时序）。 */
     public static boolean justReleased() {
-        return System.currentTimeMillis() - releasedAtMs < 5_000L;
+        return System.currentTimeMillis() - releasedAtMs < 10_000L;
     }
 
     /**
