@@ -1133,6 +1133,18 @@ public class MainActivity extends Activity {
         // 重置成 ignore，此时 addView 仍"成功"但窗口 isOnScreen=false，
         // 表现为「该弹题时什么都不弹」且家长查不出原因。这里在窗口就绪后提示。
         warnIfOverlayLost();
+        // 2.8.31：真机 bug「打开程序自己蹦出答题页，答完卡在『答题锁』几个字」。
+        // 原因：答题页弹出时 MainActivity 被推到后台 → onStop → revokeEntry()
+        // 铺了占位页；答完回到 MainActivity，界面停在占位页，而**没有重新拉口令卡**。
+        // 这里自愈：已撤销家长模式且界面又回到前台时，重新弹口令卡。
+        if (!entered && tabBar == null) {
+            final android.os.Handler rp = new android.os.Handler(getMainLooper());
+            rp.postDelayed(() -> {
+                if (!entered && !isFinishing() && !PinGate.isShowing()) {
+                    askPin();
+                }
+            }, 300L);
+        }
         // 2.3.3：有新版就在通知栏留一条（6 小时频控，同一版本只提醒一次）
         try {
             Updater.checkQuiet(this, "guard", BuildConfig.VERSION_CODE);

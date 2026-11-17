@@ -474,6 +474,19 @@ public class GuardService extends Service {
 
     /** 全屏意图通知：系统会直接把目标 Activity 推到前台（后台启动限制的唯一例外）。 */
     private void postFullScreen(int id, String title, String text, PendingIntent pi) {
+        // 2.8.31：横屏全屏视频**不弹题**的复发问题。
+        // 之前只靠 fullScreenIntent，但它在 MIUI 上依赖通知渠道重要性（可能被 ROM 降级）
+        // 和 USE_FULL_SCREEN_INTENT 授权，任一不满足就只出通知、不顶页面。
+        // 现在双通道：先直接 startActivity（后台限制在前台/刚切走时仍有效），
+        // 再发 fullScreenIntent 兜底。两条都试，任一成功就能弹出。
+        try {
+            Intent direct = new Intent(this, QuizActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(direct);
+            Log.i("Guard", "postFullScreen：已直接 startActivity 尝试");
+        } catch (Throwable t) {
+            Log.w("Guard", "postFullScreen：直接 startActivity 失败（预期，后台限制）", t);
+        }
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null || pi == null) {
             return;
