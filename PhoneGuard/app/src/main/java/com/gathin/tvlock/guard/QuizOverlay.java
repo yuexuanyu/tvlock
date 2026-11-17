@@ -276,182 +276,7 @@ public final class QuizOverlay {
             idx = 0;
             correct = 0;
 
-            android.graphics.Point rp = new android.graphics.Point();
-            wm.getDefaultDisplay().getRealSize(rp);
-            boolean land = rp.x > rp.y;
-            int padH = Ui.dp(app, land ? 24 : 22);
-
-            LinearLayout box = new LinearLayout(app);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackground(Ui.sky(app));
-            box.setGravity(Gravity.CENTER);
-            box.setPadding(padH, Ui.dp(app, land ? 12 : 24), padH, Ui.dp(app, land ? 10 : 18));
-            box.setLayoutParams(new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            // ── 顶部：品牌 + 剩余题数 ──
-            LinearLayout topRow = new LinearLayout(app);
-            topRow.setOrientation(LinearLayout.HORIZONTAL);
-            topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView brand = new TextView(app);
-            brand.setText("答题锁");
-            brand.setTextSize(12);
-            brand.setTypeface(Typeface.DEFAULT_BOLD);
-            brand.setTextColor(Ui.PRIMARY);
-            brand.setLetterSpacing(0.12f);
-            topRow.addView(brand, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            progressTxt = new TextView(app);
-            progressTxt.setTextSize(13);
-            progressTxt.setTextColor(Ui.SUB);
-            topRow.addView(progressTxt, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            box.addView(topRow, matchWrap());
-
-            // ── 进度点：答对一道填一格 ──
-            LinearLayout dotsBox = new LinearLayout(app);
-            dotsBox.setOrientation(LinearLayout.HORIZONTAL);
-            dotsBox.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams dotsLp = matchWrap();
-            dotsLp.topMargin = Ui.dp(app, 12);
-            box.addView(dotsBox, dotsLp);
-
-            int shown = Math.min(Math.max(need, 1), 8);
-            dots = new View[shown];
-            int dot = Ui.dp(app, 8);
-            for (int i = 0; i < shown; i++) {
-                View d = new View(app);
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dot, dot);
-                dlp.rightMargin = i == shown - 1 ? 0 : Ui.dp(app, 7);
-                d.setLayoutParams(dlp);
-                d.setBackground(Ui.round(Ui.CARD, 4, app));
-                dots[i] = d;
-                dotsBox.addView(d);
-            }
-            if (need > shown) {
-                TextView more = new TextView(app);
-                more.setText("+" + (need - shown));
-                more.setTextSize(11);
-                more.setTextColor(Ui.SUB);
-                more.setPadding(Ui.dp(app, 2), 0, 0, 0);
-                dotsBox.addView(more);
-            }
-
-            // 弹性留白：把题目压到视觉中心（横屏时压缩，避免内容被挤出屏幕）
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 0.85f));
-
-            // ── 题目卡 ──
-            LinearLayout qCard = new LinearLayout(app);
-            qCard.setOrientation(LinearLayout.VERTICAL);
-            qCard.setGravity(Gravity.CENTER);
-            qCard.setBackground(Ui.round(Ui.CARD, 22, app));
-            int qPad = Ui.dp(app, land ? 14 : 18);
-            qCard.setPadding(qPad, qPad, qPad, qPad);
-
-            questionTxt = new TextView(app);
-            questionTxt.setTextColor(Ui.INK);
-            questionTxt.setTextSize(land ? 18 : 30);
-            questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
-            questionTxt.setMaxLines(4);
-            questionTxt.setEllipsize(TextUtils.TruncateAt.END);
-            questionTxt.setGravity(Gravity.CENTER);
-            questionTxt.setLineSpacing(Ui.dp(app, 3), 1f);
-            qCard.addView(questionTxt, matchWrap());
-            box.addView(qCard, matchWrap());
-
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 18)));
-
-            // ── 选项：2×2 网格，单手可及 ──
-            opts = new Button[4];
-            int cellH = Ui.dp(app, land ? 44 : 92);
-            int gap = Ui.dp(app, 12);
-            for (int row = 0; row < 2; row++) {
-                LinearLayout rowBox = new LinearLayout(app);
-                rowBox.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rowLp = matchWrap();
-                if (row == 0) {
-                    rowLp.bottomMargin = gap;
-                }
-                for (int col = 0; col < 2; col++) {
-                    final int which = row * 2 + col;
-                    Button b = Ui.option(app, "", null);
-                    b.setTextSize(land ? 16 : 26);
-                    b.setTypeface(Typeface.DEFAULT_BOLD);
-                    b.setAllCaps(false);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1f);
-                    if (col == 1) {
-                        lp.leftMargin = gap;
-                    }
-                    b.setLayoutParams(lp);
-                    b.setOnClickListener(v -> onPick(app, which));
-                    opts[which] = b;
-                    rowBox.addView(b);
-                }
-                box.addView(rowBox, rowLp);
-            }
-
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 20)));
-
-            // ── 反馈条：紧贴选项下方 ──
-            // 为什么不在屏幕最底：孩子点完选项，视线正落在选项区（屏幕上半），
-            // 提示放最底等于没提示 —— 2.2.14 回归时实测到这一点。
-            // 默认是灰字说明，答错时变成红底白字「正确答案是 36」，颜色/位置双重强调。
-            hintTxt = new TextView(app);
-            hintTxt.setText("答对 " + need + " 道才能继续使用手机");
-            hintTxt.setTextColor(Ui.SUB);
-            hintTxt.setTextSize(14);
-            hintTxt.setGravity(Gravity.CENTER);
-            hintTxt.setPadding(Ui.dp(app, 14), Ui.dp(app, 12), Ui.dp(app, 14), Ui.dp(app, 12));
-            box.addView(hintTxt, matchWrap());
-
-            // 2.7.4：与电视端对齐——每道题给两个「逃生口」。
-            // 孩子确实不会 / 还没学到，不该被迫瞎猜。电视端 2.1.3 就有，手机端一直缺，
-            // 两端逻辑不一致（用户指出）。
-            // 刻意不进 opts[] 计分链：混进去会打乱 answer 下标，把判分改坏。
-            LinearLayout skipRow = new LinearLayout(app);
-            skipRow.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = Ui.dp(app, 10);
-            skipUnknown = skipBtn(app, "我不会", land);
-            skipNotLearned = skipBtn(app, "没学过", land);
-            LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            s1.rightMargin = Ui.dp(app, 6);
-            LinearLayout.LayoutParams s2 = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            s2.leftMargin = Ui.dp(app, 6);
-            skipUnknown.setLayoutParams(s1);
-            skipNotLearned.setLayoutParams(s2);
-            skipUnknown.setOnClickListener(v -> onSkip(app, "unknown"));
-            skipNotLearned.setOnClickListener(v -> onSkip(app, "notlearned"));
-            skipRow.addView(skipUnknown);
-            skipRow.addView(skipNotLearned);
-            box.addView(skipRow, slp);
-
-            box.addView(new View(app), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 1f));
-
-            // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
-            TextView bypass = new TextView(app);
-            bypass.setText("家长免答题");
-            bypass.setTextSize(14);
-            bypass.setTextColor(Ui.PRIMARY_DK);
-            bypass.setGravity(Gravity.CENTER);
-            bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 6));
-            bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
-                GuardState.releaseRound(app);
-                GuardState.resumeMediaIfPaused(app);   // 2.9.8：放行后恢复播放
-                hide();
-                GuardState.backToPreviousApp(app);
-                Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
-            }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
-            box.addView(bypass, matchWrap());
+            View box = isLandscape(app) ? buildLandscapeUi(app) : buildPortraitUi(app);
 
             // 2.9.12：**一次性解决「视频播放时弹不出题」**。
             //
@@ -495,6 +320,370 @@ public final class QuizOverlay {
             root = null;
             return false;
         }
+    }
+
+    /** 用 getRealSize 取当前真实方向（getRealMetrics 在旋转后会返回缓存的竖屏尺寸）。 */
+    private static boolean isLandscape(Context app) {
+        try {
+            if (wm != null) {
+                android.graphics.Point rp = new android.graphics.Point();
+                wm.getDefaultDisplay().getRealSize(rp);
+                return rp.x > rp.y;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * 2.9.24：横屏专用布局——左右两栏，与竖屏完全独立，互不干扰。
+     *
+     * <p>竖屏那套垂直单栏在横屏（高仅 1200px）下塞不下，题目/选项/逃生口
+     * 全挤在一起。横屏改成：左栏（题目卡 + 进度 + 反馈 + 逃生口）、
+     * 右栏（2×2 选项 + 家长放行），高度需求减半，各元素都用 dp 固定尺寸，
+     * 不依赖弹性留白，绝不互相挤压。
+     */
+    private static View buildLandscapeUi(final Context app) {
+        LinearLayout box = new LinearLayout(app);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setBackground(Ui.sky(app));
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(Ui.dp(app, 20), Ui.dp(app, 16), Ui.dp(app, 20), Ui.dp(app, 16));
+        box.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ══ 左栏：品牌 + 进度点 + 题目卡 + 反馈 + 逃生口 ══
+        LinearLayout left = new LinearLayout(app);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER);
+        left.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+
+        TextView brand = new TextView(app);
+        brand.setText("答题锁");
+        brand.setTextSize(13);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setTextColor(Ui.PRIMARY);
+        brand.setGravity(Gravity.CENTER);
+        left.addView(brand, matchWrap());
+
+        progressTxt = new TextView(app);
+        progressTxt.setTextSize(14);
+        progressTxt.setTextColor(Ui.SUB);
+        progressTxt.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams pg = matchWrap();
+        pg.topMargin = Ui.dp(app, 6);
+        left.addView(progressTxt, pg);
+
+        LinearLayout dotsBox = new LinearLayout(app);
+        dotsBox.setOrientation(LinearLayout.HORIZONTAL);
+        dotsBox.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dotsLp = matchWrap();
+        dotsLp.topMargin = Ui.dp(app, 10);
+        left.addView(dotsBox, dotsLp);
+        int shown = Math.min(Math.max(need, 1), 8);
+        dots = new View[shown];
+        int dot = Ui.dp(app, 9);
+        for (int i = 0; i < shown; i++) {
+            View d = new View(app);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dot, dot);
+            dlp.rightMargin = i == shown - 1 ? 0 : Ui.dp(app, 8);
+            d.setLayoutParams(dlp);
+            d.setBackground(Ui.round(Ui.CARD, 4, app));
+            dots[i] = d;
+            dotsBox.addView(d);
+        }
+
+        LinearLayout qCard = new LinearLayout(app);
+        qCard.setOrientation(LinearLayout.VERTICAL);
+        qCard.setGravity(Gravity.CENTER);
+        qCard.setBackground(Ui.round(Ui.CARD, 20, app));
+        qCard.setPadding(Ui.dp(app, 18), Ui.dp(app, 20), Ui.dp(app, 18), Ui.dp(app, 20));
+        LinearLayout.LayoutParams qc = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        qc.topMargin = Ui.dp(app, 14);
+        qc.bottomMargin = Ui.dp(app, 14);
+        questionTxt = new TextView(app);
+        questionTxt.setTextColor(Ui.INK);
+        questionTxt.setTextSize(22);
+        questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
+        questionTxt.setMaxLines(6);
+        questionTxt.setEllipsize(TextUtils.TruncateAt.END);
+        questionTxt.setGravity(Gravity.CENTER);
+        questionTxt.setLineSpacing(Ui.dp(app, 4), 1f);
+        qCard.addView(questionTxt, matchWrap());
+        left.addView(qCard, qc);
+
+        hintTxt = new TextView(app);
+        hintTxt.setText("答对 " + need + " 道才能继续使用手机");
+        hintTxt.setTextColor(Ui.SUB);
+        hintTxt.setTextSize(14);
+        hintTxt.setGravity(Gravity.CENTER);
+        left.addView(hintTxt, matchWrap());
+
+        LinearLayout skipRow = new LinearLayout(app);
+        skipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(app, 10);
+        skipUnknown = skipBtn(app, "我不会", true);
+        skipNotLearned = skipBtn(app, "没学过", true);
+        LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        s1.rightMargin = Ui.dp(app, 6);
+        LinearLayout.LayoutParams s2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        s2.leftMargin = Ui.dp(app, 6);
+        skipUnknown.setLayoutParams(s1);
+        skipNotLearned.setLayoutParams(s2);
+        skipUnknown.setOnClickListener(v -> onSkip(app, "unknown"));
+        skipNotLearned.setOnClickListener(v -> onSkip(app, "notlearned"));
+        skipRow.addView(skipUnknown);
+        skipRow.addView(skipNotLearned);
+        left.addView(skipRow, slp);
+        box.addView(left);
+
+        // 中间分隔
+        View divider = new View(app);
+        divider.setBackgroundColor(0xFFDCE5F2);
+        box.addView(divider, new LinearLayout.LayoutParams(Ui.dp(app, 1),
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // ══ 右栏：2×2 选项 + 家长放行 ══
+        LinearLayout right = new LinearLayout(app);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER);
+        right.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        right.setPadding(Ui.dp(app, 14), 0, Ui.dp(app, 6), 0);
+
+        opts = new Button[4];
+        int gap = Ui.dp(app, 12);
+        for (int row = 0; row < 2; row++) {
+            LinearLayout rowBox = new LinearLayout(app);
+            rowBox.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            if (row == 0) {
+                rowLp.bottomMargin = gap;
+            }
+            for (int col = 0; col < 2; col++) {
+                final int which = row * 2 + col;
+                Button b = Ui.option(app, "", null);
+                b.setTextSize(18);
+                b.setTypeface(Typeface.DEFAULT_BOLD);
+                b.setAllCaps(false);
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (col == 1) {
+                    bp.leftMargin = gap;
+                }
+                b.setLayoutParams(bp);
+                b.setOnClickListener(v -> onPick(app, which));
+                opts[which] = b;
+                rowBox.addView(b);
+            }
+            right.addView(rowBox, rowLp);
+        }
+
+        TextView bypass = new TextView(app);
+        bypass.setText("家长免答题");
+        bypass.setTextSize(13);
+        bypass.setTextColor(Ui.PRIMARY_DK);
+        bypass.setGravity(Gravity.CENTER);
+        bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 4));
+        bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
+            GuardState.releaseRound(app);
+            GuardState.resumeMediaIfPaused(app);
+            hide();
+            GuardState.backToPreviousApp(app);
+            Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
+        }, () -> { }));
+        right.addView(bypass, matchWrap());
+        box.addView(right);
+
+        return box;
+    }
+
+    /** 竖屏布局：垂直单栏（已验证，保持原样）。 */
+    private static View buildPortraitUi(final Context app) {
+                android.graphics.Point rp = new android.graphics.Point();
+                wm.getDefaultDisplay().getRealSize(rp);
+                boolean land = false;   // 竖屏布局固定
+                int padH = Ui.dp(app, land ? 24 : 22);
+
+                LinearLayout box = new LinearLayout(app);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackground(Ui.sky(app));
+                box.setGravity(Gravity.CENTER);
+                box.setPadding(padH, Ui.dp(app, land ? 12 : 24), padH, Ui.dp(app, land ? 10 : 18));
+                box.setLayoutParams(new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                // ── 顶部：品牌 + 剩余题数 ──
+                LinearLayout topRow = new LinearLayout(app);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView brand = new TextView(app);
+                brand.setText("答题锁");
+                brand.setTextSize(12);
+                brand.setTypeface(Typeface.DEFAULT_BOLD);
+                brand.setTextColor(Ui.PRIMARY);
+                brand.setLetterSpacing(0.12f);
+                topRow.addView(brand, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                progressTxt = new TextView(app);
+                progressTxt.setTextSize(13);
+                progressTxt.setTextColor(Ui.SUB);
+                topRow.addView(progressTxt, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                box.addView(topRow, matchWrap());
+
+                // ── 进度点：答对一道填一格 ──
+                LinearLayout dotsBox = new LinearLayout(app);
+                dotsBox.setOrientation(LinearLayout.HORIZONTAL);
+                dotsBox.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams dotsLp = matchWrap();
+                dotsLp.topMargin = Ui.dp(app, 12);
+                box.addView(dotsBox, dotsLp);
+
+                int shown = Math.min(Math.max(need, 1), 8);
+                dots = new View[shown];
+                int dot = Ui.dp(app, 8);
+                for (int i = 0; i < shown; i++) {
+                    View d = new View(app);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dot, dot);
+                    dlp.rightMargin = i == shown - 1 ? 0 : Ui.dp(app, 7);
+                    d.setLayoutParams(dlp);
+                    d.setBackground(Ui.round(Ui.CARD, 4, app));
+                    dots[i] = d;
+                    dotsBox.addView(d);
+                }
+                if (need > shown) {
+                    TextView more = new TextView(app);
+                    more.setText("+" + (need - shown));
+                    more.setTextSize(11);
+                    more.setTextColor(Ui.SUB);
+                    more.setPadding(Ui.dp(app, 2), 0, 0, 0);
+                    dotsBox.addView(more);
+                }
+
+                // 弹性留白：把题目压到视觉中心（横屏时压缩，避免内容被挤出屏幕）
+                box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 0.85f));
+
+                // ── 题目卡 ──
+                LinearLayout qCard = new LinearLayout(app);
+                qCard.setOrientation(LinearLayout.VERTICAL);
+                qCard.setGravity(Gravity.CENTER);
+                qCard.setBackground(Ui.round(Ui.CARD, 22, app));
+                int qPad = Ui.dp(app, land ? 14 : 18);
+                qCard.setPadding(qPad, qPad, qPad, qPad);
+
+                questionTxt = new TextView(app);
+                questionTxt.setTextColor(Ui.INK);
+                questionTxt.setTextSize(land ? 18 : 30);
+                questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
+                questionTxt.setMaxLines(4);
+                questionTxt.setEllipsize(TextUtils.TruncateAt.END);
+                questionTxt.setGravity(Gravity.CENTER);
+                questionTxt.setLineSpacing(Ui.dp(app, 3), 1f);
+                qCard.addView(questionTxt, matchWrap());
+                box.addView(qCard, matchWrap());
+
+                box.addView(new View(app), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 18)));
+
+                // ── 选项：2×2 网格，单手可及 ──
+                opts = new Button[4];
+                int cellH = Ui.dp(app, land ? 44 : 92);
+                int gap = Ui.dp(app, 12);
+                for (int row = 0; row < 2; row++) {
+                    LinearLayout rowBox = new LinearLayout(app);
+                    rowBox.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams rowLp = matchWrap();
+                    if (row == 0) {
+                        rowLp.bottomMargin = gap;
+                    }
+                    for (int col = 0; col < 2; col++) {
+                        final int which = row * 2 + col;
+                        Button b = Ui.option(app, "", null);
+                        b.setTextSize(land ? 16 : 26);
+                        b.setTypeface(Typeface.DEFAULT_BOLD);
+                        b.setAllCaps(false);
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1f);
+                        if (col == 1) {
+                            lp.leftMargin = gap;
+                        }
+                        b.setLayoutParams(lp);
+                        b.setOnClickListener(v -> onPick(app, which));
+                        opts[which] = b;
+                        rowBox.addView(b);
+                    }
+                    box.addView(rowBox, rowLp);
+                }
+
+                box.addView(new View(app), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, land ? 8 : 20)));
+
+                // ── 反馈条：紧贴选项下方 ──
+                // 为什么不在屏幕最底：孩子点完选项，视线正落在选项区（屏幕上半），
+                // 提示放最底等于没提示 —— 2.2.14 回归时实测到这一点。
+                // 默认是灰字说明，答错时变成红底白字「正确答案是 36」，颜色/位置双重强调。
+                hintTxt = new TextView(app);
+                hintTxt.setText("答对 " + need + " 道才能继续使用手机");
+                hintTxt.setTextColor(Ui.SUB);
+                hintTxt.setTextSize(14);
+                hintTxt.setGravity(Gravity.CENTER);
+                hintTxt.setPadding(Ui.dp(app, 14), Ui.dp(app, 12), Ui.dp(app, 14), Ui.dp(app, 12));
+                box.addView(hintTxt, matchWrap());
+
+                // 2.7.4：与电视端对齐——每道题给两个「逃生口」。
+                // 孩子确实不会 / 还没学到，不该被迫瞎猜。电视端 2.1.3 就有，手机端一直缺，
+                // 两端逻辑不一致（用户指出）。
+                // 刻意不进 opts[] 计分链：混进去会打乱 answer 下标，把判分改坏。
+                LinearLayout skipRow = new LinearLayout(app);
+                skipRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                slp.topMargin = Ui.dp(app, 10);
+                skipUnknown = skipBtn(app, "我不会", land);
+                skipNotLearned = skipBtn(app, "没学过", land);
+                LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                s1.rightMargin = Ui.dp(app, 6);
+                LinearLayout.LayoutParams s2 = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                s2.leftMargin = Ui.dp(app, 6);
+                skipUnknown.setLayoutParams(s1);
+                skipNotLearned.setLayoutParams(s2);
+                skipUnknown.setOnClickListener(v -> onSkip(app, "unknown"));
+                skipNotLearned.setOnClickListener(v -> onSkip(app, "notlearned"));
+                skipRow.addView(skipUnknown);
+                skipRow.addView(skipNotLearned);
+                box.addView(skipRow, slp);
+
+                box.addView(new View(app), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, land ? 0.15f : 1f));
+
+                // 家长免答题：降级为文字链接，开 PIN 门，过则直接放行本轮
+                TextView bypass = new TextView(app);
+                bypass.setText("家长免答题");
+                bypass.setTextSize(14);
+                bypass.setTextColor(Ui.PRIMARY_DK);
+                bypass.setGravity(Gravity.CENTER);
+                bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 6));
+                bypass.setOnClickListener(v -> PinGate.verify(app, () -> {
+                    GuardState.releaseRound(app);
+                    GuardState.resumeMediaIfPaused(app);   // 2.9.8：放行后恢复播放
+                    hide();
+                    GuardState.backToPreviousApp(app);
+                    Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
+                }, () -> { /* 返回键：关掉口令卡，回到答题页 */ }));
+                box.addView(bypass, matchWrap());
+        return box;
     }
 
     private static void render(Context app) {
