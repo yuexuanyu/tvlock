@@ -130,4 +130,50 @@ public class QuizAccessibilityService extends AccessibilityService {
             return false;
         }
     }
+
+    /**
+     * 2.9.27：**把当前前台应用踢到后台（按 HOME）**。
+     *
+     * <p>这是解决「横屏全屏视频弹不出题」的根本手段，不再跟悬浮窗层级死磕：
+     * 到点时先用无障碍执行系统级 HOME（GLOBAL_ACTION_HOME 是系统 API，
+     * 不受后台启动限制、不受通知渠道降级影响），视频 App 被切到后台、画面停住；
+     * 然后再启动答题页，此时没有全屏 Surface 抢焦点，答题页能稳定显示。
+     *
+     * <p>只有真在违规（到点需答题/休息）时才调用，平时不碰用户当前应用。
+     */
+    public static boolean goHome() {
+        QuizAccessibilityService s = INSTANCE;
+        if (s == null) {
+            Log.w(TAG, "goHome：无障碍服务未连接");
+            return false;
+        }
+        return s.doGoHome();
+    }
+
+    private boolean doGoHome() {
+        try {
+            boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+            Log.i(TAG, "无障碍执行 HOME=" + ok + "（把视频切后台）");
+            return ok;
+        } catch (Throwable t) {
+            Log.w(TAG, "无障碍 HOME 失败", t);
+            return false;
+        }
+    }
+
+    /**
+     * 2.9.27：一步到位——先 HOME 把视频踢后台，再启动答题页。
+     * 延迟 300ms 让 HOME 动画走完，避免答题页被系统一起划走。
+     */
+    public static boolean interruptAndLaunch(final Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        boolean homed = goHome();
+        final Intent target = intent;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            requestLaunch(target);
+        }, homed ? 400L : 0L);
+        return homed;
+    }
 }

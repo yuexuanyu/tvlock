@@ -123,9 +123,18 @@ public final class QuizOverlay {
         // 2.9.23：窗口尺寸按**当前屏幕方向**取，不用缓存的竖屏尺寸。
         // 真机事故：横屏时 frame=[Rect(0,140-1200,2670)] —— 窗口还是竖屏的
         // 1200×2670，画在横屏 2670×1200 上，只露出左上角，内容看不全。
+        // 2.9.25：MIUI 的 getRealSize/wm size 永远返回竖屏 1200x2670，
+        // 即使当前是横屏显示（系统做旋转合成）。所以横屏时必须**手动交换宽高**：
+        // 用 max×min 作为窗口尺寸，才能铺满整个横屏。
         android.graphics.Point real = new android.graphics.Point();
         wm.getDefaultDisplay().getRealSize(real);
         int winW = real.x, winH = real.y;
+        android.content.Context winCtx = box.getContext();
+        if (isLandscape(winCtx)) {
+            winW = Math.max(real.x, real.y);
+            winH = Math.min(real.x, real.y);
+        }
+        logDiag("窗口尺寸 " + winW + "x" + winH + " landscape=" + isLandscape(winCtx));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 winW, winH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -322,13 +331,29 @@ public final class QuizOverlay {
         }
     }
 
-    /** 用 getRealSize 取当前真实方向（getRealMetrics 在旋转后会返回缓存的竖屏尺寸）。 */
+    /**
+     * 2.9.25：判断当前是否横屏。
+     *
+     * <p>真机坑：MIUI 的 getRealSize/getRealMetrics/wm size **永远返回竖屏 1200x2670**
+     * （系统做旋转合成），所以不能用 Display 宽高判断方向 —— 那样永远是竖屏，
+     * 窗口就一直 1200x2670，横屏时只占左边一半。
+     * 现在用 Configuration.orientation（系统的方向配置，跟随真实旋转）。
+     */
     private static boolean isLandscape(Context app) {
         try {
-            if (wm != null) {
-                android.graphics.Point rp = new android.graphics.Point();
-                wm.getDefaultDisplay().getRealSize(rp);
-                return rp.x > rp.y;
+            int o = app.getResources().getConfiguration().orientation;
+            if (o == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+                return true;
+            }
+            if (o == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
+                return false;
+            }
+            // 未定义时退回 Display 旋转
+            android.view.Display d = wm == null ? null : wm.getDefaultDisplay();
+            if (d != null) {
+                int rot = d.getRotation();
+                return rot == android.view.Surface.ROTATION_90
+                        || rot == android.view.Surface.ROTATION_270;
             }
         } catch (Throwable ignored) {
         }

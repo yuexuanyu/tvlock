@@ -149,6 +149,24 @@ public final class PostureMonitor implements LifecycleOwner {
     }
 
     /**
+     * 2.9.28：供休息页判断「孩子是否还在盯着手机」。
+     * 只有摄像头真的检测到脸时才更新 lastFaceSeenAtMs；没检测到/没开摄像头
+     * 都会让这个时间戳变旧。休息页据此决定要不要暂停倒计时。
+     */
+    private static volatile long lastFaceSeenAtMs = 0L;
+
+    /** 最近一次在前置摄像头里看到脸的时刻（墙钟毫秒）。 */
+    public static long lastFaceSeenAtMs() {
+        return lastFaceSeenAtMs;
+    }
+
+    /** 最近 N 毫秒内是否看到过脸。 */
+    public static boolean faceSeenRecently(long windowMs) {
+        return lastFaceSeenAtMs > 0L
+                && System.currentTimeMillis() - lastFaceSeenAtMs < windowMs;
+    }
+
+    /**
      * 给预览页的诊断串：说清「黑屏」到底是哪一步没走通。
      * 返回值直接显示在预览页，不再让家长对着一片黑猜。
      */
@@ -953,6 +971,10 @@ public final class PostureMonitor implements LifecycleOwner {
             NormalizedLandmark e2 = lm.get(RIGHT_EYE);
             boolean faceVisible = visible(e1) && visible(e2)
                     && faceHeightRatio(lm) > 0.08f;
+            // 2.9.28：记录"看到脸"的时刻，休息页据此判断孩子是否还在盯着手机
+            if (faceVisible) {
+                lastFaceSeenAtMs = System.currentTimeMillis();
+            }
             if (!faceVisible) {
                 distanceWindow.clear();
             }

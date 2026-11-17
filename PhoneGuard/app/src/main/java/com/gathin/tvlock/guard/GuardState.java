@@ -715,8 +715,13 @@ public final class GuardState {
     }
 
     public static boolean paused(Context ctx) {
-        // 2.6.2：家长/调试界面在前台时同样暂停计时（不累计、不弹题）
-        return parentUiPaused(ctx) || pausedUntil(ctx) > now();
+        // 2.9.26：**不再用 parentUiPaused 布尔标志**，改用 MainActivityGate 引用计数。
+        // 真机反复事故：MIUI 下 MainActivity.onPause 不回调 → parentUiPaused 卡 true
+        // → 计时永久停摆、再也不弹题。引用计数的好处：进程被杀/崩溃时静态量自然归零，
+        // 不会留下"永远不计时"的死状态；且 GuardService 里还有 60s 泄漏兜底。
+        // 保留 parentUiPaused(ctx) 仅在它超时未过期时才算（双重保险）。
+        return (parentUiPaused(ctx) && MainActivityGate.isParentUiReallyVisible())
+                || pausedUntil(ctx) > now();
     }
 
     public static int pausedLeftMinutes(Context ctx) {

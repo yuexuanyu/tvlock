@@ -503,6 +503,18 @@ public class GuardService extends Service {
                 // 两层同时上：overlay 负责"挡住"，Activity 负责"能答题"，
                 // 任一被 ROM 限制住，另一层仍在。
                 pauseMedia();                 // 2.9.7：先把视频暂停，再弹题
+                // 2.9.27：**横屏全屏场景先用无障碍按 HOME 把视频踢到后台**。
+                // 这是根治"全屏视频盖住答题页/缩成小窗绕过"的办法——不再跟
+                // 悬浮窗层级死磕，直接让视频离开前台。HOME 是系统级无障碍动作，
+                // 不受后台启动限制/通知降级影响。之后再弹题，就没有全屏 Surface 抢焦点。
+                if (fullscreen || inGameNow) {
+                    boolean homed = QuizAccessibilityService.goHome();
+                    Log.i("Guard", "全屏场景 HOME 切后台=" + homed);
+                    try {
+                        Thread.sleep(350L);   // 等 HOME 动画走完，避免答题页被一起划走
+                    } catch (InterruptedException ignored) {
+                    }
+                }
                 boolean canOverlay = Settings.canDrawOverlays(this);
                 boolean overlayOk = false;
                 if (canOverlay) {
@@ -524,6 +536,17 @@ public class GuardService extends Service {
         // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
         // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
         if (restLeft == 0L && !RestOverlay.justReleased()) {
+            // 2.9.27：休息到点同样先用无障碍把全屏视频踢后台，再弹休息页
+            if (isLandscapeFullscreen()) {
+                boolean homed = QuizAccessibilityService.goHome();
+                Log.i("Guard", "休息-全屏场景 HOME 切后台=" + homed);
+                if (homed) {
+                    try {
+                        Thread.sleep(350L);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            }
             // 2.9.15：休息页**不再暂停媒体**。
             // 真机日志：答完 21:24:46 恢复播放(PLAYING)，21:24:47 休息页又发暂停键
             // —— 因为答题和休息经常连着触发，用户期望的是"答完就继续看"。

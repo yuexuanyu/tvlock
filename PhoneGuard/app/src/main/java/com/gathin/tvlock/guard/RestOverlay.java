@@ -36,6 +36,11 @@ public final class RestOverlay {
     private static int guidePhase;
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static long endAt;
+    /** 2.9.28：累计"真正看了远处"的毫秒数。看着手机时不累加。 */
+    private static long restedMs;
+    /** 2.9.28：本次休息总时长（毫秒）。 */
+    private static long totalRestMs;
+    private static long lastTickAt;
     private static Context cachedApp;
     private static final Runnable ticker = new Runnable() {
         @Override
@@ -43,7 +48,22 @@ public final class RestOverlay {
             if (root == null) {
                 return;
             }
-            long left = endAt - GuardState.now();
+            long now = GuardState.now();
+            long dt = lastTickAt == 0L ? 1000L : Math.min(2000L, now - lastTickAt);
+            lastTickAt = now;
+
+            // 2.9.28：只有摄像头开着且最近 2 秒没看到脸，才算"真的在休息"。
+            // 若还在盯着手机（脸在画面里），倒计时冻结并提示看远处。
+            boolean watchingPhone = GuardState.camOn(appOrNull())
+                    && PostureMonitor.faceSeenRecently(2000L);
+            if (watchingPhone) {
+                if (guideView != null) {
+                    guideView.setText("还在看手机哦，抬起头看向远处，才开始计时");
+                }
+            } else {
+                restedMs += dt;
+            }
+            long left = totalRestMs - restedMs;
             if (left <= 0) {
                 finish();
                 return;
@@ -51,10 +71,16 @@ public final class RestOverlay {
             int m = (int) (left / 60000);
             int s = (int) ((left % 60000) / 1000);
             countdown.setText(String.format(java.util.Locale.US, "%d:%02d", m, s));
-            updateGuide();
+            if (!watchingPhone) {
+                updateGuide();
+            }
             UI.postDelayed(this, 1000);
         }
     };
+
+    private static Context appOrNull() {
+        return cachedApp;
+    }
 
     /**
      * 2.9.9：护眼引导（与电视端 RestActivity 一致的三阶段）。
@@ -68,7 +94,8 @@ public final class RestOverlay {
         if (titleView == null || guideView == null) {
             return;
         }
-        long elapsed = GuardState.now() - startedAt;
+        // 2.9.28：阶段按"真正休息时长 restedMs"算，看着手机时不推进
+        long elapsed = restedMs;
         if (elapsed < PHASE1_MS) {
             // 阶段①：放下手机（对齐电视端的「先站起来，离开沙发」）
             long left = (PHASE1_MS - elapsed) / 1000L;
@@ -120,7 +147,10 @@ public final class RestOverlay {
                 return false;
             }
             int minutes = GuardState.restMinutes(app);
-            endAt = GuardState.now() + minutes * 60_000L;
+            totalRestMs = minutes * 60_000L;
+            restedMs = 0L;                       // 2.9.28：从 0 开始累计（看远处才走）
+            lastTickAt = 0L;
+            endAt = GuardState.now() + totalRestMs;
 
             LinearLayout box = new LinearLayout(app);
             box.setOrientation(LinearLayout.VERTICAL);
