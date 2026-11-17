@@ -130,6 +130,57 @@ public final class QuestionBank {
         subjects = subs == null ? new java.util.HashSet<>() : new java.util.HashSet<>(subs);
     }
 
+    /**
+     * 2.9.51：抽题时**排除已出过的题**（按题干文本）。
+     * 真机反馈「题老重复」：idx 用完后代码重新 pick() 一批新题，
+     * 而 pick 是纯随机，新一批很可能和刚答过的重复。
+     */
+    public static List<Q> pick(int count, java.util.Set<String> excludeTexts) {
+        List<Q> all = new ArrayList<>();
+        List<Q> src = remote;
+        if (src != null) {
+            all.addAll(src);
+        } else {
+            Collections.addAll(all, ALL);
+        }
+        if (excludeTexts != null && !excludeTexts.isEmpty()) {
+            List<Q> filtered = new ArrayList<>();
+            for (Q q : all) {
+                if (!excludeTexts.contains(q.text)) {
+                    filtered.add(q);
+                }
+            }
+            // 剩余题足够就只用它们，不够才退回全部（避免没题可出）
+            if (filtered.size() >= Math.max(count, 4)) {
+                all = filtered;
+            }
+        }
+        List<Q> pool = new ArrayList<>();
+        String g = grade;
+        java.util.Set<String> subs = subjects;
+        if (!g.isEmpty() || !subs.isEmpty()) {
+            for (Q q : all) {
+                if (!g.isEmpty() && !q.grade.isEmpty() && !q.grade.equals(g)) {
+                    continue;
+                }
+                if (!subs.isEmpty() && !subs.contains(q.subject)) {
+                    continue;
+                }
+                int mo = maxOrder;
+                if (mo > 0 && q.order > 0 && q.order > mo) {
+                    continue;
+                }
+                pool.add(q);
+            }
+        }
+        if (pool.size() < Math.max(count, 4)) {
+            pool = all;
+        }
+        Collections.shuffle(pool, new Random());
+        int n = Math.max(1, Math.min(count, pool.size()));
+        return pool.subList(0, n);
+    }
+
     /** 抽 {@code count} 道不重复的题，优先取当前年级的。 */
     public static List<Q> pick(int count) {
         List<Q> all = new ArrayList<>();

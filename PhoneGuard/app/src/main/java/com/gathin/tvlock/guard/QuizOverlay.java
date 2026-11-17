@@ -44,6 +44,8 @@ public final class QuizOverlay {
     private static WindowManager wm;
     private static View root;
     private static List<QuestionBank.Q> pool;
+    /** 2.9.51：本轮已出过的题干（用于重新抽题时排除，修「题老重复」）。 */
+    private static final java.util.Set<String> askedTexts = new java.util.HashSet<>();
     private static int idx;
     private static int correct;
     private static int need;
@@ -338,7 +340,11 @@ public final class QuizOverlay {
                 return false;
             }
             need = overrideNeed > 0 ? overrideNeed : GuardState.questionsPerRound(app);
-            pool = QuestionBank.pick(Math.max(need * 2, 6));
+            askedTexts.clear();
+            pool = QuestionBank.pick(Math.max(need * 2, 6), askedTexts);
+            for (QuestionBank.Q qq : pool) {
+                askedTexts.add(qq.text);
+            }
             idx = 0;
             correct = 0;
             finishing = false;          // 2.9.39：新会话复位防重入
@@ -803,11 +809,18 @@ public final class QuizOverlay {
             return;
         }
         if (pool == null || pool.isEmpty()) {
-            pool = QuestionBank.pick(6);
+            pool = QuestionBank.pick(6, askedTexts);
+            for (QuestionBank.Q qq : pool) {
+                askedTexts.add(qq.text);
+            }
             idx = 0;
         }
         if (idx >= pool.size()) {
-            pool = QuestionBank.pick(Math.max(need * 2, 6));
+            // 2.9.51：补充新题时排除本轮已出过的，避免重复
+            pool = QuestionBank.pick(Math.max(need * 2, 6), askedTexts);
+            for (QuestionBank.Q qq : pool) {
+                askedTexts.add(qq.text);
+            }
             idx = 0;
         }
         QuestionBank.Q q = pool.get(idx);

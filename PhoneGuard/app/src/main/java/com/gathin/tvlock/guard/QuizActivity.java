@@ -36,6 +36,8 @@ import java.util.List;
 public class QuizActivity extends Activity {
 
     private List<QuestionBank.Q> pool;
+    /** 2.9.51：本轮已出过的题干（重新抽题时排除，修「题老重复」）。 */
+    private final java.util.Set<String> askedTexts = new java.util.HashSet<>();
     private int idx;
     private int correct;
     private int need;
@@ -117,7 +119,11 @@ public class QuizActivity extends Activity {
         }
 
         need = GuardState.questionsPerRound(this);
-        pool = QuestionBank.pick(Math.max(need * 2, 6));
+        askedTexts.clear();
+        pool = QuestionBank.pick(Math.max(need * 2, 6), askedTexts);
+        for (QuestionBank.Q qq : pool) {
+            askedTexts.add(qq.text);
+        }
         idx = 0;
         correct = 0;
 
@@ -422,11 +428,18 @@ public class QuizActivity extends Activity {
             return;
         }
         if (pool == null || pool.isEmpty()) {
-            pool = QuestionBank.pick(6);
+            pool = QuestionBank.pick(6, askedTexts);
+            for (QuestionBank.Q qq : pool) {
+                askedTexts.add(qq.text);
+            }
             idx = 0;
         }
         if (idx >= pool.size()) {
-            pool = QuestionBank.pick(Math.max(need * 2, 6));
+            // 2.9.51：补充新题时排除已出过的
+            pool = QuestionBank.pick(Math.max(need * 2, 6), askedTexts);
+            for (QuestionBank.Q qq : pool) {
+                askedTexts.add(qq.text);
+            }
             idx = 0;
         }
         QuestionBank.Q q = pool.get(idx);
