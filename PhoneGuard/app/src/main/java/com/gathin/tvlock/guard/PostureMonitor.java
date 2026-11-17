@@ -140,6 +140,14 @@ public final class PostureMonitor implements LifecycleOwner {
     private long frameGapMs = DEFAULT_GAP_MS;
     /** 2.9.44：当前是否处于违规态（决定是否用 ALERT_GAP_MS）。 */
     private boolean frameGapAlert = false;
+    /**
+     * 2.9.46：**撤销遮罩要连续确认**。
+     * 真机："弹一下就消失但人没动" —— 判据在阈值边缘抖动，
+     * 单帧读数偶然超标就立刻 hide，MIN_HOLD_MS 又是 0，遮罩秒消失。
+     * 现在要求连续 RELEASE_CONFIRM_FRAMES 帧都正常才撤，抗抖动。
+     */
+    private int normalStreak = 0;
+    private static final int RELEASE_CONFIRM_FRAMES = 3;
 
     /** 2.9.44：按状态刷新取帧间隔（预览优先，其次违规态，最后 1.5 秒）。 */
     private void refreshFrameGap() {
@@ -1104,6 +1112,7 @@ public final class PostureMonitor implements LifecycleOwner {
             poseOk = !bad;
 
             if (bad) {
+                normalStreak = 0;         // 2.9.46：又违规了，撤销计数清零
                 if (badSinceMs == 0L) {
                     badSinceMs = now;
                     badReason = violation;
@@ -1121,13 +1130,17 @@ public final class PostureMonitor implements LifecycleOwner {
                 diagLog("grade bad=" + (badMs / 1000) + "s fullscreen="
                         + (badMs >= FULLSCREEN_AFTER_MS));
             } else {
-                // 一恢复正常：两种提示都立刻撤，不留尾巴
+                // 2.9.46：恢复正常也要**连续确认**才撤，避免阈值抖动导致遮罩闪一下就没了
+                normalStreak++;
                 badSinceMs = 0L;
                 badReason = "";
-                if (PostureBlockOverlay.isShowing()) {
-                    PostureBlockOverlay.hide();
+                if (normalStreak >= RELEASE_CONFIRM_FRAMES) {
+                    normalStreak = 0;
+                    if (PostureBlockOverlay.isShowing()) {
+                        PostureBlockOverlay.hide();
+                    }
+                    NudgeOverlay.hide();
                 }
-                NudgeOverlay.hide();
             }
 
             // 预览：帧已经在 onFrame 里送过了，这里只刷新判读文字

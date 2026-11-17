@@ -160,7 +160,13 @@ public final class PostureBlockOverlay {
      * 抖动问题改由 PostureMonitor 的滑动窗口处理（连续判定），
      * 而不是靠遮挡层硬拖延 —— 拖延会让家长觉得"改好了还不退"。
      */
-    private static final long MIN_HOLD_MS = 0L;
+    /**
+     * 2.9.46：最短保持 3 秒。
+     * 之前设成 0 —— 判据在阈值边缘抖一下就立刻 hide，
+     * 真机表现就是"遮罩弹一下就消失，但人根本没动"。
+     * 现在至少显示 3 秒；家长手动放行仍走 hideNow() 立即撤，不受限制。
+     */
+    private static final long MIN_HOLD_MS = 3_000L;
 
     private static void timeoutCheck() {
         if (root == null) {
