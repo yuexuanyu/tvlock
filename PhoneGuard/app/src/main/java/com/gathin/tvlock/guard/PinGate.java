@@ -75,6 +75,24 @@ public final class PinGate {
      */
     private static AlertDialog current;
 
+    /**
+     * 2.9.18：横屏时用 ScrollView 包住口令卡内容，避免数字键被挤出屏幕。
+     * 竖屏内容本来放得下，直接返回原 view，不多套一层。
+     */
+    private static android.view.View wrapScroll(android.content.Context ctx, android.view.View child) {
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+        if (sw <= sh) {
+            return child;                 // 竖屏不套
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(ctx);
+        sv.setFillViewport(true);
+        sv.addView(child, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
     /** 关掉当前口令卡（不触发 onOk / onCancel 的业务动作）。 */
     public static void closeIfShowing() {
         AlertDialog d = current;
@@ -260,7 +278,7 @@ public final class PinGate {
                               : new AlertDialog.Builder(ctx,
                                     android.R.style.Theme_Material_Light_Dialog_Alert));
         final AlertDialog dlg = builder
-                .setView(box)
+                .setView(wrapScroll(ctx, box))
                 .setCancelable(true)
                 .create();
         // 窗口类型必须在 show() 之前设好，否则 show() 会因缺少 window token 抛 BadTokenException。
@@ -335,8 +353,16 @@ public final class PinGate {
         }
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            int w = (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.90f);
-            dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+            // 2.9.18：横屏时限制口令卡高度。
+            // 真机事故：横屏（屏幕高 1200）下口令卡内容高达 2478，
+            // 数字键被挤出屏幕外，家长填完口令后"啥也动不了"。
+            // 现在按屏幕可用高度的 85% 设上限，内容超出时用 ScrollView 滚动。
+            int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+            int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+            int w = (int) (sw * 0.90f);
+            boolean land = sw > sh;
+            int h = land ? (int) (sh * 0.85f) : ViewGroup.LayoutParams.WRAP_CONTENT;
+            dlg.getWindow().setLayout(w, h);
         }
 
         // ── 锁定态渲染：整块转柔红 + 键盘失效 + 大字倒计时 ──
