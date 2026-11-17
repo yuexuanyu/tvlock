@@ -324,12 +324,18 @@ public class GuardService extends Service {
         // onPause 没回调），前台明明是 B 站，计时却被永久跳过，本轮剩 49s 四分钟不动。
         GameWatcher.Info fgCheck = GameWatcher.foreground(this);
         if (GuardState.parentUiPaused(this)) {
-            boolean reallyMine = fgCheck != null
+            // 2.9.19：**UsageStats 在 MIUI PiP 下会骗人**（刚打开过 App 后，
+            // 它记的最近事件还是答题锁），光靠它判断"前台是不是我"会一直返回 true。
+            // 再加一条本地证据：MainActivityGate 记录自己的 Activity 是否真的 RESUMED。
+            // 只有"UsageStats 说是我"**且**"我的 Activity 真的在前台"才算家长在配置。
+            boolean usageSaysMine = fgCheck != null
                     && fgCheck.pkg.startsWith(getPackageName());
-            if (!reallyMine) {
+            boolean activityReallyFront = MainActivityGate.isParentUiReallyVisible();
+            if (!usageSaysMine || !activityReallyFront) {
                 GuardState.setParentUiPaused(this, false);   // 清掉陈旧标志
-                Log.w("Guard", "家长界面标志陈旧（前台="
-                        + (fgCheck == null ? "?" : fgCheck.pkg) + "），已恢复计时");
+                Log.w("Guard", "家长界面标志陈旧（usage="
+                        + (fgCheck == null ? "?" : fgCheck.pkg)
+                        + " activityFront=" + activityReallyFront + "），已恢复计时");
             }
         }
         if (GuardState.paused(this)) {

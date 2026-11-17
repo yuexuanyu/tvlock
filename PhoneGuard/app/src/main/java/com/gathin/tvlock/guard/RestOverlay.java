@@ -215,10 +215,15 @@ public final class RestOverlay {
             releasedAtMs = System.currentTimeMillis();   // 2.8.30：抑制重建
             GuardState.resetRest(app);
             finish();
+            // 2.9.19：放行后记录状态，便于定位「填完口令又弹回家长放行」
+            GuardState.diag(app, "rest释放: root=" + (root == null ? "null" : "存在")
+                    + " restLeft=" + GuardState.restLeftMs(app)
+                    + " releasedAt=" + releasedAtMs);
             Toast.makeText(app, "已放行", Toast.LENGTH_SHORT).show();
         }, () -> {
             // 返回键取消：恢复休息页，继续倒计时
             pinAsking = false;
+            GuardState.diag(app, "rest口令取消: 恢复休息页");
             setVisible(true);
         });
     }

@@ -163,6 +163,40 @@ public final class GuardState {
     private static final String K_MEDIA_PAUSED = "media_paused_by_guard";
 
     /** 标记「这次暂停是答题锁发的」，只有它才负责恢复。 */
+    /**
+     * 2.9.19：把关键状态写进 CAM_DIAG.log（含 logcat），
+     * 用于定位「放行后又弹回」这类只在真机出现的时序问题。
+     * 只记状态数值，不记任何隐私内容。
+     */
+    public static void diag(android.content.Context context, String msg) {
+        android.util.Log.i("Guard", msg);
+        try {
+            android.content.Context c = context == null ? null : context.getApplicationContext();
+            if (c == null) {
+                return;
+            }
+            java.io.File dir = c.getExternalFilesDir(null);
+            if (dir == null) {
+                dir = c.getFilesDir();
+            }
+            java.io.File f = new java.io.File(dir, "CAM_DIAG.log");
+            if (f.length() > 512 * 1024L) {
+                return;
+            }
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            try {
+                w.write(new java.text.SimpleDateFormat("HH:mm:ss.SSS",
+                        java.util.Locale.US).format(new java.util.Date()));
+                w.write(" [state] ");
+                w.write(msg);
+                w.write('\n');
+            } finally {
+                w.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void setMediaPaused(Context ctx, boolean paused) {
         prefs(ctx).edit().putBoolean(K_MEDIA_PAUSED, paused).apply();
     }
