@@ -642,12 +642,26 @@ public final class GuardState {
      */
     // 内存标志：进程被杀后自然归 false，绝不会留下「永远不计时」的死状态
     private static volatile boolean parentUiPaused = false;
+    /** 2.9.17：家长界面暂停标志的最后刷新时刻（用于超时自动过期）。 */
+    private static volatile long parentUiPausedAt = 0L;
 
     public static void setParentUiPaused(Context ctx, boolean on) {
         parentUiPaused = on;
+        parentUiPausedAt = on ? System.currentTimeMillis() : 0L;
     }
 
     public static boolean parentUiPaused(Context ctx) {
+        // 2.9.17：**超时自动过期**。
+        // 真机 bug「本轮剩 49s 四分钟不变、一直不弹题」：
+        // 前台明明是 B 站，但 parentUiPaused 卡在 true（MIUI 多窗口/PiP 下
+        // MainActivity 的 onPause 没回调），导致计时被永久跳过。
+        // 家长界面在前台时 onResume 会保持 true，这里加 2 分钟过期作为兜底：
+        // 即使生命周期事件丢了，最多 2 分钟后也能自动恢复计时。
+        if (parentUiPaused && parentUiPausedAt > 0L
+                && System.currentTimeMillis() - parentUiPausedAt > 2 * 60_000L) {
+            parentUiPaused = false;
+            parentUiPausedAt = 0L;
+        }
         return parentUiPaused;
     }
 

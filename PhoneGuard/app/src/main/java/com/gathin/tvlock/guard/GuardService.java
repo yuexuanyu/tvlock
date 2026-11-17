@@ -319,8 +319,20 @@ public class GuardService extends Service {
             }, "remote-poll").start();
         }
 
+        // 2.9.17：**家长界面暂停要以"真实前台"为准**。
+        // 真机事故：parentUiPaused 卡在 true（MIUI PiP/多窗口下 MainActivity 的
+        // onPause 没回调），前台明明是 B 站，计时却被永久跳过，本轮剩 49s 四分钟不动。
+        GameWatcher.Info fgCheck = GameWatcher.foreground(this);
+        if (GuardState.parentUiPaused(this)) {
+            boolean reallyMine = fgCheck != null
+                    && fgCheck.pkg.startsWith(getPackageName());
+            if (!reallyMine) {
+                GuardState.setParentUiPaused(this, false);   // 清掉陈旧标志
+                Log.w("Guard", "家长界面标志陈旧（前台="
+                        + (fgCheck == null ? "?" : fgCheck.pkg) + "），已恢复计时");
+            }
+        }
         if (GuardState.paused(this)) {
-            // 2.6.2：家长在配置/预览页时也算暂停，但原因要说清，别都报成「免打扰」
             noteSkip(GuardState.parentUiPaused(this) ? "家长界面在前台，暂停计时"
                     : "免打扰中");
             return;
