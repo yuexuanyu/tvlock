@@ -411,7 +411,9 @@ public class GuardService extends Service {
         }
         // 到点强制休息
         long restLeft = GuardState.restLeftMs(this);
-        if (restLeft == 0L) {
+        // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
+        // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
+        if (restLeft == 0L && !RestOverlay.justReleased()) {
             boolean shown = RestOverlay.show(this);
             if (!shown || isLandscapeFullscreen()) {
                 // 2.4.6：与答题页同理，横屏全屏视频下浮层不可靠，改用通知+兜底

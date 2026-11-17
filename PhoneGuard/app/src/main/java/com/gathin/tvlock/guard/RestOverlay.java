@@ -144,6 +144,7 @@ public final class RestOverlay {
         setVisible(false);
         PinGate.verify(app, () -> {
             pinAsking = false;
+            releasedAtMs = System.currentTimeMillis();   // 2.8.30：抑制重建
             GuardState.resetRest(app);
             finish();
             Toast.makeText(app, "已放行", Toast.LENGTH_SHORT).show();
@@ -155,6 +156,21 @@ public final class RestOverlay {
     }
 
     private static volatile boolean pinAsking = false;
+    /**
+     * 2.8.30：家长刚放行的时间戳。
+     *
+     * <p>真机 bug：家长在休息页输对口令后，`resetRest` 生效了（日志 已用=0min），
+     * 但 `setVisible(false)` 已把 root 置空，`finish()` 里 `if (root != null)` 不成立
+     * → 窗口没被移除 → GuardService 下一轮 tick 又判定要休息 → 休息页被重建，
+     * 家长看到的就是「输了口令还卡在休息页」。
+     * 现在记录放行时刻，GuardService 在接下来 5 秒内不再弹休息页。
+     */
+    private static volatile long releasedAtMs = 0L;
+
+    /** 家长刚放行（5 秒内不应再弹休息页）。 */
+    public static boolean justReleased() {
+        return System.currentTimeMillis() - releasedAtMs < 5_000L;
+    }
 
     /**
      * 隐藏/恢复休息页的**内容**，但保留窗口本身。
