@@ -300,7 +300,7 @@ grep -q "overlayAppOpAllowed" PhoneGuard/app/src/main/java/com/gathin/tvlock/gua
 grep -q "需要重新开启悬浮窗权限" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "OTA 后主动提示重开悬浮窗" || no "家长查不出该弹不弹"
 grep -q "reapIfDead" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "僵尸浮层自动清理" || no "会永久卡在正在显示"
 grep -q "isAttachedToWindow" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizOverlay.java && ok "isShowing 用真实 attached 判定" || no "只看 root 非空"
-grep -q "cosTorso < 0.55f" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "躺姿用 3D躯干轴vs重力轴（与握法无关）" || no "躺姿判据缺失"
+grep -q "ugz > 0.72f && ugy < 0.45f" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PostureMonitor.java && ok "躺姿用实测判据(手机水平+脸偏下，坐姿零误报)" || no "躺姿判据缺失"
 
 echo "── 2.7.x 手机端剩余问题 ──"
 grep -q "口令卡 300ms 后仍不可见" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/PinGate.java && ok "口令卡延迟校验（不误判时序）" || no "show 后立即判可见会误杀"

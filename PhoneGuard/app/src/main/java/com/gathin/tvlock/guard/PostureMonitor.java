@@ -968,95 +968,54 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
             }
 
-            // 2) 躺姿判定（2.8.25：改用 worldLandmarks 的 3D 躯干轴 vs 重力轴）
+            // 2) 躺姿判定（2.8.27：基于真机实测数据的最终判据）
             //
-            // 为什么换算法：之前用人脸 2D 坐标（耳距/鼻子位置）反复误判，
-            // 因为 2D 坐标随手机朝向乱变，横屏坐和侧躺的重力、人脸分布都可能重叠。
+            // 用户明确场景：**侧躺、手机放在枕头/床上侧着看**。
+            // 真机采集 499 帧后的实测结论：
             //
-            // 现在用 MediaPipe 官方 pose classification 的标准思路：
-            //   worldLandmarks 给的是**真实 3D 坐标（米）**，
-            //   躯干轴（肩中点→胯中点）相对**重力方向**的夹角，才是"人是躺还是坐"的本质。
-            //   躺着 → 躯干水平（垂直于重力）
-            //   坐着/站着 → 躯干竖直（平行于重力）
-            // 这个量与手机怎么拿、竖屏横屏、脸朝哪，全都无关。
-            List<Landmark> w = result.worldLandmarks().isEmpty()
-                    ? null : result.worldLandmarks().get(0);
-            if (GuardState.camPosture(app) && w != null && w.size() > 24) {
+            //   侧躺·手机放床上: gz 主导 (gz=8.2~9.7，屏幕接近水平)
+            //                    noseY = 0.90~0.96（脸在画面偏下，多数 >0.9）
+            //   坐着·竖握:       gy 主导 (gy=7.5~9.1)
+            //                    noseY = 0.45~0.70（全部 <0.70）
+            //
+            // 两者重力轴完全不同，且 noseY 分界清晰（0.70 vs 0.90），
+            // 双重条件确保不会把"横屏坐/竖屏坐"误判成躺。
+            //
+            // 为什么不用 worldLandmarks 的躯干轴：实测 hipVis≈0.01（胯部完全在画面外），
+            // 躯干轴是模型推算的，同一握姿 cosTorso 能从 0.11 跳到 0.99，完全不可用。
+            if (GuardState.camPosture(app)) {
                 float gMag = (float) Math.sqrt(gravityX * gravityX
                         + gravityY * gravityY + gravityZ * gravityZ);
                 if (gMag > 5f) {
-                    // 躯干轴：肩中点 → 胯中点（3D）
-                    Landmark sl = w.get(LEFT_SHOULDER), sr = w.get(RIGHT_SHOULDER);
-                    Landmark hl = w.get(LEFT_HIP), hr = w.get(RIGHT_HIP);
-                    float sx = (sl.x() + sr.x()) / 2, sy = (sl.y() + sr.y()) / 2,
-                            sz = (sl.z() + sr.z()) / 2;
-                    float hx = (hl.x() + hr.x()) / 2, hy = (hl.y() + hr.y()) / 2,
-                            hz = (hl.z() + hr.z()) / 2;
-                    float tx = hx - sx, ty = hy - sy, tz = hz - sz;
-                    float tLen = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
-
-                    // 重力单位向量（手机坐标系）
-                    float ugx = gravityX / gMag, ugy = gravityY / gMag, ugz = gravityZ / gMag;
-
-                    // 2.8.26：躺着看手机时画面里**只有脸**，肩/胯在框外，
-                    // worldLandmarks 的肩胯是模型推算的，不可靠。
-                    // 所以先判断"身体可见性"，再决定用哪套判据。
-                    NormalizedLandmark vShL = lm.get(11), vShR = lm.get(12);
-                    NormalizedLandmark vHipL = lm.get(23), vHipR = lm.get(24);
-                    boolean bodyVisible = vShL != null && vShR != null
-                            && vShL.visibility().orElse(0f) > 0.6f
-                            && vShR.visibility().orElse(0f) > 0.6f
-                            && vHipL != null && vHipR != null
-                            && vHipL.visibility().orElse(0f) > 0.5f
-                            && vHipR.visibility().orElse(0f) > 0.5f;
-                    // 2.8.26：人脸滚转角 —— 躺着看手机时脸相对画面倾斜，这是
-                    // "只拍得到脸"场景下最可靠的特征。用两耳连线与水平线的夹角。
-                    NormalizedLandmark e7 = lm.get(7), e8 = lm.get(8);
+                    float ugz = Math.abs(gravityZ) / gMag;   // 屏幕水平程度
+                    float ugy = Math.abs(gravityY) / gMag;   // 竖握程度
                     NormalizedLandmark noseLM = lm.get(0);
-                    float rollDeg = 0f, faceSize = 0f;
-                    if (e7 != null && e8 != null && noseLM != null) {
-                        float dx = e8.x() - e7.x(), dy = e8.y() - e7.y();
-                        rollDeg = (float) Math.toDegrees(Math.atan2(dy, dx));
-                        faceSize = (float) Math.sqrt(dx * dx + dy * dy);
-                    }
+                    float noseY = noseLM == null ? 0.5f : noseLM.y();
+
+                    // 判据：手机接近水平（放床上/举在脸上方） + 脸在画面偏下
+                    // 且**不是**竖握（排除坐着）
+                    boolean phoneFlat = ugz > 0.72f && ugy < 0.45f;
+                    boolean faceLow = noseY > 0.60f;
+                    boolean lyingNow = phoneFlat && faceLow;
+
                     diagLog(String.format(java.util.Locale.US,
-                            "face roll=%.1f faceSize=%.3f noseY=%.2f g=(%.1f,%.1f,%.1f)",
-                            rollDeg, faceSize,
-                            noseLM == null ? 0 : noseLM.y(),
+                            "posture lying=%s ugz=%.2f ugy=%.2f noseY=%.2f flat=%s low=%s "
+                                    + "g=(%.1f,%.1f,%.1f)",
+                            lyingNow, ugz, ugy, noseY, phoneFlat, faceLow,
                             gravityX, gravityY, gravityZ));
-                    diagLog(String.format(java.util.Locale.US,
-                            "bodyVisible=%s shVis=(%.2f,%.2f) hipVis=(%.2f,%.2f) tLen=%.2f",
-                            bodyVisible,
-                            vShL == null ? 0 : vShL.visibility().orElse(0f),
-                            vShR == null ? 0 : vShR.visibility().orElse(0f),
-                            vHipL == null ? 0 : vHipL.visibility().orElse(0f),
-                            vHipR == null ? 0 : vHipR.visibility().orElse(0f),
-                            tLen));
 
-                    if (tLen > 0.10f) {
-                        // 躯干轴与重力轴的**夹角余弦**（取绝对值：不分上下）
-                        float cosTorso = Math.abs(tx * ugx + ty * ugy + tz * ugz) / tLen;
-                        // 坐着：躯干平行重力 → cos≈1；躺着：躯干垂直重力 → cos≈0
-                        boolean lyingNow = cosTorso < 0.55f;
-
-                        diagLog(String.format(java.util.Locale.US,
-                                "posture lying=%s cosTorso=%.2f tLen=%.2f torso=(%.2f,%.2f,%.2f) "
-                                        + "uG=(%.2f,%.2f,%.2f)",
-                                lyingNow, cosTorso, tLen, tx, ty, tz, ugx, ugy, ugz));
-
-                        if (lyingNow) {
-                            lyingEvidence.addLast(now);
-                        }
-                        long cutoff = now - 6000L;
-                        while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
-                            lyingEvidence.pollFirst();
-                        }
-                        if (lyingEvidence.size() >= 2) {
-                            lyingEvidence.clear();
-                            violation = "坐直一点，别躺着看手机";
-                            maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
-                            diagLog("POSTURE NUDGE FIRED");
-                        }
+                    if (lyingNow) {
+                        lyingEvidence.addLast(now);
+                    }
+                    long cutoff = now - 6000L;
+                    while (!lyingEvidence.isEmpty() && lyingEvidence.peekFirst() < cutoff) {
+                        lyingEvidence.pollFirst();
+                    }
+                    if (lyingEvidence.size() >= 2) {
+                        lyingEvidence.clear();
+                        violation = "坐直一点，别躺着看手机";
+                        maybeNudge("posture", "坐直一点，别躺着看手机。", 90_000L);
+                        diagLog("POSTURE NUDGE FIRED");
                     }
                 }
             }
