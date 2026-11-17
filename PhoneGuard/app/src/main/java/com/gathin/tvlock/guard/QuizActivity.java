@@ -90,18 +90,30 @@ public class QuizActivity extends Activity {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c != null) {
-                c.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+        // 2.9.20：**全屏设置必须 try-catch**。
+        // 真机崩溃日志：getWindow().getInsetsController() 内部 DecorView 为 null 时
+        // 抛 NPE（PhoneWindow.getInsetsController → DecorView.getWindowInsetsController），
+        // 直接导致 QuizActivity.onCreate 崩溃 → 进程重启 → 无障碍掉 → 弹题"闪一下就没"。
+        // 全屏只是观感，不值得为此崩掉整个答题流程。
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController c = getWindow().getInsetsController();
+                if (c != null) {
+                    c.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                }
+            } else {
+                View dv = getWindow().getDecorView();
+                if (dv != null) {
+                    dv.setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                }
             }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        } catch (Throwable ignored) {
+            android.util.Log.w("QuizActivity", "设置全屏失败（不影响答题）", ignored);
         }
 
         need = GuardState.questionsPerRound(this);
