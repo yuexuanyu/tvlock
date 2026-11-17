@@ -512,9 +512,14 @@ public class QuizActivity extends Activity {
             opts[which].setBackground(Ui.round(Ui.RED, 18, this));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, this));
             hintView.setTextColor(Ui.BAD_TXT);
-            hintView.setText("正确答案是 " + q.options[q.answer] + "，下一题加油");
+            // 2.9.45：答错要给讲解（与电视端对齐）
+            String why = q.tip == null ? "" : q.tip.trim();
+            hintView.setText(why.isEmpty()
+                    ? "正确答案是 " + q.options[q.answer] + "，下一题加油"
+                    : "正确答案是 " + q.options[q.answer] + "\n" + why);
             idx++;
-            questionView.postDelayed(this::showCurrent, 1100);
+            // 有讲解时多留一会儿，让孩子读完
+            questionView.postDelayed(this::showCurrent, why.isEmpty() ? 1100 : 2600);
         }
     }
 

@@ -903,7 +903,15 @@ public final class QuizOverlay {
                 hintTxt.setBackground(Ui.round(0xFFFFE3E6, 14, app));
                 hintTxt.setTextColor(0xFFB3323F);
                 hintTxt.setTextSize(17);
-                hintTxt.setText("正确答案是 " + q.options[q.answer] + "，下一题加油");
+                // 2.9.45：答错要给讲解（与电视端对齐），不再只说"正确答案是 X"
+                String why = q.tip == null ? "" : q.tip.trim();
+                if (why.isEmpty()) {
+                    hintTxt.setText("正确答案是 " + q.options[q.answer]
+                            + "（" + q.text.replace("？", "").replace("?", "")
+                            + " 的答案是 " + q.options[q.answer] + "）");
+                } else {
+                    hintTxt.setText("正确答案是 " + q.options[q.answer] + "\n" + why);
+                }
             }
             idx++;
             // 1.6 秒：1.1 秒时孩子刚看清红绿标色就换题了，等于没学到

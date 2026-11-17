@@ -66,7 +66,7 @@ public final class PostureMonitor implements LifecycleOwner {
 
     public void setPreview(PreviewSink sink) {
         this.preview = sink;
-        this.frameGapMs = sink == null ? DEFAULT_GAP_MS : PREVIEW_GAP_MS;
+        refreshFrameGap();          // 2.9.44：统一由状态决定间隔
     }
 
     /** 最近一次判读结论（预览页首次进入时先显示这个，避免一秒空白）。 */
@@ -129,8 +129,28 @@ public final class PostureMonitor implements LifecycleOwner {
      * 只在预览页打开时生效，关掉预览立刻回到 DEFAULT_GAP_MS。
      */
     private static final long PREVIEW_GAP_MS = 110L;
+    /**
+     * 2.9.44：**违规期间**的取帧间隔。用户实测"拿远了要等两三秒才恢复"：
+     * 正常 1.5 秒一帧，纠正后最长要等 1.5 秒才有下一帧判断，加上推理耗时
+     * 就是 2~3 秒的观感延迟。违规时加密到 500ms（约 2 次/秒），纠正几乎立刻生效。
+     * 只在"当前有违规"时启用，平时仍是 1.5 秒，不额外耗电。
+     */
+    private static final long ALERT_GAP_MS = 500L;
     /** 当前生效的取帧间隔。 */
     private long frameGapMs = DEFAULT_GAP_MS;
+    /** 2.9.44：当前是否处于违规态（决定是否用 ALERT_GAP_MS）。 */
+    private boolean frameGapAlert = false;
+
+    /** 2.9.44：按状态刷新取帧间隔（预览优先，其次违规态，最后 1.5 秒）。 */
+    private void refreshFrameGap() {
+        if (preview != null) {
+            frameGapMs = PREVIEW_GAP_MS;
+        } else if (frameGapAlert) {
+            frameGapMs = ALERT_GAP_MS;
+        } else {
+            frameGapMs = DEFAULT_GAP_MS;
+        }
+    }
     /** 预览回调：把最近一帧和判读结果送出去（只在预览页打开时非空）。 */
     private PreviewSink preview;
     private volatile String lastVerdict = "";
@@ -1074,6 +1094,11 @@ public final class PostureMonitor implements LifecycleOwner {
             //   >3 秒：仍未纠正 → 全屏遮挡
             //   一纠正：两种都立即撤掉（不等任何最短保持）
             boolean bad = violation != null;
+            // 2.9.44：违规期间加密取帧，保证纠正后能立刻恢复
+            if (bad != frameGapAlert) {
+                frameGapAlert = bad;
+                refreshFrameGap();
+            }
             String verdict = bad ? violation : "状态正常";
             lastVerdict = verdict;
             poseOk = !bad;

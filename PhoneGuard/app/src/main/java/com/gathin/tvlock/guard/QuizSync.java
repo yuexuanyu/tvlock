@@ -242,7 +242,8 @@ public final class QuizSync {
                 }
                 out.add(new QuestionBank.Q(stem, arr, ans,
                         o.optString("grade", ""), o.optString("subject", ""),
-                        o.optInt("order", 0)));
+                        o.optInt("order", 0),
+                        o.optString("tip", o.optString("explanation", ""))));
             }
             return out.isEmpty() ? null : out;
         } catch (Throwable e) {

@@ -26,6 +26,11 @@ public final class QuestionBank {
         public final String subject;
         /** 单元序号（题库里的 order），0 表示未知。 */
         public final int order;
+        /**
+         * 2.9.45：答错时的讲解（与电视端一致）。
+         * 题库两代字段名并存：旧 tip / 新 explanation，读哪个都行。
+         */
+        public final String tip;
 
         Q(String text, String[] options, int answer) {
             this(text, options, answer, "", "", 0);
@@ -40,12 +45,18 @@ public final class QuestionBank {
         }
 
         Q(String text, String[] options, int answer, String grade, String subject, int order) {
+            this(text, options, answer, grade, subject, order, "");
+        }
+
+        Q(String text, String[] options, int answer, String grade, String subject,
+          int order, String tip) {
             this.text = text;
             this.options = options;
             this.answer = answer;
             this.grade = grade == null ? "" : grade;
             this.subject = subject == null ? "" : subject;
             this.order = order;
+            this.tip = tip == null ? "" : tip;
         }
     }
 
@@ -54,21 +65,21 @@ public final class QuestionBank {
     // 这样家长「选了数学」时只会出数学题，不会被语文或常识题混进来。
     private static final Q[] ALL = {
             // —— 数学 ——
-            new Q("7 + 8 = ?", new String[]{"13", "14", "15", "16"}, 2, "", "数学"),
-            new Q("9 × 6 = ?", new String[]{"45", "52", "54", "56"}, 2, "", "数学"),
-            new Q("36 ÷ 6 = ?", new String[]{"5", "6", "7", "8"}, 1, "", "数学"),
-            new Q("100 - 47 = ?", new String[]{"43", "53", "57", "63"}, 1, "", "数学"),
-            new Q("12 × 12 = ?", new String[]{"124", "132", "144", "154"}, 2, "", "数学"),
-            new Q("一小时有多少分钟？", new String[]{"30", "45", "60", "100"}, 2, "", "数学"),
-            new Q("25 + 37 = ?", new String[]{"52", "62", "72", "82"}, 1, "", "数学"),
-            new Q("8 × 7 = ?", new String[]{"48", "54", "56", "64"}, 2, "", "数学"),
-            new Q("72 ÷ 8 = ?", new String[]{"7", "8", "9", "10"}, 2, "", "数学"),
-            new Q("15 × 4 = ?", new String[]{"50", "55", "60", "65"}, 2, "", "数学"),
-            new Q("100 ÷ 4 = ?", new String[]{"20", "24", "25", "30"}, 2, "", "数学"),
-            new Q("48 + 26 = ?", new String[]{"64", "72", "74", "76"}, 2, "", "数学"),
-            new Q("9 × 9 = ?", new String[]{"72", "79", "81", "91"}, 2, "", "数学"),
-            new Q("一周有几天？", new String[]{"5", "6", "7", "8"}, 2, "", "数学"),
-            new Q("一年有几个月？", new String[]{"10", "11", "12", "13"}, 2, "", "数学"),
+            new Q("7 + 8 = ?", new String[]{"13", "14", "15", "16"}, 2, "", "数学", 0, "7 加 8，可以先凑 10：7 + 3 = 10，再加剩下的 5，得 15。"),
+            new Q("9 × 6 = ?", new String[]{"45", "52", "54", "56"}, 2, "", "数学", 0, "9 乘 6 就是 6 个 9 相加，也可以背口诀「六九五十四」。"),
+            new Q("36 ÷ 6 = ?", new String[]{"5", "6", "7", "8"}, 1, "", "数学", 0, "6 乘几等于 36？六六三十六，所以是 6。"),
+            new Q("100 - 47 = ?", new String[]{"43", "53", "57", "63"}, 1, "", "数学", 0, "100 先减 40 剩 60，再减 7 得 53。"),
+            new Q("12 × 12 = ?", new String[]{"124", "132", "144", "154"}, 2, "", "数学", 0, "12 × 12 = 12 × 10 + 12 × 2 = 120 + 24 = 144。"),
+            new Q("一小时有多少分钟？", new String[]{"30", "45", "60", "100"}, 2, "", "数学", 0, "钟表上分针走一圈是 60 小格，所以 1 小时 = 60 分钟。"),
+            new Q("25 + 37 = ?", new String[]{"52", "62", "72", "82"}, 1, "", "数学", 0, "先算 25 + 35 = 60，再加 2，得 62。"),
+            new Q("8 × 7 = ?", new String[]{"48", "54", "56", "64"}, 2, "", "数学", 0, "背口诀「七八五十六」，所以是 56。"),
+            new Q("72 ÷ 8 = ?", new String[]{"7", "8", "9", "10"}, 2, "", "数学", 0, "8 乘几等于 72？八九七十二，所以是 9。"),
+            new Q("15 × 4 = ?", new String[]{"50", "55", "60", "65"}, 2, "", "数学", 0, "15 乘 4 就是 4 个 15 相加 = 15 + 15 + 15 + 15 = 60。"),
+            new Q("100 ÷ 4 = ?", new String[]{"20", "24", "25", "30"}, 2, "", "数学", 0, "4 乘 25 等于 100，所以 100 ÷ 4 = 25。"),
+            new Q("48 + 26 = ?", new String[]{"64", "72", "74", "76"}, 2, "", "数学", 0, "先算 48 + 20 = 68，再加 6，得 74。"),
+            new Q("9 × 9 = ?", new String[]{"72", "79", "81", "91"}, 2, "", "数学", 0, "背口诀「九九八十一」，所以是 81。"),
+            new Q("一周有几天？", new String[]{"5", "6", "7", "8"}, 2, "", "数学", 0, "从星期一到星期日，一共 7 天。"),
+            new Q("一年有几个月？", new String[]{"10", "11", "12", "13"}, 2, "", "数学", 0, "一月到十二月，一共 12 个月。"),
             // —— 语文 ——
             new Q("“春眠不觉晓”的下一句是？", new String[]{"处处闻啼鸟", "夜来风雨声", "花落知多少", "床前明月光"}, 0, "", "语文"),
             new Q("“白日依山尽”的作者是？", new String[]{"李白", "杜甫", "王之涣", "白居易"}, 2, "", "语文"),
