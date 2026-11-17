@@ -50,7 +50,7 @@ public class GuardService extends Service {
      * 根因之一是 MIUI 冻住服务后 5 分钟内根本没人计时。缩短到 1 分钟后，
      * 最坏也只是丢约 1 分钟的账（且 tick 回来时会用亮屏事件补记）。
      */
-    private static final long WATCHDOG_INTERVAL_MS = 60L * 1000L;
+    private static final long WATCHDOG_INTERVAL_MS = 30L * 1000L;
 
     private Handler handler;
     private int tickCount;
@@ -125,8 +125,12 @@ public class GuardService extends Service {
             Intent i = new Intent(this, GuardService.class);
             PendingIntent pi = PendingIntent.getForegroundService(this, 7, i,
                     PendingIntent.FLAG_IMMUTABLE);
-            am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + 60_000L, WATCHDOG_INTERVAL_MS, pi);
+            // 2.9.16：**改用精确闹钟**。
+            // 真机日志：ticker 停了 345s 才被看门狗重启 —— setInexactRepeating
+            // 被 MIUI/Doze 合并延迟到 6 分钟，孩子能白看 6 分钟不弹题。
+            // setExactAndAllowWhileIdle 不受 Doze 与厂商合并影响，最多 30s 就能唤醒。
+            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS, pi);
         } catch (Throwable t) {
             android.util.Log.w("Guard", "看门狗注册失败", t);
         }
@@ -157,10 +161,19 @@ public class GuardService extends Service {
      * <p>这里用**另一个 Handler 线程**独立巡检：每 10 秒看一次 ticker 上次活动时间，
      * 超过 30 秒没动就强制 removeCallbacks + 重新 post，把链条重新接上。
      */
-    private final android.os.Handler watchdog =
-            new android.os.Handler(android.os.Looper.getMainLooper());
+    // 2.9.16：**看门狗必须在独立线程**。
+    // 2.9.14 的看门狗用了 Looper.getMainLooper()——和 ticker 同一个主线程，
+    // MIUI 冻结主线程消息队列时两者一起冻，看门狗根本没机会跑（真机日志：
+    // 状态日志停了 2 分钟，看门狗一条日志都没有）。现在改用独立 HandlerThread。
+    private final android.os.HandlerThread watchdogThread =
+            new android.os.HandlerThread("guard-watchdog");
+    private final android.os.Handler watchdog;
     private static final long WATCHDOG_MS = 10_000L;
     private static final long TICKER_DEAD_MS = 30_000L;
+    {
+        watchdogThread.start();
+        watchdog = new android.os.Handler(watchdogThread.getLooper());
+    }
 
     private final Runnable watchdogTick = new Runnable() {
         @Override
@@ -175,7 +188,9 @@ public class GuardService extends Service {
                         lastTickAt = SystemClock.elapsedRealtime();
                         lastWallMs = GuardState.now();
                         lastTickerWall = GuardState.now();
-                        handler.post(ticker);
+                        // ticker 必须回到主线程 Handler（CameraX/通知都要求主线程）
+                        new android.os.Handler(android.os.Looper.getMainLooper())
+                                .post(ticker);
                     }
                 }
             } catch (Throwable t) {
@@ -877,6 +892,8 @@ public class GuardService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         // 2.3.3：每次被看门狗拉起（或收到任何启动请求）都验一次 ticker 是否还活着。
         // 进程在、handler 死了的情况系统不会重启服务，只能靠这里自己发现。
+        // 2.9.16：精确闹钟不重复，每次被拉起都要重新挂下一次
+        scheduleWatchdog();
         try {
             ensureTickerAlive();
         } catch (Throwable t) {
