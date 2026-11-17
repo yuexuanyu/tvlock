@@ -64,13 +64,7 @@ public class MainActivity extends Activity {
     private Button toggleBtn;
     private Button pauseBtn;
     private Switch gameSwitch;
-    private Switch camSwitch;
-    private Switch camPosture;
-    /** 2.8.0：必须检测到人脸才允许使用。 */
-    private Switch camRequireFace;
-    private Switch camWalk;
-    private Switch camEat;
-    private EditText camDistanceEdit;
+    // 2.9.52：摄像头相关控件已迁到 CameraGuardActivity（独立菜单页）
     private static final int REQ_CAMERA = 42;
     private EditText gameMinEdit;
     private EditText gameQEdit;
@@ -754,123 +748,31 @@ public class MainActivity extends Activity {
             }
         }));
 
-        // ── 距离与姿势提醒（2.3.0）────────────────────────────
+        // ── 摄像头检测（2.9.52：抽成独立菜单页 + 收费功能）────────
         page = TabBar.TAB_CONFIG;
-        box().addView(Ui.header(this, "距离与姿势提醒（摄像头）"));
-        TextView camNote = new TextView(this);
-        camNote.setTextSize(13);
-        camNote.setTextColor(Ui.SUB);
-        camNote.setLineSpacing(dp(3), 1f);
-        camNote.setText("打开后，手机前置摄像头会在亮屏时偶尔看一眼（约每 1.5 秒一帧；检测预览时约 0.1 秒一帧），\n"
-                + "只在本机判断距离和姿势：离太近、躺着看、边走边看、边吃边看。\n"
-                + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
-        camNote.setPadding(0, dp(4), 0, dp(8));
-        box().addView(camNote);
-
-        camSwitch = new Switch(this);
-        camSwitch.setTextSize(14);
-        camSwitch.setTextColor(Ui.INK);
-        camSwitch.setText("启用摄像头提醒");
-        camSwitch.setChecked(GuardState.camOn(this));
-        camSwitch.setOnCheckedChangeListener((b, checked) -> {
-            if (checked) {
-                if (!hasCameraPermission()) {
-                    // 先要权限；授权回调里会自动把开关打开并启动服务
-                    pendingEnableCam = true;
-                    requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
-                    b.setChecked(false);
-                    Toast.makeText(this, "请允许使用相机", Toast.LENGTH_SHORT).show();
-                    return;
+        box().addView(Ui.header(this, "摄像头检测（会员功能）"));
+        TextView camEntryNote = new TextView(this);
+        camEntryNote.setTextSize(13);
+        camEntryNote.setTextColor(Ui.SUB);
+        camEntryNote.setLineSpacing(dp(3), 1f);
+        camEntryNote.setPadding(0, dp(4), 0, dp(8));
+        camEntryNote.setText("离太近、躺着看、走路看、边吃边看时提醒。\n"
+                + "只在本机判断，不录像、不上传。此功能需会员开通或 7 天免费试用。");
+        box().addView(camEntryNote);
+        box().addView(Ui.ghost(this, "进入摄像头检测 →", v -> {
+            // 2.9.52：进页面前做一次自愈 —— 开关是开的但监控没在跑
+            // （重装/MIUI 杀进程后常见），自动把服务拉起来，避免"假开启"。
+            if (GuardState.camOn(this) && PostureMonitor.current() == null) {
+                String err = CameraGuardService.start(this);
+                if (err != null) {
+                    GuardState.setCamOn(this, false);
+                    GuardState.setQuizFailReason(this, "摄像头启动失败：" + err);
                 }
-                enableCamera();
-            } else {
-                GuardState.setCamOn(this, false);
-                CameraGuardService.stop(this);
-                Toast.makeText(this, "摄像头提醒已关闭", Toast.LENGTH_SHORT).show();
-                refresh();
             }
-        });
-        box().addView(camSwitch);
-
-        box().addView(Ui.ghost(this, "打开检测预览（对照测试）", v -> {
-            if (!GuardState.camOn(this)) {
-                Toast.makeText(this, "请先打开上面的「启用摄像头提醒」", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (PostureMonitor.current() == null) {
-                Toast.makeText(this, "摄像头服务没在跑，请关掉开关再打开一次",
-                        Toast.LENGTH_LONG).show();
-                return;
-            }
-            // 2.7.5：标记为「内部跳转」，避免返回时被 revokeEntry 变成占位页
+            // 2.9.53：必须标记内部跳转，否则返回时家长模式被撤销、要重输口令。
             MainActivityGate.enterInternal();
-            startActivity(new android.content.Intent(this, CameraPreviewActivity.class));
+            startActivity(new Intent(MainActivity.this, CameraGuardActivity.class));
         }));
-
-        // 2.7.6：覆盖安装后 prefs 里 camOn 仍是 true，但服务早已被系统杀掉
-        // —— 开关显示"开"、点预览却报"服务没在跑"（真机复现）。
-        // 这里做一次自愈：开关为开但服务不在，就重新拉起来。
-        if (GuardState.camOn(this) && PostureMonitor.current() == null) {
-            android.util.Log.i("Guard", "camOn=true 但监控未运行，自愈拉起");
-            CameraGuardService.start(this);
-        }
-
-        camDistanceEdit = addEdit(box(), "离得太近的距离阈值（厘米，15–60）",
-                GuardState.camDistanceCm(this), Ui.INPUT_NUMBER);
-        camDistanceEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        camDistanceEdit.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                try {
-                    GuardState.setCamDistanceCm(this,
-                            Integer.parseInt(camDistanceEdit.getText().toString().trim()));
-                } catch (NumberFormatException ignored) {
-                }
-                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
-                refresh();
-                return true;
-            }
-            return false;
-        });
-
-        camPosture = new Switch(this);
-        camPosture.setText("躺着看的时候提醒");
-        camPosture.setTextSize(14);
-        camPosture.setTextColor(Ui.INK);
-        camPosture.setChecked(GuardState.camPosture(this));
-        camPosture.setOnCheckedChangeListener((b, c) -> GuardState.setCamPosture(this, c));
-        box().addView(camPosture);
-
-        camWalk = new Switch(this);
-        camWalk.setText("走路看手机时提醒");
-        camWalk.setTextSize(14);
-        camWalk.setTextColor(Ui.INK);
-        camWalk.setChecked(GuardState.camWalk(this));
-        camWalk.setOnCheckedChangeListener((b, c) -> GuardState.setCamWalk(this, c));
-        box().addView(camWalk);
-
-        // 2.8.0：家长可选「必须检测到人脸且姿势正确才能看」。
-        // 不勾选：人离开画面就不检测（默认，避免把正常使用锁死）。
-        // 勾选：看不到脸 = 违规。防止孩子把手机架在侧边、人躲出画面继续看。
-        camRequireFace = new Switch(this);
-        camRequireFace.setText("必须看着屏幕（看不到脸就不让看）");
-        camRequireFace.setTextSize(14);
-        camRequireFace.setTextColor(Ui.INK);
-        camRequireFace.setChecked(GuardState.camRequireFace(this));
-        camRequireFace.setOnCheckedChangeListener((b, c) -> {
-            GuardState.setCamRequireFace(this, c);
-            Toast.makeText(this, c ? "已开启：看不到脸会被拦"
-                    : "已关闭：离开画面不拦", Toast.LENGTH_SHORT).show();
-        });
-        box().addView(camRequireFace);
-
-        camEat = new Switch(this);
-        camEat.setText("边吃边看时提醒（误报率偏高）");
-        camEat.setTextSize(14);
-        camEat.setTextColor(Ui.INK);
-        camEat.setChecked(GuardState.camEat(this));
-        camEat.setOnCheckedChangeListener((b, c) -> GuardState.setCamEat(this, c));
-        box().addView(camEat);
-
         // ── 游戏管控 ────────────────────────────────────────
         page = TabBar.TAB_CONFIG;
         box().addView(Ui.header(this, "游戏管控"));
@@ -1593,12 +1495,15 @@ public class MainActivity extends Activity {
             statusPill.setBackground(Ui.round(
                     !on ? Ui.SUB : (pausedHero ? Ui.ORANGE : Ui.PRIMARY), 14, this));
         }
+        // 2.9.54：主数字改成「本轮还剩」—— 家长 5 秒内要回答的是
+        // "孩子还能玩多久"，而不是一个只增不减的累计值（UX 审查指出）。
+        // 进度条方向与主数字保持一致（都是剩余）。
         if (heroBig != null) {
-            heroBig.setText("今日已用 " + (GuardState.todayMs(this) / 60000L) + " 分钟");
+            heroBig.setText(String.format(Locale.US, "本轮还剩 %d:%02d",
+                    leftSafe / 60000L, (leftSafe % 60000L) / 1000L));
         }
         if (heroSub != null) {
-            heroSub.setText("本轮还剩 " + (leftSafe / 60000L) + " 分 "
-                    + String.format(Locale.US, "%02d", (leftSafe % 60000L) / 1000L) + " 秒"
+            heroSub.setText("今日已用 " + (GuardState.todayMs(this) / 60000L) + " 分钟"
                     + "　·　今日答题 " + GuardState.todayAnswered(this) + " 轮"
                     + "\n" + (restLeft < 0 ? "不作息提醒"
                     : "约 " + (restLeft / 60000L) + " 分 "
@@ -1690,7 +1595,7 @@ public class MainActivity extends Activity {
         }
         if (pinModeInfo != null) {
             pinModeInfo.setText("口令＝把屏幕上时间的「时 + 分」之和倒过来输入（如 16:34 → 50 → 05；07:42 → 49 → 94），每分钟变一次（倒过来若有前导 0，按不按都算）；"
-                    + "输错 1 次即锁定，锁定时长＝max(10 分钟, 观看阈值)。规则印在《家长交付卡》上。");
+                    + "输错 1 次即锁定，锁定时长＝当前观看阈值（最少 1 分钟）。规则印在《家长交付卡》上。");
             pinModeInfo.setTextColor(Ui.SUB);
         }
         refreshDevices();

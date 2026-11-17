@@ -139,7 +139,7 @@ for line in body.split("\n"):
         out.setdefault(cur, []).append(h.group(1))
 want = {
     "TAB_DATA": {"详细状态"},
-    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","距离与姿势提醒（摄像头）","游戏管控"},
+    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},
     "TAB_APP": {"账号","远程管理","关于","说明"},
     "TAB_DIAG": {"自检（为什么不提醒）","权限","题库"},
 }
@@ -332,7 +332,7 @@ grep -q "PREVIEW_GAP_MS = 110L" $P && ok "预览实时（约9fps）" || no "仍�
 grep -q "FULLSCREEN_AFTER_MS = 3_000L" $P && ok "违规3秒才升级全屏（小窗口先提示）" || no "缺分级提示"
 grep -q "LYING_AXIS_COS = 0.32f" $P && ok "躺姿阈值收紧（坐着不误报）" || no "坐直也报"
 grep -q "isInternalHop" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "内部跳转不撤销家长模式" || no "返回变占位页"
-grep -q "camOn=true 但监控未运行" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
+grep -q "camOn(this) && PostureMonitor.current() == null" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "相机服务自愈拉起" || no "假开启"
 
 echo "── 2.9.0 无障碍顶题 ──"
 A=PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizAccessibilityService.java

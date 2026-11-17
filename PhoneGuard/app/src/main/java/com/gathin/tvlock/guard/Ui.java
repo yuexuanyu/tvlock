@@ -25,17 +25,21 @@ public final class Ui {
     public static final int BG        = Color.parseColor("#EAF3FF"); // 浅天蓝背景
     public static final int CARD      = Color.parseColor("#FFFFFF"); // 卡片白
     public static final int INK       = Color.parseColor("#3A4A66"); // 主文字 柔墨蓝
-    public static final int SUB       = Color.parseColor("#8C9AB5"); // 次文字
-    public static final int PRIMARY   = Color.parseColor("#54A0FF"); // 主色 卡通蓝
-    public static final int PRIMARY_DK= Color.parseColor("#3B86E0"); // 主色按下/深蓝字
+    // 2.9.54：对比度修偏（WCAG AA 实测）
+    //   SUB #8C9AB5 on 白=2.84:1、on BG=2.53:1  → 全 App 20 处 13sp 说明文字不达标
+    //   白字 on PRIMARY #54A0FF=2.68:1          → 主按钮字难读
+    // 改用：#667795（白底 4.53:1）/ #2563BE（白字 5.82:1）
+    public static final int SUB       = Color.parseColor("#667795"); // 次文字（AA 达标）
+    public static final int PRIMARY   = Color.parseColor("#2563BE"); // 主色 深蓝（白字 5.82:1）
+    public static final int PRIMARY_DK= Color.parseColor("#1E4F9C"); // 主色按下/深蓝字
     public static final int SOFT      = Color.parseColor("#E8F1FF"); // 浅蓝底（未选中）
     public static final int SOFT_LINE = Color.parseColor("#D9E6FB"); // 浅蓝描边
     public static final int GREEN     = Color.parseColor("#4FD1A0"); // 答对 柔绿
     public static final int RED       = Color.parseColor("#FF8F9C"); // 答错 柔红
     public static final int YELLOW    = Color.parseColor("#FFD66B"); // 高亮黄
     public static final int ORANGE    = Color.parseColor("#FFB15C"); // 橙
-    public static final int GOOD_TXT  = Color.parseColor("#2E9E78"); // 状态成功文字
-    public static final int BAD_TXT   = Color.parseColor("#E26A78"); // 状态警示文字
+    public static final int GOOD_TXT  = Color.parseColor("#1F7A5C"); // 状态成功文字（AA 达标）
+    public static final int BAD_TXT   = Color.parseColor("#B3323F"); // 状态警示文字（AA 达标）
 
     /** 默认圆角（dp）。 */
     public static final int R = 18;

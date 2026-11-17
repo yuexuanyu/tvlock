@@ -299,6 +299,17 @@ CREATE TABLE IF NOT EXISTS crash_reports (
     created    INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_crash_account ON crash_reports(account_id, created);
+-- 2.9.52：功能级授权（会员制：基础免费，这两个功能需会员或试用）
+--   feature: camera_guard（摄像头距离/姿势检测）| remote_data（家长远程看数据）
+--   trial_start: 首次开启的时刻（0 = 从未试用）
+--   granted_until: 手动开通的到期时刻（0 = 未开通）
+CREATE TABLE IF NOT EXISTS feature_grants (
+    account_id   INTEGER NOT NULL,
+    feature      TEXT NOT NULL,
+    trial_start  INTEGER DEFAULT 0,
+    granted_until INTEGER DEFAULT 0,
+    PRIMARY KEY (account_id, feature)
+);
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
@@ -611,6 +622,78 @@ class Store:
         if ok:
             self.bump_quiz_version()
         return ok
+
+    # ---------- 2.9.52 功能级授权（会员制） ----------
+    # 基础功能（计时、答题、休息）永久免费；
+    # 两个高级功能需要会员开通或 7 天免费试用：
+    #   camera_guard 摄像头距离/姿势检测
+    #   remote_data  家长远程看数据
+    FEATURES = ("camera_guard", "remote_data")
+    TRIAL_DAYS = 7
+
+    def feature_state(self, account_id, feature):
+        """返回该功能状态：{enabled, reason, trial_left_ms, granted_until}。
+
+        reason 取值：granted（已开通）/ trial（试用中）/ trial_expired（试用已结束）
+                    / not_started（从未试用，可开始试用）
+        """
+        now = int(time.time())
+        con = self._conn()
+        try:
+            r = con.execute(
+                "SELECT trial_start,granted_until FROM feature_grants "
+                "WHERE account_id=? AND feature=?", (account_id, feature)).fetchone()
+        finally:
+            con.close()
+        trial_start = int(r["trial_start"] or 0) if r else 0
+        granted = int(r["granted_until"] or 0) if r else 0
+        # 会员开通优先
+        if granted > now:
+            return {"enabled": True, "reason": "granted",
+                    "trial_left_ms": 0, "granted_until": granted}
+        if trial_start > 0:
+            end = trial_start + self.TRIAL_DAYS * SUB_DAY
+            if end > now:
+                return {"enabled": True, "reason": "trial",
+                        "trial_left_ms": (end - now) * 1000, "granted_until": granted}
+            return {"enabled": False, "reason": "trial_expired",
+                    "trial_left_ms": 0, "granted_until": granted}
+        return {"enabled": False, "reason": "not_started",
+                "trial_left_ms": self.TRIAL_DAYS * SUB_DAY * 1000,
+                "granted_until": granted}
+
+    def feature_start_trial(self, account_id, feature):
+        """开始试用（只记首次时刻，重复调用不延长）。"""
+        now = int(time.time())
+        con = self._conn()
+        try:
+            con.execute(
+                "INSERT INTO feature_grants(account_id,feature,trial_start,granted_until) "
+                "VALUES(?,?,?,0) ON CONFLICT(account_id,feature) DO UPDATE SET "
+                "trial_start=CASE WHEN trial_start=0 THEN ? ELSE trial_start END",
+                (account_id, feature, now, now))
+            con.commit()
+        finally:
+            con.close()
+        return self.feature_state(account_id, feature)
+
+    def feature_grant(self, account_id, feature, days):
+        """手动开通/续期（管理员用）。days<=0 表示取消开通。"""
+        now = int(time.time())
+        until = now + days * SUB_DAY if days > 0 else 0
+        con = self._conn()
+        try:
+            con.execute(
+                "INSERT INTO feature_grants(account_id,feature,trial_start,granted_until) "
+                "VALUES(?,?,0,?) ON CONFLICT(account_id,feature) DO UPDATE SET "
+                "granted_until=?", (account_id, feature, until, until))
+            con.commit()
+        finally:
+            con.close()
+        return self.feature_state(account_id, feature)
+
+    def features_all(self, account_id):
+        return {f: self.feature_state(account_id, f) for f in self.FEATURES}
 
     # ---------- 2.2.7 账号级统一配置 ----------
     CONFIG_KEYS = ("grade", "subjects", "watch_minutes", "questions_per_round",
@@ -2041,6 +2124,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_set_config()
         if p == "/api/v1/phone/poll":
             return self.api_phone_poll()
+        # 2.9.52：功能级授权（会员制）。**判定只在云端**，客户端不本地算。
+        if p == "/api/v1/feature":
+            return self.api_feature()
         # 2.3.0：手机端给其他设备下命令
         if p == "/api/v1/cmd":
             return self.api_cmd()
@@ -2072,6 +2158,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.admin_voucher()
         if p == "/admin/subscription":
             return self.admin_subscription()
+        # 2.9.52：功能级授权手动开通（会员制，暂不接支付）
+        if p == "/admin/feature":
+            return self.admin_feature()
         # 2.1.6：开发机直接上传发布物（需 X-Admin-Token；未设口令时接口关闭）
         if p == "/admin/upload-apk":
             return self.admin_upload_apk()
@@ -2525,6 +2614,30 @@ document.getElementById('d').addEventListener('submit', async (e) => {
           <h3>续期结果</h3><p>%s</p><p class=hint>电视本地管控一直免费，不受影响。
           <a href=/home>返回我的电视</a></p></div></div>""" % esc(msg)))
 
+    def admin_feature(self):
+        """2.9.52：手动开通某个付费功能（管理员用）。
+
+        参数（form 或 query）：username、feature、days（0=取消开通）。
+        例：/admin/feature?username=xxx&feature=camera_guard&days=365
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        f = self._form()
+        username = (f.get("username") or [""])[0].strip()
+        feature = (f.get("feature") or [""])[0].strip()
+        try:
+            days = int((f.get("days") or ["365"])[0])
+        except ValueError:
+            return self._json(400, {"error": "days 必须是整数"})
+        if not username or feature not in STORE.FEATURES:
+            return self._json(400, {"error": "username/feature 无效"})
+        acc = STORE.account_by_name(username)
+        if not acc:
+            return self._json(404, {"error": "账号不存在"})
+        st = STORE.feature_grant(int(acc["id"]), feature, days)
+        return self._json(200, {"ok": True, "username": username,
+                                "feature": feature, "state": st})
+
     def admin_voucher(self):
         """运维生成兑换码（线下收款后发码）。"""
         if not self._admin_ok():
@@ -2725,6 +2838,35 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(200, {"ok": True, "config": cfg})
         STORE.enqueue(dev, op, args, acc)
         return self._json(200, {"ok": True})
+
+    def api_feature(self):
+        """2.9.52：功能授权查询/开通试用。GET=查状态，POST={action:"trial",feature}。
+
+        **所有判定都在云端完成**，客户端只拿结果，改本地数据无法绕过。
+        请求需要登录 token（X-Token）。
+        """
+        tok = self.headers.get("X-Account-Token", "")
+        sess = STORE.session(tok) if tok else None
+        if not sess:
+            return self._json(401, {"error": "请先登录"})
+        aid = int(sess["account_id"])
+        if self.command == "GET":
+            return self._json(200, {"ok": True, "features": STORE.features_all(aid)})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        action = body.get("action", "")
+        feature = body.get("feature", "")
+        if feature not in STORE.FEATURES:
+            return self._json(400, {"error": "未知功能"})
+        if action == "trial":
+            st = STORE.feature_start_trial(aid, feature)
+            return self._json(200, {"ok": True, "state": st})
+        return self._json(400, {"error": "未知操作"})
 
     def api_phone_poll(self):
         """手机端轮询：上报状态 + 取待执行命令 + 取最新配置。

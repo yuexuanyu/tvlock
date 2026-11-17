@@ -56,6 +56,12 @@
             </intent-filter>
         </activity>
 
+        <!-- 2.9.52：摄像头检测独立菜单页（收费功能，云端校验授权） -->
+        <activity
+            android:name=".CameraGuardActivity"
+            android:exported="false"
+            android:label="摄像头检测" />
+
         <!-- 2.3.9：摄像头检测对照页（家长调试用，不进最近任务） -->
         <activity
             android:name=".CameraPreviewActivity"

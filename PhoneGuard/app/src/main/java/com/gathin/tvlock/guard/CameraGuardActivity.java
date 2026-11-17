@@ -1,0 +1,353 @@
+package com.gathin.tvlock.guard;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * 2.9.52：摄像头检测——**独立菜单页**。
+ *
+ * <p>用户要求：把摄像头检测从配置页抽出来单独一个菜单，并且它属于
+ * **收费功能**（会员制：基础功能免费，此功能需会员开通或 7 天试用）。
+ *
+ * <p><b>防破解要点</b>：是否可用**只在云端判定**（{@link FeatureGate}）。
+ * 页面打开时向云端确认授权；未开通则整页置灰，只留「免费试用 7 天」和
+ * 「去开通」入口。改本地数据或破解 APK 都不解锁。
+ *
+ * <p>设置项改完需点底部「保存」，不再像旧版那样点一下立即生效 ——
+ * 用户要求「单独的保存按钮」。
+ */
+public class CameraGuardActivity extends Activity {
+
+    private Switch camSwitch;
+    private Switch camPosture;
+    private Switch camWalk;
+    private Switch camEat;
+    private Switch camRequireFace;
+    private EditText camDistanceEdit;
+
+    /** 云端授权是否通过（false 时整页禁用）。 */
+    private boolean licensed;
+
+    private LinearLayout body;
+    private TextView statusView;
+    private Button trialBtn;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("摄像头检测");
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, pad, pad, pad);
+
+        // ── 标题 + 授权状态 ──
+        TextView title = new TextView(this);
+        title.setText("摄像头检测");
+        title.setTextSize(22);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(Ui.INK);
+        root.addView(title);
+
+        TextView note = new TextView(this);
+        note.setTextSize(13);
+        note.setTextColor(Ui.SUB);
+        note.setLineSpacing(Ui.dp(this, 3), 1f);
+        note.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 10));
+        note.setText("打开后，前置摄像头会在亮屏时偶尔看一眼（约每 1.5 秒一帧；"
+                + "违规时加密、检测预览时约 0.1 秒一帧），只在本机判断距离和姿势："
+                + "离太近、躺着看、边走边看、边吃边看。\n"
+                + "不录像、不截图、不上传；关掉开关立刻停止取帧。");
+        root.addView(note);
+
+        statusView = new TextView(this);
+        statusView.setTextSize(14);
+        statusView.setTextColor(Ui.PRIMARY_DK);
+        statusView.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 8));
+        root.addView(statusView);
+
+        trialBtn = Ui.primary(this, "免费试用 7 天", v -> onStartTrial());
+        trialBtn.setVisibility(View.GONE);
+        root.addView(trialBtn);
+
+        // ── 设置区（未授权时整体禁用）──
+        body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, Ui.dp(this, 12), 0, 0);
+        buildSettings(body);
+        root.addView(body);
+
+        // ── 底部固定按钮：保存 ──
+        Button save = Ui.primary(this, "保存", v -> onSave());
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        sp.topMargin = Ui.dp(this, 24);
+        save.setLayoutParams(sp);
+        root.addView(save);
+
+        sv.addView(root);
+        setContentView(sv);
+
+        // 打开时向云端确认授权（不本地判定）
+        refreshLicense();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 2.9.53：接上家长界面门禁 —— 否则家长在这页改设置时计时照跑、
+        // 到点答题页会盖在这页上（UX 审查指出的问题）。
+        MainActivityGate.onResume();
+        GuardState.setParentUiPaused(this, true);
+        refreshLicense();
+    }
+
+    @Override
+    protected void onPause() {
+        MainActivityGate.onPause();
+        GuardState.setParentUiPaused(this, false);
+        super.onPause();
+    }
+
+    /**
+     * 2.9.53：向云端确认授权（**必须在后台线程**）。
+     *
+     * <p>真机/审查发现：旧版在 onCreate/onResume 里同步调 refreshLicense()，
+     * 里面是同步 HttpURLConnection —— targetSdk 34 会抛 NetworkOnMainThreadException，
+     * 而 FeatureGate.refresh 用 catch(Throwable) 吞掉 → 恒返回 false →
+     * **付费功能对所有人永久锁定，包括已付费家长**。
+     */
+    private void refreshLicense() {
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                ok = FeatureGate.refresh(this)
+                        && FeatureGate.enabled(this, FeatureGate.CAMERA_GUARD);
+            } catch (Throwable ignored) {
+            }
+            final boolean okf = ok;
+            licensed = okf;
+            runOnUiThread(() -> applyLicenseUi(okf));
+        }, "license-check").start();
+    }
+
+    private void applyLicenseUi(final boolean ok) {
+            if (statusView != null) {
+                statusView.setText(ok
+                        ? ("已开通 · " + FeatureGate.describe(this, FeatureGate.CAMERA_GUARD))
+                        : ("未开通 · " + FeatureGate.describe(this, FeatureGate.CAMERA_GUARD)));
+                statusView.setTextColor(ok ? Ui.GREEN : Ui.BAD_TXT);
+            }
+            if (trialBtn != null) {
+                boolean canTrial = !ok && "not_started".equals(
+                        FeatureGate.reason(FeatureGate.CAMERA_GUARD));
+                trialBtn.setVisibility(canTrial ? View.VISIBLE : View.GONE);
+            }
+            setBodyEnabled(ok);
+    }
+
+    /** 整页设置项的启用/禁用（视觉 + 不可点）。 */
+    private void setBodyEnabled(boolean on) {
+        if (body == null) {
+            return;
+        }
+        body.setAlpha(on ? 1f : 0.4f);
+        setEnabledDeep(body, on);
+        // 2.9.53：**未授权时不再停摄像头**。
+        // 旧版一未授权就 stopCamera()，导致断网 30 分钟就把服务停掉，
+        // 而 camOn 仍为 true → "开关开着其实没跑"，且休息页的护眼约束
+        // 因 faceSeenRecently 恒 false 而静默失效。
+        // 现在只禁用界面；是否真的该停由家长主动关开关决定。
+    }
+
+    private void setEnabledDeep(View v, boolean on) {
+        v.setEnabled(on);
+        v.setClickable(on);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                setEnabledDeep(g.getChildAt(i), on);
+            }
+        }
+    }
+
+    private void onStartTrial() {
+        if (FeatureGate.startTrial(this, FeatureGate.CAMERA_GUARD)) {
+            Toast.makeText(this, "已开始 7 天试用", Toast.LENGTH_SHORT).show();
+            refreshLicense();
+        } else {
+            Toast.makeText(this, "开通失败，请检查网络或先登录账号", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 保存：把界面上的值写入配置，并按需启停相机服务。 */
+    private void onSave() {
+        if (!licensed) {
+            Toast.makeText(this, "该功能未开通，无法保存", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean wantCam = camSwitch != null && camSwitch.isChecked();
+        GuardState.setCamPosture(this, camPosture != null && camPosture.isChecked());
+        GuardState.setCamWalk(this, camWalk != null && camWalk.isChecked());
+        GuardState.setCamEat(this, camEat != null && camEat.isChecked());
+        GuardState.setCamRequireFace(this, camRequireFace != null && camRequireFace.isChecked());
+        if (camDistanceEdit != null) {
+            try {
+                int cm = Integer.parseInt(camDistanceEdit.getText().toString().trim());
+                GuardState.setCamDistanceCm(this, Math.max(15, Math.min(60, cm)));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (wantCam) {
+            String err = CameraGuardService.start(this);
+            if (err != null) {
+                Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                return;
+            }
+            GuardState.setCamOn(this, true);
+        } else {
+            stopCamera();
+            GuardState.setCamOn(this, false);
+        }
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        finish();   // 内部跳转标记由 MainActivity.onResume 自动配平
+    }
+
+    private void stopCamera() {
+        try {
+            stopService(new android.content.Intent(this, CameraGuardService.class));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 构建设置项。 */
+    private void buildSettings(LinearLayout box) {
+        camSwitch = new Switch(this);
+        camSwitch.setTextSize(14);
+        camSwitch.setTextColor(Ui.INK);
+        camSwitch.setText("启用摄像头提醒");
+        camSwitch.setChecked(GuardState.camOn(this));
+        box.addView(camSwitch);
+
+        box.addView(Ui.ghost(this, "打开检测预览（对照测试）", v -> {
+            if (!licensed) {
+                Toast.makeText(this, "该功能未开通", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            startActivity(new android.content.Intent(this, CameraPreviewActivity.class));
+        }));
+
+        // 距离阈值
+        TextView dLabel = new TextView(this);
+        dLabel.setTextSize(13);
+        dLabel.setTextColor(Ui.SUB);
+        dLabel.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 4));
+        dLabel.setText("离得太近的距离阈值（厘米，15–60）");
+        box.addView(dLabel);
+
+        camDistanceEdit = new EditText(this);
+        camDistanceEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        camDistanceEdit.setText(String.valueOf(GuardState.camDistanceCm(this)));
+        box.addView(camDistanceEdit);
+        box.addView(margin(Ui.dp(this, 10)));
+
+        camPosture = new Switch(this);
+        camPosture.setTextSize(14);
+        camPosture.setTextColor(Ui.INK);
+        camPosture.setText("躺着看的时候提醒");
+        camPosture.setChecked(GuardState.camPosture(this));
+        box.addView(camPosture);
+
+        camWalk = new Switch(this);
+        camWalk.setTextSize(14);
+        camWalk.setTextColor(Ui.INK);
+        camWalk.setText("走路看手机时提醒");
+        camWalk.setChecked(GuardState.camWalk(this));
+        box.addView(camWalk);
+
+        camEat = new Switch(this);
+        camEat.setTextSize(14);
+        camEat.setTextColor(Ui.INK);
+        camEat.setText("边吃边看时提醒");
+        camEat.setChecked(GuardState.camEat(this));
+        box.addView(camEat);
+
+        camRequireFace = new Switch(this);
+        camRequireFace.setTextSize(14);
+        camRequireFace.setTextColor(Ui.INK);
+        camRequireFace.setText("必须看着屏幕（看不到脸就不让看）");
+        camRequireFace.setChecked(GuardState.camRequireFace(this));
+        box.addView(camRequireFace);
+
+        box.addView(margin(Ui.dp(this, 12)));
+        box.addView(Ui.ghost(this, "摄像头诊断日志（发给售后）", v -> showDiag()));
+    }
+
+    /** 2.9.52：读取 CAM_DIAG.log 尾部（日志实际写在外置私有目录）。 */
+    private void showDiag() {
+        String text = readDiagTail(8000);
+        final String body = (text == null || text.isEmpty())
+                ? "还没有摄像头诊断记录。\n先打开「启用摄像头提醒」，正常用一会儿再来。"
+                : text;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("摄像头诊断日志")
+                .setMessage(body)
+                .setPositiveButton("复制", (d, w) -> {
+                    android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager)
+                                    getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("cam", body));
+                        Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private String readDiagTail(int maxBytes) {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) {
+                dir = getFilesDir();
+            }
+            java.io.File f = new java.io.File(dir, "CAM_DIAG.log");
+            if (!f.exists()) {
+                return "";
+            }
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+            try {
+                long len = raf.length();
+                long from = Math.max(0, len - maxBytes);
+                raf.seek(from);
+                byte[] buf = new byte[(int) (len - from)];
+                raf.readFully(buf);
+                return new String(buf, java.nio.charset.StandardCharsets.UTF_8);
+            } finally {
+                raf.close();
+            }
+        } catch (Throwable t) {
+            return "读取失败：" + t;
+        }
+    }
+
+    private View margin(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, h));
+        return v;
+    }
+}
