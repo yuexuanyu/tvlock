@@ -44,6 +44,8 @@ public final class RestOverlay {
     /** 2.9.31：上次落盘的 restedMs，避免每秒写 prefs。 */
     private static long lastSavedMs;
     private static Context cachedApp;
+    /** 2.9.64：休息页显示时刻，用于 isShowing() 的时间门控可见性复检。 */
+    private static volatile long shownAtMs;
     private static final Runnable ticker = new Runnable() {
         @Override
         public void run() {
@@ -139,7 +141,31 @@ public final class RestOverlay {
     private static final long PHASE2_MS = 24_000L;
 
     public static boolean isShowing() {
-        return root != null;
+        View r = root;
+        if (r == null) {
+            return false;
+        }
+        // 2.9.64：**时间门控的可见性复检**（与 QuizOverlay 同款）。
+        // 真机死锁：休息页窗口被系统移除/隐藏后 root 仍非空 → isShowing() 恒 true
+        // → GuardService 每个 tick 都在「答题/休息页正在显示」提前 return
+        // → **再也不弹题**，而且日志被 noteSkip 限流、完全静默。
+        // 显示后 3 秒内不判（窗口还没走完 layout，isShown() 必然 false）。
+        if (System.currentTimeMillis() - shownAtMs < 3_000L) {
+            return true;
+        }
+        if (!r.isAttachedToWindow() || !r.isShown()) {
+            GuardState.diag(cachedApp, "RestOverlay.isShowing 复检：窗口已失效（attached="
+                    + r.isAttachedToWindow() + " shown=" + r.isShown() + "），清理");
+            try {
+                if (wm != null) {
+                    wm.removeViewImmediate(r);
+                }
+            } catch (Throwable ignored) {
+            }
+            root = null;
+            return false;
+        }
+        return true;
     }
 
     public static boolean show(Context ctx) {
@@ -239,6 +265,7 @@ public final class RestOverlay {
             wlp.gravity = Gravity.TOP | Gravity.START;
             wm.addView(box, wlp);
             root = box;
+            shownAtMs = System.currentTimeMillis();
             UI.post(ticker);
             android.util.Log.i("Guard", "rest overlay shown");
             return true;

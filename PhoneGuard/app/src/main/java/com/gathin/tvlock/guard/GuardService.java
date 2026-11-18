@@ -567,7 +567,14 @@ public class GuardService extends Service {
      */
     private String lastSkipReason = "";
 
+    private int skipTicks = 0;
+
     private void noteSkip(String reason) {
+        // 2.9.64：排障期加一条低频诊断（每 6 tick 约 30 秒），
+        // 否则同一原因被限流后完全静默，分不清"没跑"还是"一直跳过"。
+        if (++skipTicks % 6 == 0) {
+            Log.i("Guard", "skip(持续): " + reason);
+        }
         if (reason.equals(lastSkipReason)) {
             return;
         }

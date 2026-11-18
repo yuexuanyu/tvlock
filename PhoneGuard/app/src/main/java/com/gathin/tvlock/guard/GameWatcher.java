@@ -80,13 +80,40 @@ public final class GameWatcher {
         // 只在切换应用时打一条，别每 5 秒刷屏
         if (!info.pkg.equals(lastLogged)) {
             lastLogged = info.pkg;
+            // 2.9.60：同时记录两个数据源的读数，便于定位"识别成桌面"这类误判
             Log.i(TAG, "foreground=" + info.pkg + " isGame=" + info.isGame
-                    + " label=" + info.label);
+                    + " label=" + info.label
+                    + " | a11y=" + QuizAccessibilityService.lastForegroundPkg()
+                    + "(fresh=" + QuizAccessibilityService.foregroundFresh(5 * 60_000L) + ")");
         }
         return info;
     }
 
+    /**
+     * 2.9.60：优先用**无障碍**感知的真实前台。
+     *
+     * <p>真机事故：抖音横屏全屏播放时没有新的 MOVE_TO_FOREGROUND 事件
+     * （视频一直停在同一个 Activity），走 {@link #lastUsedPackage} 兜底，
+     * 而它按"最近使用时间"排序 —— 桌面 com.miui.home 被系统频繁刷新，
+     * 于是把抖音识别成桌面。结果 GuardService 认为"前台是桌面/自己人"，
+     * 到点不弹题（真机日志：本轮剩=0s 但识别前台=com.miui.home）。
+     *
+     * <p>无障碍的 TYPE_WINDOW_STATE_CHANGED 是窗口真的变了才回调，
+     * 比 UsageStats 准。但它只在切换时更新，应用一直停着不会重复回调，
+     * 所以**只当它非空且不是桌面时采信**，其余仍走原来的兜底。
+     */
     private static String topPackage(Context ctx) {
+        // 只在 a11y 记录**新鲜**时采信（应用一直停着不回调，旧值不可信）
+        String a11y = QuizAccessibilityService.lastForegroundPkg();
+        // 2.9.64：**必须排除自己的包名**。
+        // 真机事故：答题 overlay 显示时，a11y 记下的是我们自己的包名（com.ts.guard），
+        // 等 overlay 关掉后这条记录还在 5 分钟窗口内 → 被当成"前台是答题锁"
+        // → GuardService 认为家长界面在前台 → 到点永远不弹题。
+        if (a11y != null && !a11y.isEmpty() && !isLauncher(a11y)
+                && !a11y.startsWith(ctx.getPackageName())
+                && QuizAccessibilityService.foregroundFresh(5 * 60_000L)) {
+            return a11y;
+        }
         try {
             UsageStatsManager usm =
                     (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
@@ -117,6 +144,17 @@ public final class GameWatcher {
             Log.w(TAG, "queryEvents 失败", t);
             return null;
         }
+    }
+
+    /** 是否是桌面/系统界面（这些不能当"孩子在用某个 App"）。 */
+    private static boolean isLauncher(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return true;
+        }
+        String p = pkg.toLowerCase();
+        return p.contains("launcher") || p.contains("miui.home")
+                || p.equals("android") || p.contains("com.android.systemui")
+                || p.contains("permissioncontroller");
     }
 
     private static String lastUsedPackage(UsageStatsManager usm, long now) {

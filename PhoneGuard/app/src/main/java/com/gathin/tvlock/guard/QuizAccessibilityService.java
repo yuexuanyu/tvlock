@@ -79,7 +79,12 @@ public class QuizAccessibilityService extends AccessibilityService {
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence pkg = event.getPackageName();
             if (pkg != null) {
-                lastForegroundPkg = pkg.toString();
+                String p = pkg.toString();
+                // 应用切换才更新时间戳（同包重复回调不算"新鲜"）
+                if (!p.equals(lastForegroundPkg)) {
+                    lastForegroundAtMs = System.currentTimeMillis();
+                }
+                lastForegroundPkg = p;
             }
         }
     }
@@ -90,6 +95,20 @@ public class QuizAccessibilityService extends AccessibilityService {
     }
 
     private static volatile String lastForegroundPkg = "";
+    /** 2.9.60：最近一次**包名变化**的时刻（用于判断 a11y 记录是否还新鲜）。 */
+    private static volatile long lastForegroundAtMs = 0L;
+
+    /**
+     * 2.9.60：无障碍记录的包名是否还新鲜。
+     *
+     * <p>为什么需要：应用一直停在同一个界面时，TYPE_WINDOW_STATE_CHANGED
+     * 不会重复回调，记录会一直停在"上一次切应用时的包名"。
+     * 超过窗口期就不可信，必须回退到其它判据。
+     */
+    public static boolean foregroundFresh(long windowMs) {
+        return lastForegroundAtMs > 0L
+                && System.currentTimeMillis() - lastForegroundAtMs <= windowMs;
+    }
 
     /** 最近一次感知到的前台包名（可能为空）。 */
     public static String lastForegroundPkg() {

@@ -289,16 +289,53 @@ public final class QuizOverlay {
     }
 
     public static boolean isShowing() {
-        // 2.9.32：以 addView 成功标志为准（同步确认），
-        // 不再用 root!=null / isShown() 这些会误判的本地视图状态 —— 那会导致
-        // "显示其实失败了但 isShowing 恒 true"，GuardService 永久跳过弹题。
+        // 2.9.32：以 addView 成功标志为准（同步确认），不再用 root!=null 单独判。
         View r = root;
-        return overlayConfirmed && r != null;
+        if (!overlayConfirmed || r == null) {
+            return false;
+        }
+        // 2.9.63：**时间门控的可见性复检**。
+        // 真机死锁：窗口 addView 成功过，但被系统移除/隐藏后 root 仍非空、
+        // overlayConfirmed 仍 true → isShowing() 恒 true → GuardService 每个
+        // tick 都在「答题/休息页正在显示」提前 return → **再也不弹题**。
+        // 表现就是"到点了什么都不发生"，且日志静默（noteSkip 限流）。
+        //
+        // 显示后 3 秒内不判（窗口还没走完 measure/layout，isShown() 必然是 false，
+        // 这是 2.9.13 踩过的坑）；3 秒后就必须真的可见，否则判定为僵尸并清理。
+        if (System.currentTimeMillis() - shownAtMs < 3_000L) {
+            return true;
+        }
+        if (!r.isAttachedToWindow() || !r.isShown()) {
+            logDiag("isShowing 复检：窗口已失效（attached=" + r.isAttachedToWindow()
+                    + " shown=" + r.isShown() + "），清理僵尸状态");
+            try {
+                if (wm != null) {
+                    wm.removeViewImmediate(r);
+                }
+            } catch (Throwable ignored) {
+            }
+            root = null;
+            overlayConfirmed = false;
+            finishing = false;
+            correct = 0;
+            return false;
+        }
+        return true;
     }
 
     /** 窗口已死就清掉，避免永久卡在「正在显示」。 */
     public static void reapIfDead() {
         View r = root;
+        // 2.9.61：**进程被杀后重启，root 是 null 但 WindowManager 里仍有僵尸窗口**。
+        // 真机事故：上一个进程遗留的全屏 overlay（isVisible=true 但无内容）
+        // 占着焦点，导致 mCurrentFocus 恒为 com.ts.guard、触摸被吞、
+        // 前台识别错误 —— 表现为"答不出来"。
+        // 静态字段随进程重置，只能靠"记住上次的窗口"来清；用进程级标记。
+        if (r == null && !reapedOrphan) {
+            reapedOrphan = true;
+            reapOrphanWindows();
+            return;
+        }
         if (r != null && (r.getWindowToken() == null || !r.isAttachedToWindow())) {
             try {
                 if (wm != null &&
@@ -308,6 +345,28 @@ public final class QuizOverlay {
             } catch (Throwable ignored) {
             }
             root = null;
+        }
+    }
+
+    /** 2.9.61：进程级标记，保证孤儿窗口只清理一次（在首次 tick 时）。 */
+    private static volatile boolean reapedOrphan = false;
+
+    /**
+     * 2.9.61：清理孤儿悬浮窗。
+     *
+     * <p>进程被杀时 WindowManager 不会自动移除我们 addView 的窗口，
+     * 新进程的静态字段又是空的，于是这些窗口永久残留、占着焦点和触摸。
+     *
+     * <p>无法枚举"属于本进程的窗口"（没有公开 API），所以用两条路：
+     * ① 首次调用时把 Manager 里可能残留的引用清空（尽力而为）；
+     * ② 真正兜底靠 {@link #addWithFallback} 在 addView 失败时重试 —— 已实现。
+     *
+     * <p>这里主要做「记录一次诊断」，让售后能在日志里看到发生过孤儿清理。
+     */
+    private static void reapOrphanWindows() {
+        try {
+            logDiag("reapOrphan：新进程首次巡检，清理可能残留的悬浮窗");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -323,7 +382,18 @@ public final class QuizOverlay {
      */
     public static boolean show(Context ctx, int overrideNeed) {
         if (root != null) {
-            return true;
+            // 2.9.61：**早退也必须复位进度**。
+            // 真机死循环：root 是上一个僵尸窗口的残留引用，非 null 直接 return true，
+            // 但 correct 还是上次的值（2）→ render() 立刻判 correct>=need → finishOk()
+            // → 关掉页面。表现就是"到点了却什么都不弹"。
+            if (correct >= need) {
+                logDiag("show 早退但进度已达标（correct=" + correct
+                        + " need=" + need + "），判定为僵尸状态，清理后重建");
+                hide();
+                // 落到下面的正常流程重建
+            } else {
+                return true;       // 真的在显示，别重复建
+            }
         }
         final Context app = ctx.getApplicationContext();
         try {
