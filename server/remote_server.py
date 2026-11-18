@@ -420,6 +420,22 @@ CREATE TABLE IF NOT EXISTS assigned_practice_targets (
     PRIMARY KEY (practice_id, child_id)
 );
 
+-- 2.9.68：师生绑定（老师生成班级码，家长在孩子端输入绑定）
+CREATE TABLE IF NOT EXISTS teacher_bind_codes (
+    code       TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,       -- 班级/老师名
+    created    INTEGER NOT NULL,
+    expires    INTEGER NOT NULL,
+    used_at    INTEGER
+);
+CREATE TABLE IF NOT EXISTS teacher_student_bindings (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_title TEXT NOT NULL,
+    child_id   INTEGER NOT NULL,
+    created    INTEGER NOT NULL,
+    UNIQUE(code_title, child_id)
+);
+
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
@@ -1653,7 +1669,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.2.0"
+SERVER_VERSION = "tvlock-remote/3.3.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1827,6 +1843,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_teacher_details()
         if p == "/api/v1/practices/mine":
             return self.api_practices_mine()
+        if p == "/api/v1/teacher/students":
+            return self.api_teacher_students()
         # 2.9.68：AI 直连配置（key 脱敏返回）
         if p == "/admin/ai/config":
             return self.api_ai_config_get()
@@ -2369,6 +2387,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_ai_confirm()
         if p == "/admin/practice/assign":
             return self.api_practice_assign()
+        if p == "/admin/teacher/code":
+            return self.api_teacher_code()
+        if p == "/api/v1/teacher/bind":
+            return self.api_teacher_bind()
         if p == "/admin/ai/parse":
             return self.api_ai_parse()
         if p == "/admin/ai/config":
@@ -3737,6 +3759,73 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             {"id": r["id"], "title": r["title"], "subject": r["subject"],
              "grade": r["grade"], "kp": r["kp"], "source": r["source"],
              "qcount": r["qcount"], "created": r["created"]} for r in rows]})
+
+    def api_teacher_code(self):
+        """老师生成班级绑定码（管理员 token，老师经 WorkBuddy/网页调用）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+        except Exception:
+            b = {}
+        title = (b.get("title") or "老师").strip()[:40]
+        code = secrets.token_hex(4).upper()       # 8 位
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            c.execute("INSERT INTO teacher_bind_codes(code,title,created,expires) "
+                      "VALUES(?,?,?,?)", (code, title, now, now + 3600))
+        return self._json(200, {"ok": True, "code": code, "title": title,
+                                "expires_in": 3600})
+
+    def api_teacher_bind(self):
+        """家长在孩子端输入班级码，绑定孩子（账号 token）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        code = (b.get("code") or "").strip().upper()
+        child_id = b.get("child_id") or 0
+        con = self._conn()
+        try:
+            cr = con.execute("SELECT * FROM teacher_bind_codes WHERE code=?", (code,)).fetchone()
+            ch = con.execute("SELECT id FROM child_profiles WHERE id=? AND account_id=?",
+                             (child_id, me["account_id"])).fetchone()
+        finally:
+            con.close()
+        if not cr or cr["used_at"] or cr["expires"] < int(time.time()):
+            return self._json(400, {"error": "班级码无效或已过期"})
+        if not ch:
+            return self._json(403, {"error": "孩子档案无效"})
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            c.execute("INSERT OR IGNORE INTO teacher_student_bindings"
+                      "(code_title,child_id,created) VALUES(?,?,?)",
+                      (cr["title"], child_id, now))
+            c.execute("UPDATE teacher_bind_codes SET used_at=? WHERE code=?", (now, code))
+        return self._json(200, {"ok": True, "teacher": cr["title"]})
+
+    def api_teacher_students(self):
+        """老师看自己绑定的学生列表（管理员 token）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT b.code_title, b.child_id, p.nickname, p.avatar_id, p.grade, "
+                "(SELECT COUNT(*) FROM challenge_results r WHERE r.child_id=b.child_id) AS rounds "
+                "FROM teacher_student_bindings b JOIN child_profiles p ON p.id=b.child_id "
+                "ORDER BY b.created DESC").fetchall()
+        finally:
+            con.close()
+        return self._json(200, {"ok": True, "students": [
+            {"teacher": r["code_title"], "child_id": r["child_id"],
+             "nickname": r["nickname"], "avatar_id": r["avatar_id"],
+             "grade": r["grade"], "rounds": r["rounds"]} for r in rows]})
 
     def api_practice_assign(self):
         """老师把某个关卡指派给孩子（管理员 token，老师经 WorkBuddy 调用）。"""

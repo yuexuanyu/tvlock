@@ -168,6 +168,8 @@ public class KidsHomeActivity extends Activity {
                 startActivity(new Intent(this, KidsRankActivity.class))));
         root.addView(Ui.ghost(this, "⚙️ 我的档案（名字 / 头像 / 年级）", v ->
                 showProfileDialog()));
+        root.addView(Ui.ghost(this, "🏫 绑定老师（输入老师给的班级码）", v ->
+                showBindTeacherDialog()));
         root.addView(Ui.ghost(this, "返回家长模式", v -> finish()));
     }
 
@@ -204,6 +206,49 @@ public class KidsHomeActivity extends Activity {
                         Toast.LENGTH_LONG).show());
             }
         }, "kid-sync").start();
+    }
+
+    /** 绑定老师：输入老师给的 8 位班级码。 */
+    private void showBindTeacherDialog() {
+        if (childId <= 0) {
+            Toast.makeText(this, "请先设置好名字并闯一次关", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.widget.EditText codeEd = new android.widget.EditText(this);
+        codeEd.setHint("8 位班级码");
+        codeEd.setSingleLine(true);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("绑定老师")
+                .setMessage("输入老师给你的班级码，老师就能看到你的答题情况、给你布置练习。")
+                .setView(codeEd)
+                .setPositiveButton("绑定", (d, w) -> {
+                    String code = codeEd.getText().toString().trim().toUpperCase();
+                    if (code.isEmpty()) {
+                        Toast.makeText(this, "请输入班级码", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new Thread(() -> {
+                        try {
+                            org.json.JSONObject req = new org.json.JSONObject();
+                            req.put("code", code);
+                            req.put("child_id", childId);
+                            String resp = ConfigSync.challengePost(this,
+                                    "/api/v1/teacher/bind", req.toString());
+                            org.json.JSONObject o = new org.json.JSONObject(resp);
+                            final String msg = o.optBoolean("ok")
+                                    ? ("已绑定老师：" + o.optString("teacher"))
+                                    : ("失败：" + o.optString("error"));
+                            runOnUiThread(() -> Toast.makeText(this, msg,
+                                    Toast.LENGTH_LONG).show());
+                        } catch (Exception e) {
+                            final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                            runOnUiThread(() -> Toast.makeText(this, "失败：" + msg,
+                                    Toast.LENGTH_LONG).show());
+                        }
+                    }, "bind-teacher").start();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void showProfileDialog() {
