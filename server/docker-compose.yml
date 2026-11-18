@@ -29,6 +29,12 @@ services:
       # 2.1.6 OTA 发布口令。留空 = 关闭上传接口（推荐默认关闭，要用时再填）。
       # 填了之后，开发机可以一条命令把 APK / 托管配置推上来，不用再拷文件。
       - TVLOCK_ADMIN_TOKEN=${TVLOCK_ADMIN_TOKEN:-}
+      # 题库/APK 元数据签名密钥（三端共用）。
+      # **必须与电视端/手机端构建时注入的 TVLOCK_OTA_SECRET 完全一致**，
+      # 否则客户端会拒绝所有题库和 OTA 元数据。
+      # 生成：python3 -c "import secrets;print(secrets.token_hex(32))"
+      # 放在 server/.env（不进 git），不要写在这份文件里。
+      - TVLOCK_OTA_SECRET=${TVLOCK_OTA_SECRET:-}
     healthcheck:
       test: ["CMD", "python3", "-c",
              "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8099/health', timeout=3)"]

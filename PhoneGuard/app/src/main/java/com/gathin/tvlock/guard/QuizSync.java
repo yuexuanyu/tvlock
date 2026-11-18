@@ -59,7 +59,8 @@ public final class QuizSync {
 
     /** 与电视端 SignedJson.SECRET_HEX 一致。 */
     private static final String SECRET_HEX =
-            "7d3e9a1c5b2f8406e1c9d7a3b5f20846c8e0a2d4f6b8e0c2a4d6f8b0e2c4a6d8";
+            // 开源说明：密钥由 gradle 注入，仓库里是占位符。
+            BuildConfig.OTA_SECRET_HEX;
 
     private static final String PREFS = "guard";
     private static final String KEY_URL = "quiz_url";

@@ -44,8 +44,9 @@ public final class SignedJson {
      * <p><b>换 secret 会让所有已发布题库失效</b> —— 已下发的 {@code questions-remote.json}
      * 会因验签不通过被丢弃，电视退回内置题库，直到服务端用新 secret 重新签名。请勿随意改。
      */
-    public static final String SECRET_HEX =
-            "7d3e9a1c5b2f8406e1c9d7a3b5f20846c8e0a2d4f6b8e0c2a4d6f8b0e2c4a6d8";
+    // 开源说明：密钥不再硬编码。构建时由 gradle 注入（-PotaSecret 或
+    // 环境变量 TVLOCK_OTA_SECRET），仓库里是占位符。
+    public static final String SECRET_HEX = com.gathin.tvhome.BuildConfig.OTA_SECRET_HEX;
 
     /** {@link #SECRET_HEX} 的二进制形式。 */
     public static final byte[] SECRET = hexToBytes(SECRET_HEX);

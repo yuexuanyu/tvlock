@@ -26,3 +26,4 @@ apk/
 keys-rotated/
 .dsh-office.*
 .tools/
+.env*

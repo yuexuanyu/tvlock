@@ -34,6 +34,11 @@ android {
     }
 
     defaultConfig {
+        // 开源说明：同电视端，签名密钥由构建参数注入，仓库里只有占位符。
+        def otaSecret = project.findProperty('otaSecret')
+                ?: System.getenv('TVLOCK_OTA_SECRET')
+                ?: '0000000000000000000000000000000000000000000000000000000000000000'
+        buildConfigField "String", "OTA_SECRET_HEX", "\"${otaSecret}\""
         // MediaPipe 原生库四个 ABI 全带会让包翻到 51MB；交付机是 arm64，保留 v7a 兼容老机，砍掉 x86（模拟器调试时可临时加回）。
         ndk {
             abiFilters 'arm64-v8a'

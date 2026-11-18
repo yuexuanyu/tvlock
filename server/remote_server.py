@@ -333,9 +333,38 @@ PLANS = {
 }
 
 
-# 2.1.16：APK 元数据签名密钥。与电视端 SignedJson.SECRET_HEX 一致，
-# 只放在服务端 —— 手机运维助手不需要（也不应该）内置这把密钥。
-OTA_SECRET_HEX = "7d3e9a1c5b2f8406e1c9d7a3b5f20846c8e0a2d4f6b8e0c2a4d6f8b0e2c4a6d8"
+# APK 元数据签名密钥（与电视端 SignedJson / 手机端 QuizSync 共用同一把）。
+#
+# ⚠️ 开源说明：这把密钥**不再硬编码在仓库里**。
+# 它是共享密钥（HMAC），一旦公开，任何人都能伪造题库/APK 元数据。
+# 部署时通过环境变量 TVLOCK_OTA_SECRET 提供；仓库里只留占位符。
+# 生成方式：python3 -c "import secrets;print(secrets.token_hex(32))"
+# 三端必须用同一把，否则电视/手机会拒绝所有元数据。
+def _load_ota_secret():
+    """密钥来源优先级：环境变量 > DB 同目录 ota_secret.key > 全零占位符。
+
+    环境变量优先，便于容器化部署；落盘文件次之，便于运行时轮换后重启仍生效。
+    两者都没有时用全零占位符 —— 这种状态下签出来的元数据任何客户端都验不过，
+    是**故意**的失败默认值，避免"没配密钥却静默放行"。
+    """
+    env = (os.environ.get("TVLOCK_OTA_SECRET") or "").strip().lower()
+    if len(env) == 64:
+        return env
+    try:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        for d in (os.path.join(_here, "data"), _here):
+            f = os.path.join(d, "ota_secret.key")
+            if os.path.isfile(f):
+                with open(f) as fh:
+                    k = fh.read().strip().lower()
+                if len(k) == 64:
+                    return k
+    except Exception:
+        pass
+    return "0" * 64
+
+
+OTA_SECRET_HEX = _load_ota_secret()
 
 
 def _canon_str(x):
@@ -1514,7 +1543,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/2.7.1"
+SERVER_VERSION = "tvlock-remote/2.8.2"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -2091,6 +2120,45 @@ class Handler(BaseHTTPRequestHandler):
                                 "size": n,
                                 "url": "%s/dl/%s" % (self._public_base(), name)})
 
+    def admin_set_ota_secret(self):
+        """2.9.59：设置 OTA 元数据签名密钥（运行时 + 落盘持久化）。
+
+        为什么要这个接口：密钥现在从环境变量读，但线上是 Windows+Docker，
+        改 compose 再重建容器很麻烦，而且容器内 env 改不了。
+        这个接口把密钥写到 DB 同目录的 ota_secret.key，重启后自动读取。
+
+        安全：需 X-Admin-Token；密钥长度必须是 64 位 hex。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 4096:
+            return self._json(400, {"error": "bad length"})
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            key = (body.get("secret") or "").strip().lower()
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        if len(key) != 64 or any(ch not in "0123456789abcdef" for ch in key):
+            return self._json(400, {"error": "secret 必须是 64 位 hex"})
+        try:
+            path = os.path.join(os.path.dirname(os.path.abspath(STORE.path)),
+                                "ota_secret.key")
+            with open(path, "w") as f:
+                f.write(key)
+            try:
+                os.chmod(path, 0o600)
+            except Exception:
+                pass
+            # 立即生效（无需重启）
+            global OTA_SECRET_HEX
+            OTA_SECRET_HEX = key
+            self.log_message("ota secret rotated")
+            return self._json(200, {"ok": True, "in_effect": True,
+                                    "fingerprint": key[:8] + "…" + key[-4:]})
+        except Exception as e:
+            return self._json(500, {"error": str(e)})
+
     def admin_self_update(self):
         """服务端自更新：接收新的 remote_server.py，校验后落盘并重启自己。
 
@@ -2152,6 +2220,9 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.52：功能级授权（会员制）。**判定只在云端**，客户端不本地算。
         if p == "/api/v1/feature":
             return self.api_feature()
+        # 2.9.59：运行时轮换 OTA 签名密钥（POST，不是 GET）
+        if p == "/admin/set-ota-secret":
+            return self.admin_set_ota_secret()
         # 2.3.0：手机端给其他设备下命令
         if p == "/api/v1/cmd":
             return self.api_cmd()

@@ -38,6 +38,13 @@ android {
     }
 
     defaultConfig {
+        // 开源说明：题库/APK 元数据签名密钥不再硬编码在源码里。
+        // 构建时通过 -PotaSecret=<hex> 或环境变量 TVLOCK_OTA_SECRET 注入；
+        // 未提供则用占位符（全零），验签必然失败 —— 开源构建默认不能连你的生产服务端。
+        def otaSecret = project.findProperty('otaSecret')
+                ?: System.getenv('TVLOCK_OTA_SECRET')
+                ?: '0000000000000000000000000000000000000000000000000000000000000000'
+        buildConfigField "String", "OTA_SECRET_HEX", "\"${otaSecret}\""
         // 固定包名：小米 S55 固件的 HOME 白名单认可的就是 com.ts.launcher。
         // 上游靠 -PlauncherApplicationId 覆盖，交付版不能依赖命令行参数——否则别人
         // 一句 ./gradlew assembleRelease 会编出 com.gathin.tvhome，装上去覆盖不了旧版，
