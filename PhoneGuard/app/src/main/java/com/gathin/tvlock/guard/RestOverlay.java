@@ -53,7 +53,21 @@ public final class RestOverlay {
                 return;
             }
             long now = GuardState.now();
-            long dt = lastTickAt == 0L ? 1000L : Math.min(2000L, now - lastTickAt);
+            // 2.9.67：**熄屏后也要按真实流逝时间计时**（用户明确要求）。
+            // 旧代码把单次 dt 钳在 2 秒，而熄屏/Doze 下 postDelayed 会被系统
+            // 拉长到几十秒甚至几分钟才回调 —— 那些时间全被丢掉了，
+            // 表现就是"锁屏后休息倒计时不走"。休息恰恰应该包括闭眼/放下手机
+            //（含熄屏）的时间，所以这里改成用墙钟差值、上限放宽到 10 分钟。
+            long dt;
+            if (lastTickAt == 0L) {
+                dt = 1000L;
+            } else {
+                dt = now - lastTickAt;
+                if (dt < 0L) {
+                    dt = 0L;                      // 系统时间被往回改，别倒扣
+                }
+                dt = Math.min(dt, 10 * 60_000L);  // 上限 10 分钟，防异常大跳
+            }
             lastTickAt = now;
 
             // 2.9.28：只有摄像头开着且最近 2 秒没看到脸，才算"真的在休息"。
