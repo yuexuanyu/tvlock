@@ -549,6 +549,11 @@ public class KidsHomeActivity extends Activity {
             }
             final String data = json;
             runOnUiThread(() -> {
+                // 2.9.69：工具模式没有 practiceBox（老师布置区块），异步回调可能
+                // 在工具模式下回来 —— 必须判空，否则 NPE 闪退。
+                if (practiceBox == null) {
+                    return;
+                }
                 practiceBox.removeAllViews();
                 if (data.isEmpty()) {
                     TextView none = new TextView(this);
