@@ -27,6 +27,7 @@ public class ChallengeGameActivity extends Activity {
     private int childId;
     private String subject;
     private String grade;
+    private int practiceId;
     private String token;
     private JSONArray questions;
     private int current;
@@ -48,6 +49,7 @@ public class ChallengeGameActivity extends Activity {
         grade = getIntent().getStringExtra("grade");
         if (subject == null) subject = "数学";
         if (grade == null) grade = "一年级";
+        practiceId = getIntent().getIntExtra("practice_id", 0);
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
@@ -104,6 +106,7 @@ public class ChallengeGameActivity extends Activity {
                 req.put("child_id", childId);
                 req.put("subject", subject);
                 req.put("grade", grade);
+                if (practiceId > 0) req.put("practice_id", practiceId);
                 String resp = ConfigSync.challengePost(this,
                         "/api/v1/challenge/start", req.toString());
                 JSONObject o = new JSONObject(resp);

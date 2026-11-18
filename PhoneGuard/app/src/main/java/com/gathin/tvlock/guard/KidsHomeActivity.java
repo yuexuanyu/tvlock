@@ -44,6 +44,7 @@ public class KidsHomeActivity extends Activity {
     private LinearLayout root;
     private TextView helloView;
     private TextView progressView;
+    private LinearLayout practiceBox;
     private int childId;
     private String nickname;
     private String avatarId;
@@ -67,6 +68,7 @@ public class KidsHomeActivity extends Activity {
         loadProfile();
         buildUi();
         refreshProgress();
+        refreshPractices();
     }
 
     @Override
@@ -149,6 +151,18 @@ public class KidsHomeActivity extends Activity {
         start.setTextSize(18);
         root.addView(start, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
+
+        // 2.9.68：老师布置的关卡（特殊关卡入口）
+        TextView ph = new TextView(this);
+        ph.setText("📌 老师布置的关卡");
+        ph.setTextSize(16);
+        ph.setTextColor(Ui.INK);
+        ph.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        ph.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        root.addView(ph);
+        practiceBox = new LinearLayout(this);
+        practiceBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(practiceBox);
 
         root.addView(Ui.ghost(this, "🏆 排行榜（看看我第几名）", v ->
                 startActivity(new Intent(this, KidsRankActivity.class))));
@@ -286,6 +300,64 @@ public class KidsHomeActivity extends Activity {
     private String emojiOf(String id) {
         int i = indexOfAvatar(id);
         return i >= 0 ? EMOJIS[i] : "🌟";
+    }
+
+    /** 拉取老师布置的关卡，显示待完成列表。 */
+    private void refreshPractices() {
+        new Thread(() -> {
+            String json = "";
+            try {
+                json = ConfigSync.challengeGet(this, "/api/v1/practices/mine");
+            } catch (Exception ignored) {
+            }
+            final String data = json;
+            runOnUiThread(() -> {
+                practiceBox.removeAllViews();
+                if (data.isEmpty()) {
+                    TextView none = new TextView(this);
+                    none.setText("（还没有老师布置的关卡）");
+                    none.setTextSize(13);
+                    none.setTextColor(Ui.SUB);
+                    practiceBox.addView(none);
+                    return;
+                }
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(data);
+                    org.json.JSONArray arr = o.optJSONArray("practices");
+                    if (arr == null || arr.length() == 0) {
+                        TextView none = new TextView(this);
+                        none.setText("（还没有老师布置的关卡）");
+                        none.setTextSize(13);
+                        none.setTextColor(Ui.SUB);
+                        practiceBox.addView(none);
+                        return;
+                    }
+                    for (int i = 0; i < arr.length(); i++) {
+                        final org.json.JSONObject it = arr.optJSONObject(i);
+                        if (it == null) continue;
+                        final int pid = it.optInt("id", 0);
+                        String label = "📌 " + it.optString("title", "老师布置")
+                                + " · " + it.optString("subject", "")
+                                + "（" + ("done".equals(it.optString("status", "pending")) ? "已完成" : "待完成") + "）";
+                        Button b = Ui.ghost(this, label, v -> {
+                            Intent it2 = new Intent(this, ChallengeGameActivity.class);
+                            it2.putExtra("child_id", childId);
+                            it2.putExtra("subject", it.optString("subject", subject));
+                            it2.putExtra("grade", grade);
+                            it2.putExtra("practice_id", pid);
+                            startActivity(it2);
+                        });
+                        practiceBox.addView(b);
+                    }
+                } catch (Exception e) {
+                    TextView none = new TextView(this);
+                    none.setText("（关卡加载失败）");
+                    none.setTextSize(13);
+                    none.setTextColor(Ui.SUB);
+                    practiceBox.addView(none);
+                }
+            });
+        }, "kid-practices").start();
     }
 
     private void refreshProgress() {

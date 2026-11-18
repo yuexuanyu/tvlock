@@ -332,7 +332,8 @@ CREATE TABLE IF NOT EXISTS challenge_sessions (
     answer_key    TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'open',
     expires       INTEGER NOT NULL,
-    created       INTEGER NOT NULL
+    created       INTEGER NOT NULL,
+    practice_id   INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS challenge_results (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1652,7 +1653,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.1.0"
+SERVER_VERSION = "tvlock-remote/3.2.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -3277,12 +3278,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         now = int(time.time())
         with self.lock, self._conn() as c:
             c.execute("INSERT INTO challenge_sessions"
-                      "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created)"
-                      " VALUES(?,?,?,?,?,?,?,'open',?,?)",
+                      "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created,practice_id)"
+                      " VALUES(?,?,?,?,?,?,?,'open',?,?,?)",
                       (tok, child["id"], grade, subject,
                        json.dumps([q["qid"] for q in chosen]),
                        json.dumps(option_orders), json.dumps(answer_key),
-                       now + 600, now))
+                       now + 600, now, practice_id or 0))
         return self._json(200, {"token": tok, "expires_in": 600,
                                 "questions": out_q, "grade": grade, "subject": subject})
 
@@ -3392,6 +3393,16 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                           "updated=excluded.updated",
                           (sess["child_id"], sess["grade"], sess["subject"],
                            int(b.get("max_ord") or 0), 1, now))
+            # 2.9.68：老师布置的关卡完成回传
+            try:
+                pid = int(sess["practice_id"] or 0)
+            except Exception:
+                pid = 0
+            if pid:
+                c.execute("UPDATE assigned_practice_targets SET status=?, best_correct=?, "
+                          "best_total=?, updated=? WHERE practice_id=? AND child_id=?",
+                          ("done" if passed else "doing", correct, total, now,
+                           pid, sess["child_id"]))
             lr = c.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
                            "AND grade=? AND subject=?",
                            (sess["child_id"], sess["grade"], sess["subject"])).fetchone()
