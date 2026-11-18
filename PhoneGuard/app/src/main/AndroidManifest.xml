@@ -150,6 +150,20 @@
         <!-- 2.9.68：真机自测入口（售后/开发用）。
              只在调用方是 shell/adb（uid 2000/0）时才生效，普通 App 与用户触发无效。
              用来在不走完"口令→配置页"的情况下验证休息页/答题页的计时行为。 -->
+        <!-- 2.9.68：儿童闯关 + 排行榜 -->
+        <activity
+            android:name=".KidsHomeActivity"
+            android:exported="false"
+            android:label="闯关乐园" />
+        <activity
+            android:name=".KidsRankActivity"
+            android:exported="false"
+            android:label="排行榜" />
+        <activity
+            android:name=".ChallengeGameActivity"
+            android:exported="false"
+            android:label="闯关中" />
+
         <activity
             android:name=".MembershipActivity"
             android:exported="false"

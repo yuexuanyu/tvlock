@@ -383,6 +383,13 @@ public class GuardService extends Service {
                     : "免打扰中");
             return;
         }
+        // 2.9.68：**闯关进行中** —— 答题锁不弹、观看时长不累计，
+        // 但**休息计时照常进行**（用户明确要求：闯关时护眼/休息仍生效）。
+        // 因此这里只跳过"计时累计"和下面的"到点弹题"，绝不 return 掉休息分支。
+        final boolean inChallenge = ChallengeGate.isActive();
+        if (inChallenge) {
+            noteSkip("闯关中，暂停答题锁（护眼继续）");
+        }
         if (pm != null && !pm.isInteractive()) {
             // 熄屏也算休息：连续熄屏 ≥5 分钟就把休息计时清零（孩子确实放下手机了）。
             // 不这样做的话，一天里断断续续的碎片使用会一直攒着，最终在家长没预期的时刻弹休息页。
@@ -483,12 +490,15 @@ public class GuardService extends Service {
             }
         }
 
-        if (!caughtUp) {
+        // 2.9.68：闯关是学习不是"看视频"，不累计观看时长；
+        // 但 lastTickAt 已在上面推进，退出闯关后不会被一次性补算进来。
+        if (!caughtUp && !inChallenge) {
             GuardState.addUsedMs(this, delta);
         }
 
         // 到点弹题（3 秒防抖，避免连续弹）
-        if (GuardState.leftMs(this) <= 0L) {
+        // 2.9.68：闯关中不弹答题锁（改成跳过整段），但休息分支在下面照常执行。
+        if (GuardState.leftMs(this) <= 0L && !inChallenge) {
             if (now - GuardState.lastQuizMs(this) > 3000L) {
                 GuardState.markQuiz(this);
                 if (inGame) {

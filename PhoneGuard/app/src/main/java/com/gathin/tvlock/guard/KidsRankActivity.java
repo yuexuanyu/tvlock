@@ -1,0 +1,168 @@
+package com.gathin.tvlock.guard;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 闯关排行榜（2.9.68）：闯关数 / 正确率双榜，按年级科目分榜，
+ * "我在第几名"置顶展示（微信步数式）。
+ */
+public class KidsRankActivity extends Activity {
+
+    private static final String[] EMOJIS = {
+            "🦊", "🐼", "🐯", "🐨", "🦁", "🐸", "🐵", "🐰",
+            "🐻", "🐶", "🐱", "🦄", "🐲", "🐧", "🦉", "🐢"
+    };
+    private static final String[] AVATAR_IDS = {
+            "fox_01", "panda_02", "tiger_03", "koala_04", "lion_05", "frog_06",
+            "monkey_07", "rabbit_08", "bear_09", "dog_10", "cat_11", "unicorn_12",
+            "dragon_13", "penguin_14", "owl_15", "turtle_16"
+    };
+    private static final String[] GRADES = {
+            "一年级", "二年级", "三年级", "四年级", "五年级", "六年级"
+    };
+    private static final String[] SUBJECTS = {"数学", "语文", "英语"};
+
+    private LinearLayout root;
+    private String board = "levels";
+    private String grade;
+    private String subject;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("排行榜");
+        grade = getSharedPreferences("guard", MODE_PRIVATE)
+                .getString("kid_grade", GRADES[0]);
+        subject = getSharedPreferences("guard", MODE_PRIVATE)
+                .getString("kid_subject", SUBJECTS[0]);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, pad, pad, pad);
+        sv.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(sv);
+
+        TextView title = new TextView(this);
+        title.setText("🏆 排行榜");
+        title.setTextSize(24);
+        title.setTextColor(Ui.INK);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        root.addView(title);
+
+        // 双榜 tab
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        Button b1 = Ui.chip(this, "🚀 闯关数", true, v -> {
+            board = "levels";
+            load();
+        });
+        Button b2 = Ui.chip(this, "🎯 正确率", false, v -> {
+            board = "accuracy";
+            load();
+        });
+        tabs.addView(b1, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
+        tabs.addView(b2, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
+        root.addView(tabs);
+
+        // 年级/科目筛选（简化：点按钮循环切换）
+        TextView filter = new TextView(this);
+        filter.setTextSize(13);
+        filter.setTextColor(Ui.SUB);
+        filter.setText(grade + " · " + subject + "（到「我的档案」修改）");
+        filter.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        root.addView(filter);
+
+        root.addView(Ui.ghost(this, "🔄 刷新榜单", v -> load()));
+        load();
+    }
+
+    private void load() {
+        if (!ConfigSync.loggedIn(this)) {
+            Toast.makeText(this, "请家长先登录账号", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String url = "/api/v1/leaderboard?board=" + board
+                        + "&grade=" + java.net.URLEncoder.encode(grade, "UTF-8")
+                        + "&subject=" + java.net.URLEncoder.encode(subject, "UTF-8");
+                String resp = ConfigSync.challengeGet(this, url);
+                JSONObject o = new JSONObject(resp);
+                JSONArray items = o.optJSONArray("items");
+                JSONObject me = o.optJSONObject("me");
+                final JSONArray fitems = items == null ? new JSONArray() : items;
+                final String myRank = me == null ? "-" : String.valueOf(me.optInt("rank", 0));
+                runOnUiThread(() -> render(fitems, myRank));
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "加载失败：" + msg,
+                        Toast.LENGTH_LONG).show());
+            }
+        }, "rank-load").start();
+    }
+
+    private void render(JSONArray items, String myRank) {
+        // 只保留标题tab等前几个控件，清掉旧榜单
+        while (root.getChildCount() > 5) {
+            root.removeViewAt(root.getChildCount() - 1);
+        }
+        TextView myCard = new TextView(this);
+        myCard.setText("🎖 我在" + (board.equals("levels") ? "闯关数榜" : "正确率榜")
+                + " 第 " + myRank + " 名");
+        myCard.setTextSize(18);
+        myCard.setTextColor(Ui.INK);
+        myCard.setBackground(Ui.round(0xFFFFF3CC, 16, this));
+        myCard.setPadding(Ui.dp(this, 16), Ui.dp(this, 16),
+                Ui.dp(this, 16), Ui.dp(this, 16));
+        root.addView(myCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) {
+                continue;
+            }
+            int rank = it.optInt("rank", i + 1);
+            String nick = it.optString("nickname", "小朋友");
+            int val = it.optInt("value", 0);
+            String av = it.optString("avatar_id", "");
+            String emoji = "🌟";
+            for (int k = 0; k < AVATAR_IDS.length; k++) {
+                if (AVATAR_IDS[k].equals(av)) {
+                    emoji = EMOJIS[k];
+                    break;
+                }
+            }
+            String medal = rank == 1 ? "🥇" : rank == 2 ? "🥈" : rank == 3 ? "🥉" : "";
+            TextView row = new TextView(this);
+            row.setText(medal + " " + rank + "   " + emoji + " " + nick
+                    + "        " + (board.equals("accuracy")
+                            ? (val / 100.0) + "%" : val + " 关"));
+            row.setTextSize(16);
+            row.setTextColor(Ui.INK);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12),
+                    Ui.dp(this, 12), Ui.dp(this, 12));
+            if (it.optBoolean("is_me", false)) {
+                row.setBackground(Ui.round(Ui.SOFT, 12, this));
+            }
+            root.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+}

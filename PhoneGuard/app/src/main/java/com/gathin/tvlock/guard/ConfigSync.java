@@ -67,6 +67,15 @@ public final class ConfigSync {
         prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER).apply();
     }
 
+    // ── 2.9.68：闯关 + 排行榜 ──────────────────────────────
+    public static String challengePost(Context ctx, String path, String json) throws Exception {
+        return post(base(ctx) + path, json, token(ctx));
+    }
+
+    public static String challengeGet(Context ctx, String path) throws Exception {
+        return get(base(ctx) + path, token(ctx));
+    }
+
     /** 2.9.68：会员中心用 —— 拉取订阅状态（走 devices 接口，它带 subscription）。 */
     public static String getForMembership(Context ctx) throws Exception {
         return get(base(ctx) + "/api/v1/devices", token(ctx));

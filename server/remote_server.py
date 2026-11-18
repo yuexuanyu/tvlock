@@ -310,6 +310,66 @@ CREATE TABLE IF NOT EXISTS feature_grants (
     granted_until INTEGER DEFAULT 0,
     PRIMARY KEY (account_id, feature)
 );
+-- 2.9.68：答题闯关 + 排行榜（儿童档案 / 服务端权威判分 / 双榜）
+CREATE TABLE IF NOT EXISTS child_profiles (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    INTEGER NOT NULL,
+    nickname      TEXT NOT NULL,
+    avatar_id     TEXT NOT NULL,
+    grade         TEXT NOT NULL,
+    leaderboard_opt_in INTEGER NOT NULL DEFAULT 0,
+    created       INTEGER NOT NULL,
+    updated       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_child_account ON child_profiles(account_id);
+CREATE TABLE IF NOT EXISTS challenge_sessions (
+    token         TEXT PRIMARY KEY,
+    child_id      INTEGER NOT NULL,
+    grade         TEXT NOT NULL,
+    subject       TEXT NOT NULL,
+    qids          TEXT NOT NULL,
+    option_order  TEXT NOT NULL,
+    answer_key    TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'open',
+    expires       INTEGER NOT NULL,
+    created       INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS challenge_results (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id      INTEGER NOT NULL,
+    session_token TEXT NOT NULL,
+    grade         TEXT NOT NULL,
+    subject       TEXT NOT NULL,
+    total         INTEGER NOT NULL,
+    correct       INTEGER NOT NULL,
+    accuracy      INTEGER NOT NULL,
+    passed        INTEGER NOT NULL,
+    created       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_result_child ON challenge_results(child_id, created);
+CREATE TABLE IF NOT EXISTS learning_progress (
+    child_id   INTEGER NOT NULL,
+    grade      TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    max_ord    INTEGER NOT NULL DEFAULT 0,
+    levels     INTEGER NOT NULL DEFAULT 0,
+    updated    INTEGER NOT NULL,
+    PRIMARY KEY (child_id, grade, subject)
+);
+CREATE TABLE IF NOT EXISTS leaderboard_stats (
+    child_id     INTEGER NOT NULL,
+    grade        TEXT NOT NULL,
+    subject      TEXT NOT NULL,
+    levels       INTEGER NOT NULL DEFAULT 0,
+    answered     INTEGER NOT NULL DEFAULT 0,
+    correct      INTEGER NOT NULL DEFAULT 0,
+    accuracy     INTEGER NOT NULL DEFAULT 0,
+    updated      INTEGER NOT NULL,
+    PRIMARY KEY (child_id, grade, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_lb_levels ON leaderboard_stats(grade, subject, levels DESC);
+CREATE INDEX IF NOT EXISTS idx_lb_acc ON leaderboard_stats(grade, subject, accuracy DESC, answered DESC);
+
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
@@ -1543,7 +1603,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.0.1"
+SERVER_VERSION = "tvlock-remote/3.1.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1701,6 +1761,13 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.57：功能级授权（会员制）。判定只在云端，客户端不本地算。
         if p == "/api/v1/feature":
             return self.api_feature()
+        # 2.9.68：闯关排行榜（GET）
+        if p == "/api/v1/leaderboard":
+            return self.api_leaderboard()
+        if p == "/api/v1/leaderboard/me":
+            return self.api_leaderboard_me()
+        if p == "/api/v1/challenge/config":
+            return self.api_challenge_config_get()
         # 2.2.5：题库管理页（家长/我们自己加题用）
         # 2.3.3：手机端崩溃日志查看。手机不在手上时，靠这条接口把栈取回来。
         if p == "/admin/phone-status":
@@ -2223,6 +2290,15 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.52：功能级授权（会员制）。**判定只在云端**，客户端不本地算。
         if p == "/api/v1/feature":
             return self.api_feature()
+        # 2.9.68：闯关（POST，服务端权威判分）
+        if p == "/api/v1/challenge/start":
+            return self.api_challenge_start()
+        if p == "/api/v1/challenge/submit":
+            return self.api_challenge_submit()
+        if p == "/api/v1/child/profile":
+            return self.api_child_profile()
+        if p == "/api/v1/challenge/config":
+            return self.api_challenge_config_set()
         # 2.9.59：运行时轮换 OTA 签名密钥（POST，不是 GET）
         if p == "/admin/set-ota-secret":
             return self.admin_set_ota_secret()
@@ -2817,6 +2893,348 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         return self._html(200, render_home(rows, STORE.subscription(me["account_id"]), phone))
 
     # ── 2.2.7 手机端账号接口 ──────────────────────────────────
+    # ---------- 2.9.68：答题闯关 + 排行榜 ----------
+    AVATARS = ("fox_01","panda_02","tiger_03","koala_04","lion_05","frog_06",
+               "monkey_07","rabbit_08","bear_09","dog_10","cat_11","unicorn_12",
+               "dragon_13","penguin_14","owl_15","turtle_16")
+    SUBJECTS = ("数学", "语文", "英语")
+    GRADES = ("一年级","二年级","三年级","四年级","五年级","六年级")
+
+    def _child_of(self, account_id, child_id):
+        """校验 child 属于该账号，防越权。"""
+        if not child_id:
+            return None
+        con = self._conn()
+        try:
+            return con.execute(
+                "SELECT * FROM child_profiles WHERE id=? AND account_id=?",
+                (child_id, account_id)).fetchone()
+        finally:
+            con.close()
+
+    def api_child_profile(self):
+        """创建/更新孩子档案；GET 由 profile/list 处理（这里只做 POST 写）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        nick = (b.get("nickname") or "").strip()
+        avatar = (b.get("avatar_id") or "").strip()
+        grade = (b.get("grade") or "").strip()
+        cid = b.get("child_id") or 0
+        if len(nick) < 1 or len(nick) > 12:
+            return self._json(400, {"error": "名字 1-12 个字"})
+        # 过滤危险字符；化名不含真实身份
+        if any(ch in nick for ch in "<>&\"'/"):
+            return self._json(400, {"error": "名字含非法字符"})
+        if avatar not in self.AVATARS:
+            return self._json(400, {"error": "头像不在允许列表"})
+        if grade not in self.GRADES:
+            return self._json(400, {"error": "年级不对"})
+        opt = 1 if b.get("leaderboard_opt_in") else 0
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            if cid:
+                row = c.execute("SELECT * FROM child_profiles WHERE id=? AND account_id=?",
+                                (cid, me["account_id"])).fetchone()
+                if not row:
+                    return self._json(403, {"error": "无权修改这个档案"})
+                c.execute("UPDATE child_profiles SET nickname=?,avatar_id=?,grade=?,"
+                          "leaderboard_opt_in=?,updated=? WHERE id=?",
+                          (nick, avatar, grade, opt, now, cid))
+            else:
+                cur = c.execute("INSERT INTO child_profiles"
+                                "(account_id,nickname,avatar_id,grade,leaderboard_opt_in,created,updated)"
+                                " VALUES(?,?,?,?,?,?,?)",
+                                (me["account_id"], nick, avatar, grade, opt, now, now))
+                cid = cur.lastrowid
+            row = c.execute("SELECT * FROM child_profiles WHERE id=?", (cid,)).fetchone()
+        return self._json(200, {"ok": True, "child": {
+            "child_id": row["id"], "nickname": row["nickname"],
+            "avatar_id": row["avatar_id"], "grade": row["grade"],
+            "leaderboard_opt_in": row["leaderboard_opt_in"]}})
+
+    def api_challenge_start(self):
+        """服务端出题：选 4 题、选项洗牌、答案只留服务端。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        child = self._child_of(me["account_id"], b.get("child_id") or 0)
+        if not child:
+            return self._json(403, {"error": "孩子档案无效"})
+        subject = (b.get("subject") or "").strip()
+        grade = child["grade"]
+        if subject not in self.SUBJECTS:
+            return self._json(400, {"error": "科目不对"})
+        # 学习进度（题序上限）
+        con = self._conn()
+        try:
+            prog = con.execute("SELECT max_ord FROM learning_progress "
+                               "WHERE child_id=? AND grade=? AND subject=?",
+                               (child["id"], grade, subject)).fetchone()
+            rows = con.execute(
+                "SELECT * FROM questions WHERE enabled=1 AND subject=? AND grade=? "
+                "AND ord<=? ORDER BY ord", (subject, grade, (prog["max_ord"] if prog else 0) or 99)
+            ).fetchall()
+        finally:
+            con.close()
+        if not rows:
+            # 兜底：不限定 ord
+            con = self._conn()
+            try:
+                rows = con.execute(
+                    "SELECT * FROM questions WHERE enabled=1 AND subject=? AND grade=? "
+                    "ORDER BY ord", (subject, grade)).fetchall()
+            finally:
+                con.close()
+        if len(rows) < 4:
+            return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
+        # 先用 order 分档（前期简单、后期稳定）：按关卡数决定配比
+        con = self._conn()
+        try:
+            lr = con.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
+                             "AND grade=? AND subject=?",
+                             (child["id"], grade, subject)).fetchone()
+        finally:
+            con.close()
+        level = lr["levels"] if lr else 0
+        maxord = max((r["order"] or 1) for r in rows)
+        def bucket(q):
+            p = (q["order"] - 1) / max(1, maxord - 1)
+            return 0 if p < 0.34 else (1 if p < 0.67 else 2)
+        buckets = {0: [], 1: [], 2: []}
+        for q in rows:
+            buckets[bucket(q)].append(q)
+        # 配比：1-5 关送分，之后平台期（难度封顶稳定）
+        if level < 5:
+            plan = [0, 0, 0, 1]
+        elif level % 4 == 0 and level >= 8:
+            plan = [1, 1, 2, 2]        # 后期挑战关
+        else:
+            plan = [0, 1, 1, 1]        # 常规关（与平台期相同，难度不爬升）
+        import random
+        random.shuffle(rows)
+        chosen = []
+        used_kp = set()
+        for lv in plan:
+            pool = [q for q in buckets[lv] if q["id"] not in {c["id"] for c in chosen}]
+            if not pool:
+                pool = [q for q in rows if q["id"] not in {c["id"] for c in chosen}]
+            # 同关知识点尽量分散
+            fresh = [q for q in pool if (q.get("knowledge_point") or "") not in used_kp] or pool
+            q = random.choice(fresh)
+            chosen.append(q)
+            used_kp.add(q.get("knowledge_point") or "")
+        # 每题洗牌选项，答案只留服务端
+        out_q, answer_key, option_orders = [], [], []
+        for q in chosen:
+            opts = json.loads(q["options"])
+            idx = list(range(len(opts)))
+            random.shuffle(idx)
+            option_orders.append(idx)
+            answer_key.append(idx.index(q["answer"]))
+            out_q.append({"qid": q["id"], "stem": q["stem"],
+                          "options": [opts[i] for i in idx],
+                          "explanation": q["explanation"] or ""})
+        tok = secrets.token_urlsafe(24)
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            c.execute("INSERT INTO challenge_sessions"
+                      "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created)"
+                      " VALUES(?,?,?,?,?,?,?,'open',?,?)",
+                      (tok, child["id"], grade, subject,
+                       json.dumps([q["id"] for q in chosen]),
+                       json.dumps(option_orders), json.dumps(answer_key),
+                       now + 600, now))
+        return self._json(200, {"token": tok, "expires_in": 600,
+                                "questions": out_q, "grade": grade, "subject": subject})
+
+    def api_challenge_submit(self):
+        """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        tok = (b.get("token") or "").strip()
+        answers = b.get("answers") or []
+        if not tok or not isinstance(answers, list):
+            return self._json(400, {"error": "bad params"})
+        with self.lock, self._conn() as c:
+            sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?", (tok,)).fetchone()
+            if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
+                return self._json(400, {"error": "会话无效或已过期"})
+            child = self._child_of(me["account_id"], sess["child_id"])
+            if not child:
+                return self._json(403, {"error": "无权提交"})
+            qids = json.loads(sess["qids"])
+            key = json.loads(sess["answer_key"])
+            # 判分：只认本会话的 qid、无重复、choice 合法
+            amap = {}
+            for a in answers:
+                qid = a.get("qid")
+                if qid in amap or qid not in qids:
+                    continue
+                amap[qid] = a.get("choice")
+            correct = 0
+            for i, qid in enumerate(qids):
+                ch = amap.get(qid)
+                if isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i]:
+                    correct += 1
+            total = len(qids)
+            accuracy = int(correct * 10000 / total) if total else 0
+            passed = correct >= max(3, total - 1)
+            now = int(time.time())
+            c.execute("UPDATE challenge_sessions SET status='scored' WHERE token=?", (tok,))
+            c.execute("INSERT INTO challenge_results"
+                      "(child_id,session_token,grade,subject,total,correct,accuracy,passed,created)"
+                      " VALUES(?,?,?,?,?,?,?,?,?)",
+                      (sess["child_id"], tok, sess["grade"], sess["subject"],
+                       total, correct, accuracy, 1 if passed else 0, now))
+            # 增量更新榜单聚合（唯一写入口）
+            c.execute("INSERT INTO leaderboard_stats"
+                      "(child_id,grade,subject,levels,answered,correct,accuracy,updated)"
+                      " VALUES(?,?,?,?,?,?,?,?) "
+                      "ON CONFLICT(child_id,grade,subject) DO UPDATE SET "
+                      "levels=levels+excluded.levels, answered=answered+excluded.answered, "
+                      "correct=correct+excluded.correct, accuracy=excluded.accuracy, "
+                      "updated=excluded.updated",
+                      (sess["child_id"], sess["grade"], sess["subject"],
+                       1 if passed else 0, total, correct, accuracy, now))
+            # 学习进度：闯过则推进题序上限
+            if passed:
+                c.execute("INSERT INTO learning_progress"
+                          "(child_id,grade,subject,max_ord,levels,updated) VALUES(?,?,?,?,?,?) "
+                          "ON CONFLICT(child_id,grade,subject) DO UPDATE SET "
+                          "max_ord=MAX(max_ord,excluded.max_ord), levels=levels+1, "
+                          "updated=excluded.updated",
+                          (sess["child_id"], sess["grade"], sess["subject"],
+                           int(b.get("max_ord") or 0), 1, now))
+            lr = c.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
+                           "AND grade=? AND subject=?",
+                           (sess["child_id"], sess["grade"], sess["subject"])).fetchone()
+        return self._json(200, {"total": total, "correct": correct,
+                                "accuracy": accuracy, "passed": passed,
+                                "explanations": [
+                                    {"qid": q["qid"], "text": q.get("explanation", "")}
+                                    for q in []],
+                                "levels": lr["levels"] if lr else 0})
+
+    def api_leaderboard(self):
+        """双榜：levels / accuracy，按年级科目分榜，含我的名次。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        board = (q.get("board") or ["levels"])[0]
+        grade = (q.get("grade") or [""])[0]
+        subject = (q.get("subject") or [""])[0]
+        if board not in ("levels", "accuracy") or grade not in self.GRADES                 or subject not in self.SUBJECTS:
+            return self._json(400, {"error": "参数不对"})
+        order = "levels DESC, updated ASC" if board == "levels" \
+            else "accuracy DESC, answered DESC, updated ASC"
+        con = self._conn()
+        try:
+            # 正确率榜设门槛：至少答过 20 题
+            extra = " AND answered>=20" if board == "accuracy" else ""
+            rows = con.execute(
+                "SELECT s.*,p.nickname,p.avatar_id FROM leaderboard_stats s "
+                "JOIN child_profiles p ON p.id=s.child_id "
+                "WHERE s.grade=? AND s.subject=? AND p.leaderboard_opt_in=1" + extra +
+                " ORDER BY " + order + " LIMIT 50", (grade, subject)).fetchall()
+            mine = con.execute(
+                "SELECT s.* FROM leaderboard_stats s JOIN child_profiles p "
+                "ON p.id=s.child_id WHERE p.account_id=? AND s.grade=? AND s.subject=?",
+                (me["account_id"], grade, subject)).fetchone()
+        finally:
+            con.close()
+        items = []
+        for i, r in enumerate(rows):
+            val = r["levels"] if board == "levels" else r["accuracy"]
+            items.append({"rank": i + 1, "nickname": r["nickname"],
+                          "avatar_id": r["avatar_id"], "value": val,
+                          "is_me": bool(mine and r["child_id"] == mine["child_id"])})
+        my_rank = 0
+        if mine:
+            for i, r in enumerate(rows):
+                if r["child_id"] == mine["child_id"]:
+                    my_rank = i + 1
+                    break
+            if not my_rank:
+                my_rank = len(rows) + 1
+        return self._json(200, {"board": board, "grade": grade, "subject": subject,
+                                "items": items, "total": len(rows),
+                                "me": {"rank": my_rank,
+                                       "value": (mine["levels"] if mine and board == "levels"
+                                                 else (mine["accuracy"] if mine else 0))}})
+
+    def api_leaderboard_me(self):
+        """我在所有年级科目分榜里的排名概览。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT s.*,p.nickname FROM leaderboard_stats s "
+                "JOIN child_profiles p ON p.id=s.child_id WHERE p.account_id=?",
+                (me["account_id"],)).fetchall()
+        finally:
+            con.close()
+        return self._json(200, {"entries": [
+            {"grade": r["grade"], "subject": r["subject"],
+             "levels": r["levels"], "accuracy": r["accuracy"]} for r in rows]})
+
+    def api_challenge_config_get(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        cfg = STORE.get_account_config(me["account_id"])
+        return self._json(200, {"ok": True, "config": {
+            "questions_per_round": int(cfg.get("questions_per_round", 4)),
+            "challenge_daily_limit": int(cfg.get("challenge_daily_limit", 10)),
+            "leaderboard_opt_in": bool(cfg.get("leaderboard_opt_in", False))}})
+
+    def api_challenge_config_set(self):
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        allowed = {}
+        for k in ("questions_per_round", "challenge_daily_limit", "leaderboard_opt_in"):
+            if k in b:
+                allowed[k] = b[k]
+        if not allowed:
+            return self._json(400, {"error": "无可改项"})
+        cur = STORE.get_account_config(me["account_id"])
+        cur.update(allowed)
+        STORE.set_account_config(me["account_id"], cur)
+        return self._json(200, {"ok": True, "config": allowed})
+
     def _api_account(self):
         """手机 App 用 X-Account-Token 头带会话，不用 Cookie。"""
         return STORE.session((self.headers.get("X-Account-Token") or "").strip())

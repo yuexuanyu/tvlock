@@ -1667,6 +1667,11 @@ public class MainActivity extends Activity {
                 GuardState.watchMinutes(this),
                 GuardState.questionsPerRound(this)));
 
+        // 2.9.68：儿童闯关入口（有社交属性的主动学习页）
+        page = TabBar.TAB_DATA;
+        box().addView(Ui.primary(this, "🚀 儿童闯关乐园（答题闯关 + 排行榜）",
+                v -> startActivity(new Intent(MainActivity.this, KidsHomeActivity.class))));
+
         // ── 顶部状态卡：结论先行，其余压成一行 ──
         boolean pausedHero = GuardState.paused(this);
         long leftSafe = Math.max(0L, left);

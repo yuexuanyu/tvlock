@@ -1,0 +1,316 @@
+package com.gathin.tvlock.guard;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 儿童闯关首页（2.9.68）。
+ *
+ * <p>孩子在这里取名字、挑头像、选年级和科目开始闯关，查看排行榜。
+ * <b>关键约束</b>：闯关进行中，原有强制答题锁不生效（{@link ChallengeGate}），
+ * 但护眼检测与休息计时照常进行。
+ *
+ * <p>成绩由服务端权威判分（本题选项洗牌、答案只在服务端），客户端不能伪造。
+ */
+public class KidsHomeActivity extends Activity {
+
+    private static final String[] EMOJIS = {
+            "🦊", "🐼", "🐯", "🐨", "🦁", "🐸", "🐵", "🐰",
+            "🐻", "🐶", "🐱", "🦄", "🐲", "🐧", "🦉", "🐢"
+    };
+    private static final String[] AVATAR_IDS = {
+            "fox_01", "panda_02", "tiger_03", "koala_04", "lion_05", "frog_06",
+            "monkey_07", "rabbit_08", "bear_09", "dog_10", "cat_11", "unicorn_12",
+            "dragon_13", "penguin_14", "owl_15", "turtle_16"
+    };
+    private static final String[] GRADES = {
+            "一年级", "二年级", "三年级", "四年级", "五年级", "六年级"
+    };
+    private static final String[] SUBJECTS = {"数学", "语文", "英语"};
+
+    private LinearLayout root;
+    private TextView helloView;
+    private TextView progressView;
+    private int childId;
+    private String nickname;
+    private String avatarId;
+    private String grade;
+    private String subject = "数学";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("闯关闯关");
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, pad, pad, pad);
+        sv.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(sv);
+
+        loadProfile();
+        buildUi();
+        refreshProgress();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 闯关首页不算"闯关进行中"，答题锁照常；只有进入 ChallengeGameActivity 才豁免
+        ChallengeGate.onExit();
+    }
+
+    private void loadProfile() {
+        android.content.SharedPreferences p =
+                getSharedPreferences("guard", MODE_PRIVATE);
+        childId = p.getInt("kid_child_id", 0);
+        nickname = p.getString("kid_nickname", "");
+        avatarId = p.getString("kid_avatar", AVATAR_IDS[0]);
+        grade = p.getString("kid_grade", GRADES[0]);
+        subject = p.getString("kid_subject", SUBJECTS[0]);
+    }
+
+    private void saveProfile() {
+        getSharedPreferences("guard", MODE_PRIVATE).edit()
+                .putInt("kid_child_id", childId)
+                .putString("kid_nickname", nickname)
+                .putString("kid_avatar", avatarId)
+                .putString("kid_grade", grade)
+                .putString("kid_subject", subject).apply();
+    }
+
+    private void buildUi() {
+        helloView = new TextView(this);
+        helloView.setTextSize(24);
+        helloView.setTextColor(Ui.INK);
+        helloView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        helloView.setText(emojiOf(avatarId) + " " +
+                (nickname.isEmpty() ? "小朋友，你好！" : nickname + "，欢迎回来！"));
+        root.addView(helloView);
+
+        if (nickname.isEmpty()) {
+            TextView tip = new TextView(this);
+            tip.setText("先取个名字、挑个头像吧（不要用真实姓名哦）");
+            tip.setTextSize(13);
+            tip.setTextColor(Ui.SUB);
+            tip.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
+            root.addView(tip);
+        }
+
+        progressView = new TextView(this);
+        progressView.setTextSize(14);
+        progressView.setTextColor(Ui.SUB);
+        progressView.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
+        root.addView(progressView);
+
+        root.addView(Ui.header(this, "选择科目"));
+        LinearLayout subRow = new LinearLayout(this);
+        subRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (final String s : SUBJECTS) {
+            Button b = Ui.chip(this, s, s.equals(subject), v -> {
+                subject = s;
+                saveProfile();
+                refreshProgress();
+                Toast.makeText(this, "已选 " + s, Toast.LENGTH_SHORT).show();
+            });
+            subRow.addView(b, new LinearLayout.LayoutParams(
+                    0, Ui.dp(this, 48), 1f));
+        }
+        root.addView(subRow);
+
+        Button start = Ui.primary(this, "🚀 开始闯关", v -> {
+            if (!ConfigSync.loggedIn(this)) {
+                Toast.makeText(this, "请家长先在「我的」页登录账号", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (nickname.isEmpty()) {
+                showProfileDialog();
+                return;
+            }
+            // 同步孩子档案到服务端（拿 child_id），再进闯关
+            syncProfileAndStart();
+        });
+        start.setTextSize(18);
+        root.addView(start, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
+
+        root.addView(Ui.ghost(this, "🏆 排行榜（看看我第几名）", v ->
+                startActivity(new Intent(this, KidsRankActivity.class))));
+        root.addView(Ui.ghost(this, "⚙️ 我的档案（名字 / 头像 / 年级）", v ->
+                showProfileDialog()));
+        root.addView(Ui.ghost(this, "返回家长模式", v -> finish()));
+    }
+
+    /** 把档案同步到服务端，成功后进入闯关页。 */
+    private void syncProfileAndStart() {
+        Toast.makeText(this, "准备中…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("child_id", childId);
+                req.put("nickname", nickname);
+                req.put("avatar_id", avatarId);
+                req.put("grade", grade);
+                req.put("leaderboard_opt_in", true);
+                String resp = ConfigSync.challengePost(this,
+                        "/api/v1/child/profile", req.toString());
+                JSONObject o = new JSONObject(resp);
+                JSONObject c = o.optJSONObject("child");
+                if (c != null) {
+                    childId = c.optInt("child_id", childId);
+                }
+                final int cid = childId;
+                runOnUiThread(() -> {
+                    saveProfile();
+                    Intent it = new Intent(this, ChallengeGameActivity.class);
+                    it.putExtra("child_id", cid);
+                    it.putExtra("subject", subject);
+                    it.putExtra("grade", grade);
+                    startActivity(it);
+                });
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "同步失败：" + msg,
+                        Toast.LENGTH_LONG).show());
+            }
+        }, "kid-sync").start();
+    }
+
+    private void showProfileDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, Ui.dp(this, 8), pad, 0);
+
+        final EditText nameEd = new EditText(this);
+        nameEd.setHint("取个名字（1-12 字，别用真名）");
+        nameEd.setText(nickname);
+        nameEd.setSingleLine(true);
+        box.addView(nameEd);
+
+        TextView avTitle = new TextView(this);
+        avTitle.setText("挑个头像：");
+        avTitle.setTextSize(14);
+        avTitle.setTextColor(Ui.SUB);
+        box.addView(avTitle);
+
+        final int[] chosen = {Math.max(0, indexOfAvatar(avatarId))};
+        LinearLayout avatars = new LinearLayout(this);
+        avatars.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < EMOJIS.length; i++) {
+            final int idx = i;
+            TextView e = new TextView(this);
+            e.setText(EMOJIS[i]);
+            e.setTextSize(26);
+            e.setGravity(Gravity.CENTER);
+            e.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            e.setBackground(Ui.round(i == chosen[0] ? Ui.PRIMARY : Ui.SOFT, 12, this));
+            e.setOnClickListener(v -> {
+                chosen[0] = idx;
+                for (int j = 0; j < avatars.getChildCount(); j++) {
+                    avatars.getChildAt(j).setBackground(
+                            Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, Ui.dp(this, 48), 1f);
+            lp.rightMargin = Ui.dp(this, 2);
+            avatars.addView(e, lp);
+        }
+        box.addView(avatars);
+
+        TextView gTitle = new TextView(this);
+        gTitle.setText("选择年级：");
+        gTitle.setTextSize(14);
+        gTitle.setTextColor(Ui.SUB);
+        box.addView(gTitle);
+        LinearLayout grades = new LinearLayout(this);
+        grades.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < GRADES.length; i++) {
+            Button b = Ui.chip(this, GRADES[i], grade.equals(GRADES[i]), v -> v.setTag("sel"));
+            b.setTag(grade.equals(GRADES[i]) ? "sel" : "");
+            grades.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+        }
+        box.addView(grades);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("我的档案")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> {
+                    String n = nameEd.getText().toString().trim();
+                    if (n.isEmpty()) {
+                        Toast.makeText(this, "要取个名字哦", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    nickname = n;
+                    avatarId = AVATAR_IDS[chosen[0]];
+                    for (int i = 0; i < grades.getChildCount(); i++) {
+                        if ("sel".equals(grades.getChildAt(i).getTag())) {
+                            grade = GRADES[i];
+                            break;
+                        }
+                    }
+                    saveProfile();
+                    helloView.setText(emojiOf(avatarId) + " " + nickname + "，欢迎回来！");
+                    Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private int indexOfAvatar(String id) {
+        for (int i = 0; i < AVATAR_IDS.length; i++) {
+            if (AVATAR_IDS[i].equals(id)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String emojiOf(String id) {
+        int i = indexOfAvatar(id);
+        return i >= 0 ? EMOJIS[i] : "🌟";
+    }
+
+    private void refreshProgress() {
+        new Thread(() -> {
+            String txt = "";
+            try {
+                String resp = ConfigSync.challengeGet(this, "/api/v1/leaderboard/me");
+                JSONObject o = new JSONObject(resp);
+                JSONArray arr = o.optJSONArray("entries");
+                int levels = 0;
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject e = arr.optJSONObject(i);
+                        if (e != null && grade.equals(e.optString("grade"))
+                                && subject.equals(e.optString("subject"))) {
+                            levels = e.optInt("levels", 0);
+                        }
+                    }
+                }
+                txt = "已闯 " + levels + " 关 · 当前科目 " + subject;
+            } catch (Exception ignored) {
+                txt = "当前科目 " + subject;
+            }
+            final String t = txt;
+            runOnUiThread(() -> progressView.setText(t));
+        }, "kid-progress").start();
+    }
+}
