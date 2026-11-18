@@ -309,7 +309,17 @@ public class GuardService extends Service {
                     + " 已用=" + (GuardState.usedMs(this) / 60_000L) + "min"
                     + " 本轮剩=" + (GuardState.leftMs(this) / 1000L) + "s"
                     + " 识别前台=" + ((GameWatcher.foreground(this) == null)
-                            ? "?" : GameWatcher.foreground(this).pkg));
+                            ? "?" : GameWatcher.foreground(this).pkg)
+                    // 2.9.66：无障碍是"顶起答题页"的第二道保险，也是前台识别的
+                    // 权威数据源。重装 APK / 系统省电清权限后它会静默掉线，
+                    // 表现为"到点不弹题"却查不出原因。必须进状态日志。
+                    + " 无障碍=" + (QuizAccessibilityService.isReady() ? "在线" : "掉线!"));
+            // 掉线时写进家长自检页，让家长/售后不用连电脑就能发现
+            if (!QuizAccessibilityService.isReady()) {
+                GuardState.setQuizFailReason(this,
+                        "无障碍服务已掉线：到设置 → 无障碍 → 答题锁，重新打开"
+                                + "（重装 App 后必须手动重开）");
+            }
         }
 
         // P0-2：未获监护人同意前，不处理儿童个人信息（不计时、不识别游戏、不弹题）。
