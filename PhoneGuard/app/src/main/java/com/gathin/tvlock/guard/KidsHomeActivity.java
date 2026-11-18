@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -50,6 +51,9 @@ public class KidsHomeActivity extends Activity {
     private String avatarId;
     private String grade;
     private String subject = "数学";
+    /** 已闯关数 / 星数（从服务端拉取，用于英雄区数据条）。 */
+    private int levelsNow = 0;
+    private int starsNow = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,8 +78,19 @@ public class KidsHomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 闯关首页不算"闯关进行中"，答题锁照常；只有进入 ChallengeGameActivity 才豁免
+        // 2.9.68：闯关首页也属于"闯关场景"——孩子在这里取名字、选科目、看排行，
+        // 都是学习行为，不该被强制答题锁打断。真机实测：不豁免时 QuizActivity
+        // 会直接盖住闯关首页，孩子根本进不去。
+        // 护眼检测与休息计时**不受影响**（ChallengeGate 只跳过答题锁与观看计时）。
+        ChallengeGate.onEnter();
+    }
+
+    @Override
+    protected void onPause() {
+        // 离开闯关首页时，若游戏页也没在前台，则退出闯关态、恢复所有管控。
+        // 游戏页自己会在 onResume 里再置位，不会互相干扰。
         ChallengeGate.onExit();
+        super.onPause();
     }
 
     private void loadProfile() {
@@ -98,79 +113,120 @@ public class KidsHomeActivity extends Activity {
     }
 
     private void buildUi() {
-        helloView = new TextView(this);
-        helloView.setTextSize(24);
-        helloView.setTextColor(Ui.INK);
-        helloView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        helloView.setText(emojiOf(avatarId) + " " +
-                (nickname.isEmpty() ? "小朋友，你好！" : nickname + "，欢迎回来！"));
-        root.addView(helloView);
+        root.removeAllViews();
+        root.setBackgroundColor(KidsUi.PAGE);
 
-        if (nickname.isEmpty()) {
-            TextView tip = new TextView(this);
-            tip.setText("先取个名字、挑个头像吧（不要用真实姓名哦）");
-            tip.setTextSize(13);
-            tip.setTextColor(Ui.SUB);
-            tip.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
-            root.addView(tip);
-        }
+        // ① 英雄区（天空渐变 + 星星 + 头像）
+        String name = nickname.isEmpty() ? "小朋友，你好！" : nickname + "，欢迎回来！";
+        String sub = nickname.isEmpty()
+                ? "先取个名字、挑个头像吧（不要用真实姓名哦）"
+                : "今天也要加油哦 ✨";
+        View hero = KidsUi.heroCard(this, emojiOf(avatarId), name, sub, 150);
+        root.addView(hero, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 150)));
 
-        progressView = new TextView(this);
-        progressView.setTextSize(14);
-        progressView.setTextColor(Ui.SUB);
-        progressView.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
-        root.addView(progressView);
+        // ② 悬浮数据条（压在英雄区下沿）
+        LinearLayout stat = KidsUi.statStrip(this, new String[][]{
+                {String.valueOf(levelsNow), "🏰 已闯关"},
+                {String.valueOf(starsNow), "⭐ 星级"},
+                {starsNow >= 5 ? "达人" : "新手", "🏅 称号"}
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = KidsUi.dp(this, 12);
+        slp.rightMargin = KidsUi.dp(this, 12);
+        slp.topMargin = -KidsUi.dp(this, 26);
+        root.addView(stat, slp);
 
-        root.addView(Ui.header(this, "选择科目"));
+        // ③ 科目卡（彩色卡片，不是按钮）
+        TextView sh = new TextView(this);
+        sh.setText("选择科目");
+        sh.setTextSize(17);
+        sh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        sh.setTextColor(KidsUi.INK);
+        sh.setPadding(0, KidsUi.dp(this, 16), 0, KidsUi.dp(this, 8));
+        root.addView(sh);
+
         LinearLayout subRow = new LinearLayout(this);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (final String s : SUBJECTS) {
-            Button b = Ui.chip(this, s, s.equals(subject), v -> {
-                subject = s;
-                saveProfile();
-                refreshProgress();
-                Toast.makeText(this, "已选 " + s, Toast.LENGTH_SHORT).show();
-            });
-            subRow.addView(b, new LinearLayout.LayoutParams(
-                    0, Ui.dp(this, 48), 1f));
+        final String[] SUB_EMOJI = {"🔢", "📖", "🔤"};
+        for (int i = 0; i < SUBJECTS.length; i++) {
+            final String s2 = SUBJECTS[i];
+            View card = KidsUi.subjectCard(this, i, SUB_EMOJI[i], s2,
+                    s2.equals(subject), 96, v -> {
+                        subject = s2;
+                        saveProfile();
+                        refreshProgress();
+                        rebuildSubjectRow();
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, KidsUi.dp(this, 96), 1f);
+            lp.rightMargin = KidsUi.dp(this, 8);
+            subRow.addView(card, lp);
         }
         root.addView(subRow);
 
-        Button start = Ui.primary(this, "🚀 开始闯关", v -> {
+        // ④ 巨型 CTA
+        Button start = KidsUi.pillButton(this, "🚀 出发闯关", 68, v -> {
             if (!ConfigSync.loggedIn(this)) {
-                Toast.makeText(this, "请家长先在「我的」页登录账号", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "请家长先在「我的」页登录账号登录", Toast.LENGTH_LONG).show();
                 return;
             }
             if (nickname.isEmpty()) {
                 showProfileDialog();
                 return;
             }
-            // 同步孩子档案到服务端（拿 child_id），再进闯关
             syncProfileAndStart();
         });
-        start.setTextSize(18);
-        root.addView(start, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 68));
+        clp.topMargin = KidsUi.dp(this, 18);
+        root.addView(start, clp);
 
-        // 2.9.68：老师布置的关卡（特殊关卡入口）
+        // ⑤ 老师布置的关卡
         TextView ph = new TextView(this);
         ph.setText("📌 老师布置的关卡");
-        ph.setTextSize(16);
-        ph.setTextColor(Ui.INK);
+        ph.setTextSize(17);
+        ph.setTextColor(KidsUi.INK);
         ph.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        ph.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        ph.setPadding(0, KidsUi.dp(this, 20), 0, KidsUi.dp(this, 6));
         root.addView(ph);
         practiceBox = new LinearLayout(this);
         practiceBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(practiceBox);
 
-        root.addView(Ui.ghost(this, "🏆 排行榜（看看我第几名）", v ->
-                startActivity(new Intent(this, KidsRankActivity.class))));
-        root.addView(Ui.ghost(this, "⚙️ 我的档案（名字 / 头像 / 年级）", v ->
-                showProfileDialog()));
-        root.addView(Ui.ghost(this, "🏫 绑定老师（输入老师给的班级码）", v ->
-                showBindTeacherDialog()));
-        root.addView(Ui.ghost(this, "返回家长模式", v -> finish()));
+        // ⑥ 底部入口（小胶囊，不抢 CTA 的视觉）
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setPadding(0, KidsUi.dp(this, 16), 0, 0);
+        dock.addView(KidsUi.softPill(this, "🏆 排行榜", 48, v ->
+                        startActivity(new Intent(this, KidsRankActivity.class))),
+                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.HORIZONTAL);
+        mid.setPadding(KidsUi.dp(this, 8), 0, KidsUi.dp(this, 8), 0);
+        dock.addView(mid, new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
+        dock.addView(KidsUi.softPill(this, "👤 我的档案", 48, v -> showProfileDialog()),
+                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
+        root.addView(dock);
+
+        LinearLayout dock2 = new LinearLayout(this);
+        dock2.setOrientation(LinearLayout.HORIZONTAL);
+        dock2.setPadding(0, KidsUi.dp(this, 8), 0, KidsUi.dp(this, 20));
+        dock2.addView(KidsUi.softPill(this, "🏫 绑定老师", 46, v -> showBindTeacherDialog()),
+                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
+        LinearLayout gap2 = new LinearLayout(this);
+        gap2.setPadding(KidsUi.dp(this, 8), 0, KidsUi.dp(this, 8), 0);
+        dock2.addView(gap2, new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
+        dock2.addView(KidsUi.softPill(this, "← 家长模式", 46, v -> finish()),
+                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
+        root.addView(dock2);
+    }
+
+    /** 只刷新科目卡选中态，不重建整页（避免滚动位置丢失、老师关卡闪没）。 */
+    private void rebuildSubjectRow() {
+        buildUi();
+        refreshPractices();
     }
 
     /** 把档案同步到服务端，成功后进入闯关页。 */

@@ -1119,6 +1119,20 @@ public class MainActivity extends Activity {
                 case "quiz":
                     QuizOverlay.show(this);
                     break;
+                case "kids":
+                    // 2.9.68 调试：直达闯关页（exported=false 无法用 adb 直启）
+                    startActivity(new Intent(this, KidsHomeActivity.class));
+                    break;
+                case "challengegate": {
+                    // 调试：切换闯关豁免标记，验证答题锁被豁免但休息照常
+                    if (ChallengeGate.isActive()) {
+                        ChallengeGate.onExit();
+                    } else {
+                        ChallengeGate.onEnter();
+                    }
+                    android.util.Log.i("Guard", "DEBUG闯关标记=" + ChallengeGate.isActive());
+                    break;
+                }
                 case "close":
                     QuizOverlay.hide();
                     RestOverlay.hide();

@@ -39,6 +39,19 @@ public class KidsRankActivity extends Activity {
     private String subject;
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 看排行也是学习场景，不被答题锁打断（护眼/休息照常）
+        ChallengeGate.onEnter();
+    }
+
+    @Override
+    protected void onPause() {
+        ChallengeGate.onExit();
+        super.onPause();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("排行榜");
