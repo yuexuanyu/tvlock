@@ -370,6 +370,24 @@ CREATE TABLE IF NOT EXISTS leaderboard_stats (
 CREATE INDEX IF NOT EXISTS idx_lb_levels ON leaderboard_stats(grade, subject, levels DESC);
 CREATE INDEX IF NOT EXISTS idx_lb_acc ON leaderboard_stats(grade, subject, accuracy DESC, answered DESC);
 
+-- 2.9.68：老师指派的练习关卡（AI 出题生成）
+CREATE TABLE IF NOT EXISTS assigned_practices (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    grade       TEXT NOT NULL,
+    kp          TEXT,
+    source      TEXT NOT NULL DEFAULT 'ai_paste',  -- ai_paste | manual
+    status      TEXT NOT NULL DEFAULT 'active',
+    created     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assigned_practice_items (
+    practice_id INTEGER NOT NULL,
+    qid         TEXT NOT NULL,
+    ord         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (practice_id, qid)
+);
+
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
@@ -1768,12 +1786,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_leaderboard_me()
         if p == "/api/v1/challenge/config":
             return self.api_challenge_config_get()
+        if p == "/api/v1/practices":
+            return self.api_practices_list()
+        # 2.9.68：AI 直连配置（key 脱敏返回）
+        if p == "/admin/ai/config":
+            return self.api_ai_config_get()
         # 2.2.5：题库管理页（家长/我们自己加题用）
         # 2.3.3：手机端崩溃日志查看。手机不在手上时，靠这条接口把栈取回来。
         if p == "/admin/phone-status":
             return self.admin_phone_status()
         if p == "/admin/questions":
             return self.page_admin_questions(u.query)
+        # 2.9.68：老师出题可视化页面（手机浏览器可用）
+        if p == "/teacher/quiz":
+            return self.page_teacher_quiz(u.query)
 
         # 2.1.14：扫码入口。家长扫 → 直接进管理端；未绑定 → 设账号即绑定。
         if p.startswith("/q/"):
@@ -2299,6 +2325,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_child_profile()
         if p == "/api/v1/challenge/config":
             return self.api_challenge_config_set()
+        # 2.9.68：AI 出题入库 + 生成关卡（老师用 WorkBuddy skill 调用）
+        if p == "/admin/ai/confirm":
+            return self.api_ai_confirm()
+        if p == "/admin/ai/parse":
+            return self.api_ai_parse()
+        if p == "/admin/ai/config":
+            return self.api_ai_config_set()
+        if p == "/admin/ai/test":
+            return self.api_ai_test()
+        if p == "/admin/ai/generate":
+            return self.api_ai_generate()
         # 2.9.59：运行时轮换 OTA 签名密钥（POST，不是 GET）
         if p == "/admin/set-ota-secret":
             return self.admin_set_ota_secret()
@@ -2408,6 +2445,133 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(items, list):
             return self._json(400, {"error": "需要 JSON 数组"})
         return self._json(200, STORE.import_questions(items))
+
+    def page_teacher_quiz(self, query):
+        """老师出题可视化页面（手机浏览器 friendly，纯原生 JS，无框架）。"""
+        token = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
+        if not self._quiz_token_ok(query):
+            return self._html(403, "<h3>需要口令</h3><p>用 /teacher/quiz?token=你的口令 打开。</p>")
+        html = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>老师出题 · 答题锁</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fc;font:16px/1.6 -apple-system,"PingFang SC",sans-serif;color:#1a2b44}
+.wrap{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 12px}.card{background:#fff;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 2px 10px #0000000d}
+label{display:block;font-size:14px;color:#5b6b82;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:12px;border:1px solid #d5deeb;border-radius:10px;font-size:16px;background:#fff}
+textarea{min-height:120px;font-family:ui-monospace,monospace}
+button{border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer;margin:6px 4px 6px 0}
+.primary{background:#2563be;color:#fff}.ghost{background:#e8f0fc;color:#1e4f9c}.warn{background:#fff3cc;color:#7a5a00}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:130px}
+.tabs{display:flex;gap:6px;margin:8px 0}.tabs button{flex:1}.tabon{outline:2px solid #2563be}
+.q{border:1px solid #e2e9f4;border-radius:10px;padding:12px;margin:8px 0;background:#fafcff}
+.q .stem{font-weight:600;margin-bottom:6px}.opt{display:flex;align-items:center;gap:8px;margin:4px 0}
+.opt input[type=radio]{width:auto}.opt.correct{background:#e6f7ec;border-radius:6px}
+.hint{font-size:13px;color:#5b6b82}.msg{font-size:14px;margin:8px 0;color:#b3323f;min-height:20px}
+pre{background:#0f1826;color:#d7e3f5;padding:12px;border-radius:10px;overflow:auto;font-size:12px}
+</style></head><body><div class="wrap">
+<h1>🎓 老师出题 · 答题锁</h1>
+<div class="card">
+<div class="row">
+<div><label>科目</label><select id="subject"><option>数学</option><option>语文</option><option>英语</option></select></div>
+<div><label>年级</label><select id="grade"><option>一年级</option><option>二年级</option><option>三年级</option><option>四年级</option><option>五年级</option><option>六年级</option></select></div>
+</div>
+<label>知识点</label><input id="kp" placeholder="例如：两位数乘一位数">
+<div class="row">
+<div><label>难度</label><select id="difficulty"><option>低</option><option selected>中</option><option>高</option></select></div>
+<div><label>数量</label><input id="count" type="number" value="4" min="1" max="20"></div>
+</div>
+<button class="ghost" onclick="copyPrompt()">📋 复制提示词（去豆包/AI 粘贴）</button>
+</div>
+<div class="card">
+<div class="tabs"><button id="tabPaste" class="tabon" onclick="tab('paste')">手工粘贴</button><button id="tabDirect" onclick="tab('direct')">直连 AI</button></div>
+<div id="pasteBox">
+<label>把 AI 生成的题目 JSON 整段粘到这里</label>
+<textarea id="pasteText" placeholder='[{"qid":"...","stem":"...","options":[...],"answer":0,...}]'></textarea>
+<button class="primary" onclick="parsePaste()">解析并预览</button>
+</div>
+<div id="directBox" style="display:none">
+<div id="aiStatus" class="hint">检查 AI 配置中…</div>
+<button class="primary" onclick="aiGenerate()">🤖 AI 生成题目</button>
+<button class="ghost" onclick="aiTest()">测试连通</button>
+</div>
+<div class="msg" id="msg"></div>
+</div>
+<div class="card" id="previewBox" style="display:none">
+<h3>题目预览（可修改）</h3>
+<div class="hint">点击正确答案前的圆点选择；改完点"生成关卡"。</div>
+<div id="qlist"></div>
+<label>关卡名称</label><input id="title" placeholder="例如：三年级乘法练习">
+<button class="primary" onclick="confirmAll()">✓ 生成关卡</button>
+</div>
+<script>
+const TOKEN = """ + json.dumps(token) + r""";
+let questions = [];
+function m(s){document.getElementById('msg').textContent=s||''}
+function params(){return {subject:subject.value,grade:grade.value,kp:kp.value,difficulty:difficulty.value,count:+count.value}}
+function copyPrompt(){
+ const p=params();
+ const t=`你是一位资深的小学${p.subject}命题老师。请严格按下面的要求出题，并【只输出一个 JSON 数组】，不要输出任何解释、标题、Markdown 代码块或多余文字。
+要求：年级=${p.grade}，知识点=${p.kp||'综合'}，难度=${p.difficulty}，数量=${p.count} 道选择题。
+每题字段：qid(字母数字短码)、subject、grade、term(填空字符串)、kp、ord(低=1中=2高=3)、stem(题干)、options(4个字符串选项不带序号)、answer(正确答案的0基下标0~3，务必逐个核对)、explanation(简短解析)、qtype(固定choice)。
+只输出 JSON 数组，从 [ 到 ]，不要写 \`\`\`。`;
+ navigator.clipboard.writeText(t).then(()=>m('已复制提示词，去豆包/AI 粘贴，再把结果粘回「手工粘贴」')).catch(()=>m('复制失败，请手动选中'));
+}
+function tab(k){
+ document.getElementById('tabPaste').className=k==='paste'?'tabon':'';
+ document.getElementById('tabDirect').className=k==='direct'?'tabon':'';
+ document.getElementById('pasteBox').style.display=k==='paste'?'':'none';
+ document.getElementById('directBox').style.display=k==='direct'?'':'none';
+}
+function render(){
+ const box=document.getElementById('qlist');box.innerHTML='';
+ questions.forEach((q,i)=>{
+  const d=document.createElement('div');d.className='q';
+  let opts=q.options.map((o,j)=>`<div class="opt ${q.answer===j?'correct':''}"><input type="radio" name="q${i}" ${q.answer===j?'checked':''} onchange="setAns(${i},${j})"><span>${j===0?'A':j===1?'B':j===2?'C':'D'}. <input style="width:80%;display:inline-block;padding:4px" value="${String(o).replace(/"/g,'&quot;')}" onchange="questions[${i}].options[${j}]=this.value"></span></div>`).join('');
+  d.innerHTML=`<div class="stem">${i+1}. <input style="width:90%;display:inline-block" value="${String(q.stem).replace(/"/g,'&quot;')}" onchange="questions[${i}].stem=this.value"></div>${opts}<div class="hint">知识点：<input style="width:60%;display:inline-block;padding:4px" value="${String(q.kp||'').replace(/"/g,'&quot;')}" onchange="questions[${i}].kp=this.value"> <button class="ghost" onclick="delQ(${i})">删除</button></div>`;
+  box.appendChild(d);
+ });
+ document.getElementById('previewBox').style.display=questions.length?'':'none';
+}
+function setAns(i,j){questions[i].answer=j;render()}
+function delQ(i){questions.splice(i,1);render()}
+function parsePaste(){
+ m('解析中…');
+ fetch('/admin/ai/parse?token='+TOKEN,{method:'POST',headers:{'X-Admin-Token':TOKEN,'Content-Type':'application/json'},
+  body:JSON.stringify({text:pasteText.value,defaults:params()})}).then(r=>r.json()).then(d=>{
+  if(!d.ok){m(d.error||'解析失败');return}
+  questions=d.items||[];m('解析出 '+questions.length+' 题'+(d.rejected&&d.rejected.length?('，'+d.rejected.length+' 题被跳过'):''));render();
+ }).catch(e=>m('网络错误：'+e));
+}
+function aiGenerate(){
+ m('AI 生成中，请稍候…');
+ fetch('/admin/ai/generate?token='+TOKEN,{method:'POST',headers:{'X-Admin-Token':TOKEN,'Content-Type':'application/json'},
+  body:JSON.stringify(params())}).then(r=>r.json()).then(d=>{
+  if(!d.ok){m(d.error||'生成失败');return}
+  questions=d.questions||[];m('AI 生成 '+questions.length+' 题，请检查后生成关卡');render();
+ }).catch(e=>m('网络错误：'+e));
+}
+function aiTest(){
+ m('测试中…');
+ fetch('/admin/ai/test?token='+TOKEN,{method:'POST',headers:{'X-Admin-Token':TOKEN}}).then(r=>r.json()).then(d=>m(d.ok?('连通正常，延迟 '+d.latency_ms+'ms'):('失败：'+d.error))).catch(e=>m('网络错误：'+e));
+}
+function confirmAll(){
+ if(!questions.length){m('没有题目');return}
+ if(!title.value.trim()){m('请填关卡名称');return}
+ m('生成中…');
+ fetch('/admin/ai/confirm?token='+TOKEN,{method:'POST',headers:{'X-Admin-Token':TOKEN,'Content-Type':'application/json'},
+  body:JSON.stringify({title:title.value,subject:subject.value,grade:grade.value,kp:kp.value,questions:questions})}).then(r=>r.json()).then(d=>{
+  if(!d.ok){m(d.error||'生成失败');return}
+  m('✓ 成功！入库 '+d.inserted+' 题，关卡 #'+d.practice_id+' 已生成');
+ }).catch(e=>m('网络错误：'+e));
+}
+// 初始化 AI 配置状态
+fetch('/admin/ai/config?token='+TOKEN,{headers:{'X-Admin-Token':TOKEN}}).then(r=>r.json()).then(d=>{
+ document.getElementById('aiStatus').textContent=d.configured?('已配置：'+(d.model||'')+'（'+d.api_key_mask+'）'):'未配置 AI 服务，请用「手工粘贴」或让管理员配置 API 地址+Key';
+}).catch(()=>{});
+</script></div></body></html>"""
+        return self._html(200, html)
 
     def page_admin_questions(self, query):
         if not self._quiz_token_ok(query):
@@ -3011,9 +3175,9 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         finally:
             con.close()
         level = lr["levels"] if lr else 0
-        maxord = max((r["order"] or 1) for r in rows)
+        maxord = max((r["ord"] or 1) for r in rows)
         def bucket(q):
-            p = (q["order"] - 1) / max(1, maxord - 1)
+            p = (q["ord"] - 1) / max(1, maxord - 1)
             return 0 if p < 0.34 else (1 if p < 0.67 else 2)
         buckets = {0: [], 1: [], 2: []}
         for q in rows:
@@ -3030,9 +3194,9 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         chosen = []
         used_kp = set()
         for lv in plan:
-            pool = [q for q in buckets[lv] if q["id"] not in {c["id"] for c in chosen}]
+            pool = [q for q in buckets[lv] if q["qid"] not in {c["qid"] for c in chosen}]
             if not pool:
-                pool = [q for q in rows if q["id"] not in {c["id"] for c in chosen}]
+                pool = [q for q in rows if q["qid"] not in {c["qid"] for c in chosen}]
             # 同关知识点尽量分散
             fresh = [q for q in pool if (q.get("knowledge_point") or "") not in used_kp] or pool
             q = random.choice(fresh)
@@ -3046,7 +3210,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             random.shuffle(idx)
             option_orders.append(idx)
             answer_key.append(idx.index(q["answer"]))
-            out_q.append({"qid": q["id"], "stem": q["stem"],
+            out_q.append({"qid": q["qid"], "stem": q["stem"],
                           "options": [opts[i] for i in idx],
                           "explanation": q["explanation"] or ""})
         tok = secrets.token_urlsafe(24)
@@ -3056,7 +3220,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created)"
                       " VALUES(?,?,?,?,?,?,?,'open',?,?)",
                       (tok, child["id"], grade, subject,
-                       json.dumps([q["id"] for q in chosen]),
+                       json.dumps([q["qid"] for q in chosen]),
                        json.dumps(option_orders), json.dumps(answer_key),
                        now + 600, now))
         return self._json(200, {"token": tok, "expires_in": 600,
@@ -3137,6 +3301,331 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                     {"qid": q["qid"], "text": q.get("explanation", "")}
                                     for q in []],
                                 "levels": lr["levels"] if lr else 0})
+
+    # ---------- 2.9.68：AI 直连（老师可选，配 API 地址+Key） ----------
+    def _ai_config_load(self):
+        con = self._conn()
+        try:
+            r = con.execute("SELECT value FROM meta WHERE key='ai_provider'").fetchone()
+        finally:
+            con.close()
+        if not r or not r["value"]:
+            return {}
+        try:
+            return json.loads(r["value"])
+        except Exception:
+            return {}
+
+    def _ai_key_crypt(self, key, encrypt):
+        """用 ADMIN_TOKEN 派生密钥做 XOR 混淆（实用级，不是 KMS）。"""
+        secret = (ADMIN_TOKEN or "tvlock-local").encode("utf-8")
+        raw = key.encode("utf-8") if encrypt else key
+        stream = hashlib.sha256(secret).digest()
+        out = bytes(b ^ stream[i % len(stream)] for i, b in enumerate(raw))
+        return base64.b64encode(out).decode() if encrypt else out.decode("utf-8", "ignore")
+
+    def api_ai_config_get(self):
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        cfg = self._ai_config_load()
+        enc = cfg.get("api_key_enc", "")
+        masked = ""
+        if enc:
+            try:
+                plain = self._ai_key_crypt(enc, False)
+                masked = (plain[:3] + "****" + plain[-4:]) if len(plain) > 7 else "****"
+            except Exception:
+                masked = "****"
+        return self._json(200, {"ok": True,
+                                "configured": bool(cfg.get("base_url") and enc),
+                                "base_url": cfg.get("base_url", ""),
+                                "model": cfg.get("model", ""),
+                                "api_key_set": bool(enc),
+                                "api_key_mask": masked,
+                                "enabled": bool(cfg.get("enabled", False))})
+
+    def api_ai_config_set(self):
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        base_url = (b.get("base_url") or "").strip().rstrip("/")
+        model = (b.get("model") or "").strip()
+        api_key = (b.get("api_key") or "").strip()
+        enabled = bool(b.get("enabled", True))
+        if base_url and not (base_url.startswith("https://")
+                             or base_url.startswith("http://localhost")
+                             or base_url.startswith("http://127.0.0.1")):
+            return self._json(400, {"error": "API 地址必须用 https"})
+        cfg = self._ai_config_load()
+        if base_url:
+            cfg["base_url"] = base_url
+        if model:
+            cfg["model"] = model
+        if api_key:
+            cfg["api_key_enc"] = self._ai_key_crypt(api_key, True)
+        cfg["enabled"] = enabled
+        cfg["updated"] = int(time.time())
+        con = self._conn()
+        try:
+            con.execute("INSERT INTO meta(key,value) VALUES('ai_provider',?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (json.dumps(cfg, ensure_ascii=False),))
+            con.commit()
+        finally:
+            con.close()
+        return self._json(200, {"ok": True, "configured": bool(
+            cfg.get("base_url") and cfg.get("api_key_enc"))})
+
+    def _llm_chat(self, user_prompt, system_prompt=None, timeout=25):
+        cfg = self._ai_config_load()
+        base_url = cfg.get("base_url", "")
+        model = cfg.get("model", "")
+        enc = cfg.get("api_key_enc", "")
+        if not base_url or not enc:
+            raise ValueError("AI 服务未配置")
+        api_key = self._ai_key_crypt(enc, False)
+        url = base_url + "/chat/completions"
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": user_prompt})
+        body = json.dumps({"model": model, "messages": messages,
+                           "temperature": 0.7}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + api_key,
+        })
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+
+    def api_ai_test(self):
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import time as _t
+        t0 = _t.time()
+        try:
+            reply = self._llm_chat("只回复两个字：好的", timeout=15)
+            return self._json(200, {"ok": True, "latency_ms": int((_t.time() - t0) * 1000),
+                                    "reply": (reply or "")[:50]})
+        except urllib.error.HTTPError as e:
+            return self._json(200, {"ok": False, "error": ("HTTP %d（检查地址或Key）" % e.code)})
+        except Exception as e:
+            return self._json(200, {"ok": False,
+                                    "error": ("连接失败：" + str(e)[:80])})
+
+    def api_ai_generate(self):
+        """直连 AI 出题 → 返回题目数组（不写库，前端预览后 confirm）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        subject = (b.get("subject") or "数学").strip()
+        grade = (b.get("grade") or "三年级").strip()
+        kp = (b.get("kp") or "").strip()
+        difficulty = (b.get("difficulty") or "中").strip()
+        count = max(1, min(20, int(b.get("count") or 4)))
+        prompt = (
+            "你是一位资深小学%s命题老师。请出 %d 道选择题，只输出 JSON 数组，"
+            "不要解释、不要 Markdown 代码块。\n"
+            "要求：年级=%s，知识点=%s，难度=%s。\n"
+            "每题字段：qid(字母数字短码)、subject、grade、term(填空字符串)、"
+            "kp、ord(难度数字 低=1中=2高=3)、stem(题干)、"
+            "options(4个字符串选项不带序号)、answer(正确答案的0基下标0~3)、"
+            "explanation(简短解析)、qtype(固定choice)。\n"
+            "注意 answer 必须是0基下标，输出前逐个核对。" %
+            (subject, count, grade, kp or "综合", difficulty))
+        try:
+            text = self._llm_chat(prompt)
+            # 复用解析：剥代码块 + 找 JSON 数组
+            text = text.strip()
+            if text.startswith("```"):
+                text = text.split("```", 2)[1]
+                if text.startswith("json"):
+                    text = text[4:]
+            start = text.find("[")
+            end = text.rfind("]")
+            if start < 0 or end <= start:
+                return self._json(200, {"ok": False, "error": "AI 未返回 JSON 数组",
+                                        "raw": text[:200]})
+            items = json.loads(text[start:end + 1])
+            return self._json(200, {"ok": True, "questions": items[:count]})
+        except urllib.error.HTTPError as e:
+            return self._json(200, {"ok": False, "error": ("HTTP %d（检查地址或Key）" % e.code)})
+        except Exception as e:
+            return self._json(200, {"ok": False, "error": ("生成失败：" + str(e)[:80])})
+
+    def api_ai_parse(self):
+        """把 AI 回复文本解析成题目预览（不写库）。健壮处理代码块/客套话/字段别名。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        text = (b.get("text") or "").strip()
+        dflt = b.get("defaults") or {}
+        # 剥 Markdown 代码块
+        if "```" in text:
+            parts = text.split("```")
+            text = parts[1] if len(parts) > 1 else text
+            if text.lstrip().startswith("json"):
+                text = text.lstrip()[4:]
+        # 找数组
+        st = text.find("[")
+        en = text.rfind("]")
+        if st < 0 or en <= st:
+            return self._json(200, {"ok": False, "error": "没找到 JSON 数组，请确认 AI 回复里包含 [ ... ]"})
+        try:
+            arr = json.loads(text[st:en + 1])
+        except Exception as e:
+            return self._json(200, {"ok": False, "error": "JSON 解析失败：" + str(e)[:60]})
+        if not isinstance(arr, list):
+            return self._json(200, {"ok": False, "error": "解析结果不是数组"})
+        aliases = {"id": "qid", "question": "stem", "题干": "stem",
+                   "choices": "options", "选项": "options", "correct": "answer",
+                   "答案": "answer", "knowledge_point": "kp", "知识点": "kp",
+                   "order": "ord", "type": "qtype"}
+        items, rejected = [], []
+        for i, raw in enumerate(arr):
+            if not isinstance(raw, dict):
+                continue
+            q = {}
+            for k, v in raw.items():
+                q[aliases.get(k, k)] = v
+            stem = str(q.get("stem") or "").strip()
+            opts = q.get("options") or []
+            if not stem or not isinstance(opts, list) or len(opts) < 2:
+                rejected.append({"index": i, "reason": "缺题干或选项"})
+                continue
+            opts = [str(o) for o in opts]
+            try:
+                ans = int(q.get("answer"))
+            except Exception:
+                rejected.append({"index": i, "reason": "答案格式错"})
+                continue
+            if ans < 0 or ans >= len(opts):
+                rejected.append({"index": i, "reason": "答案下标越界"})
+                continue
+            items.append({"qid": str(q.get("qid") or ""), "subject": str(q.get("subject") or dflt.get("subject", "数学")),
+                          "grade": str(q.get("grade") or dflt.get("grade", "三年级")),
+                          "term": str(q.get("term") or ""),
+                          "ord": int(q.get("ord") or 1),
+                          "kp": str(q.get("kp") or dflt.get("kp", "")),
+                          "stem": stem, "options": opts, "answer": ans,
+                          "explanation": str(q.get("explanation") or ""),
+                          "qtype": "choice"})
+        return self._json(200, {"ok": True, "items": items,
+                                "rejected": rejected, "stats": {
+                                    "received": len(arr), "valid": len(items),
+                                    "rejected": len(rejected)}})
+
+    def api_ai_confirm(self):
+        """2.9.68：接收 AI 生成的题目，入库 + 生成老师指派关卡。
+
+        由老师用 WorkBuddy skill 调用（AI 出题在 WorkBuddy 里完成，
+        本接口只负责"接收干净题目 → 入库 → 生成关卡"，不接任何 AI 服务）。
+        需 X-Admin-Token。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        qs = b.get("questions") or []
+        title = (b.get("title") or "").strip()
+        subject = (b.get("subject") or "").strip()
+        grade = (b.get("grade") or "").strip()
+        if not isinstance(qs, list) or not qs:
+            return self._json(400, {"error": "没有题目"})
+        if not title or subject not in self.SUBJECTS or grade not in self.GRADES:
+            return self._json(400, {"error": "关卡名/科目/年级不对"})
+        now = int(time.time())
+        inserted = skipped = 0
+        qids = []
+        with self.lock, self._conn() as c:
+            for q in qs:
+                if not isinstance(q, dict):
+                    continue
+                stem = (q.get("stem") or "").strip()
+                opts = q.get("options") or []
+                ans = q.get("answer")
+                if not stem or not isinstance(opts, list) or len(opts) < 2:
+                    continue
+                try:
+                    ans = int(ans)
+                except Exception:
+                    continue
+                if ans < 0 or ans >= len(opts):
+                    continue
+                # qid 用内容哈希，重复粘贴幂等
+                raw = subject + "|" + grade + "|" + stem + "|" + "|".join(str(o) for o in opts)
+                qid = "ai-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+                existed = c.execute("SELECT 1 FROM questions WHERE qid=?", (qid,)).fetchone()
+                if existed:
+                    skipped += 1
+                else:
+                    c.execute("INSERT INTO questions"
+                              "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,enabled,updated)"
+                              " VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                              (qid, subject, grade, (q.get("term") or ""),
+                               int(q.get("ord") or 1), (q.get("kp") or ""), stem,
+                               json.dumps([str(o) for o in opts], ensure_ascii=False),
+                               ans, (q.get("explanation") or ""),
+                               (q.get("qtype") or "choice"), now))
+                    inserted += 1
+                if qid not in qids:
+                    qids.append(qid)
+            # 生成关卡
+            cur = c.execute("INSERT INTO assigned_practices"
+                            "(title,subject,grade,kp,source,status,created) VALUES(?,?,?,?,?, 'active',?)",
+                            (title, subject, grade, (b.get("kp") or ""), "ai_paste", now))
+            pid = cur.lastrowid
+            for qid in qids:
+                c.execute("INSERT OR IGNORE INTO assigned_practice_items"
+                          "(practice_id,qid,ord) VALUES(?,?,0)", (pid, qid))
+            # 只 bump 一次题库版本：直接用时间戳当版本号（单调，跨重启不回退）
+            c.execute("INSERT INTO meta(key,value) VALUES('quiz_version',?) "
+                      "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (str(now),))
+        return self._json(200, {"ok": True, "practice_id": pid,
+                                "inserted": inserted, "skipped": skipped,
+                                "total": len(qids)})
+
+    def api_practices_list(self):
+        """列出老师生成的关卡（家长/老师端都能看关卡列表）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        con = self._conn()
+        try:
+            rows = con.execute("SELECT p.*, (SELECT COUNT(*) FROM assigned_practice_items i "
+                               "WHERE i.practice_id=p.id) AS qcount "
+                               "FROM assigned_practices p ORDER BY p.created DESC LIMIT 100").fetchall()
+        finally:
+            con.close()
+        return self._json(200, {"ok": True, "practices": [
+            {"id": r["id"], "title": r["title"], "subject": r["subject"],
+             "grade": r["grade"], "kp": r["kp"], "source": r["source"],
+             "qcount": r["qcount"], "created": r["created"]} for r in rows]})
 
     def api_leaderboard(self):
         """双榜：levels / accuracy，按年级科目分榜，含我的名次。"""
