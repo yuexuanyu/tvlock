@@ -54,6 +54,9 @@ public class KidsHomeActivity extends Activity {
     /** 已闯关数 / 星数（从服务端拉取，用于英雄区数据条）。 */
     private int levelsNow = 0;
     private int starsNow = 0;
+    /** 工具模式：今日打卡状态。 */
+    private final boolean[] todayFlags = new boolean[4];
+    private int todayDone = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,6 +104,16 @@ public class KidsHomeActivity extends Activity {
         avatarId = p.getString("kid_avatar", AVATAR_IDS[0]);
         grade = p.getString("kid_grade", GRADES[0]);
         subject = p.getString("kid_subject", SUBJECTS[0]);
+        // 工具模式：今日打卡按日期保存，隔天自动清零
+        String day = new java.text.SimpleDateFormat("yyyy-MM-dd",
+                java.util.Locale.US).format(new java.util.Date());
+        if (day.equals(p.getString("kid_checkin_day", ""))) {
+            todayDone = p.getInt("kid_checkin_done", 0);
+            String flags = p.getString("kid_checkin_flags", "");
+            for (int i = 0; i < todayFlags.length && i < flags.length(); i++) {
+                todayFlags[i] = flags.charAt(i) == '1';
+            }
+        }
     }
 
     private void saveProfile() {
@@ -109,12 +122,133 @@ public class KidsHomeActivity extends Activity {
                 .putString("kid_nickname", nickname)
                 .putString("kid_avatar", avatarId)
                 .putString("kid_grade", grade)
-                .putString("kid_subject", subject).apply();
+                .putString("kid_subject", subject)
+                .putString("kid_checkin_day", new java.text.SimpleDateFormat("yyyy-MM-dd",
+                        java.util.Locale.US).format(new java.util.Date()))
+                .putInt("kid_checkin_done", todayDone)
+                .putString("kid_checkin_flags", flagsString())
+                .apply();
+    }
+
+    private String flagsString() {
+        StringBuilder sb = new StringBuilder();
+        for (boolean b : todayFlags) sb.append(b ? '1' : '0');
+        return sb.toString();
+    }
+
+    /** 4-6 年级 = 工具模式；1-3 年级 = 游戏模式。 */
+    private boolean isToolMode() {
+        // 调试：debug tool 强制工具模式（方便真机验证，普通用户无入口）
+        if ("tool".equals(getIntent().getStringExtra("debug"))) return true;
+        for (int i = 4; i < GRADES.length; i++) {
+            if (GRADES[i].equals(grade)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 工具模式首页（大孩子）：安静的打卡清单 + 时间轴，
+     * 借鉴「小橘子的学习工作台」——连续打卡/今日完成/星星三个数字、孩子自己勾。
+     */
+    private void buildToolUi() {
+        // 顶部：简洁身份条（不是天空英雄区）
+        TextView head = new TextView(this);
+        head.setText((nickname.isEmpty() ? "同学" : nickname) + " · " + grade);
+        head.setTextSize(22);
+        head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        head.setTextColor(KidsUi.INK);
+        head.setPadding(0, 0, 0, Ui.dp(this, 6));
+        root.addView(head);
+        TextView slogan = new TextView(this);
+        slogan.setText("自己的计划，自己掌控");
+        slogan.setTextSize(14);
+        slogan.setTextColor(KidsUi.MUTED);
+        slogan.setPadding(0, 0, 0, Ui.dp(this, 16));
+        root.addView(slogan);
+
+        // 三个数字（连续打卡 / 今日完成 / 星星）
+        LinearLayout stat = KidsUi.statStrip(this, new String[][]{
+                {String.valueOf(levelsNow), "📅 连续打卡"},
+                {String.valueOf(todayDone), "✅ 今日完成"},
+                {String.valueOf(starsNow), "⭐ 星星"}
+        });
+        root.addView(stat);
+
+        // 今日必做清单（4 项，孩子自己勾）
+        TextView t = new TextView(this);
+        t.setText("今天要处理");
+        t.setTextSize(17);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(KidsUi.INK);
+        t.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
+        root.addView(t);
+
+        final String[] TASKS = {"语文打卡（悦读 20 分钟）", "数学口算（5-8 分钟）",
+                "英语听读（10-12 分钟）", "运动 + 自理（20 分钟）"};
+        for (int i = 0; i < TASKS.length; i++) {
+            final int idx = i;
+            Button task = KidsUi.softPill(this, (todayFlags[idx] ? "✓ " : "○ ") + TASKS[i],
+                    56, v -> {
+                        todayFlags[idx] = !todayFlags[idx];
+                        saveProfile();
+                        rebuildToolTaskList();
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 56));
+            lp.bottomMargin = Ui.dp(this, 8);
+            root.addView(task, lp);
+        }
+
+        // 保存今日打卡
+        Button save = KidsUi.pillButton(this, "保存今日打卡 ★", 60, v -> {
+            int done = 0;
+            for (boolean b : todayFlags) if (b) done++;
+            todayDone = done;
+            starsNow += done * 2;
+            Toast.makeText(this, "已保存今日打卡 · +" + (done * 2) + "★",
+                    Toast.LENGTH_SHORT).show();
+            buildUi();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 60));
+        slp.topMargin = Ui.dp(this, 12);
+        root.addView(save, slp);
+
+        // 一天时间轴（可折叠，借鉴参考图）
+        TextView tl = new TextView(this);
+        tl.setText("一天的时间轴\n16:30 运动户外 → 19:30 语文阅读 → 21:00 睡觉\n"
+                + "保睡眠 · 保户外 · 保情绪");
+        tl.setTextSize(13);
+        tl.setTextColor(KidsUi.MUTED);
+        tl.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 10));
+        root.addView(tl);
+
+        // 底部入口（安静的文字按钮）
+        root.addView(KidsUi.softPill(this, "🚀 去闯关练习", 50, v -> syncProfileAndStart()));
+        root.addView(KidsUi.softPill(this, "🏆 排行榜", 50, v ->
+                startActivity(new Intent(this, KidsRankActivity.class))));
+        root.addView(KidsUi.softPill(this, "🔒 家长模式（管控设置）", 50, v ->
+                startActivity(new Intent(this, MainActivity.class))));
+    }
+
+    /** 工具模式：重绘今日任务清单（勾选状态变化）。 */
+    private void rebuildToolTaskList() {
+        buildUi();
     }
 
     private void buildUi() {
         root.removeAllViews();
         root.setBackgroundColor(KidsUi.PAGE);
+
+        // 2.9.69：年龄分档 —— 小(1-3年级)游戏模式，大(4-6年级)工具模式。
+        // 参考另一位家长做的「小橘子的学习工作台」：大孩子要"自己的计划、自己勾"，
+        // 不要被当小孩哄。两套模式共用同一个主体首页（都是闯关打卡，不是回到家长验证）。
+        if (isToolMode()) {
+            buildToolUi();
+            return;
+        }
 
         // ① 英雄区（天空渐变 + 星星 + 头像）
         String name = nickname.isEmpty() ? "小朋友，你好！" : nickname + "，欢迎回来！";
