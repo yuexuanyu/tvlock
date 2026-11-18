@@ -409,6 +409,16 @@ CREATE TABLE IF NOT EXISTS assigned_practice_items (
     PRIMARY KEY (practice_id, qid)
 );
 
+CREATE TABLE IF NOT EXISTS assigned_practice_targets (
+    practice_id INTEGER NOT NULL,
+    child_id    INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending/doing/done
+    best_correct INTEGER DEFAULT 0,
+    best_total  INTEGER DEFAULT 0,
+    updated     INTEGER,
+    PRIMARY KEY (practice_id, child_id)
+);
+
 CREATE TABLE IF NOT EXISTS account_config (
     account_id INTEGER PRIMARY KEY,
     cfg        TEXT,
@@ -1814,6 +1824,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_teacher_summary()
         if p == "/api/v1/teacher/details":
             return self.api_teacher_details()
+        if p == "/api/v1/practices/mine":
+            return self.api_practices_mine()
         # 2.9.68：AI 直连配置（key 脱敏返回）
         if p == "/admin/ai/config":
             return self.api_ai_config_get()
@@ -2354,6 +2366,8 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.68：AI 出题入库 + 生成关卡（老师用 WorkBuddy skill 调用）
         if p == "/admin/ai/confirm":
             return self.api_ai_confirm()
+        if p == "/admin/practice/assign":
+            return self.api_practice_assign()
         if p == "/admin/ai/parse":
             return self.api_ai_parse()
         if p == "/admin/ai/config":
@@ -3190,7 +3204,27 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     "ORDER BY ord", (subject, grade)).fetchall()
             finally:
                 con.close()
-        if len(rows) < 4:
+        # 2.9.68：老师布置的特殊关卡——用指定题目，不走难度曲线
+        practice_id = b.get("practice_id") or 0
+        if practice_id:
+            con = self._conn()
+            try:
+                tgt = con.execute("SELECT 1 FROM assigned_practice_targets "
+                                  "WHERE practice_id=? AND child_id=?",
+                                  (practice_id, child["id"])).fetchone()
+                pr = con.execute("SELECT status FROM assigned_practices WHERE id=?",
+                                 (practice_id,)).fetchone()
+                if not tgt or not pr or pr["status"] != "active":
+                    return self._json(403, {"error": "这个关卡没有布置给你"})
+                prows = con.execute(
+                    "SELECT q.* FROM assigned_practice_items i "
+                    "JOIN questions q ON q.qid=i.qid WHERE i.practice_id=? AND q.enabled=1 "
+                    "ORDER BY i.ord", (practice_id,)).fetchall()
+            finally:
+                con.close()
+            if prows:
+                rows = list(prows)
+        if len(rows) < 2:
             return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
         # 先用 order 分档（前期简单、后期稳定）：按关卡数决定配比
         con = self._conn()
@@ -3692,6 +3726,66 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             {"id": r["id"], "title": r["title"], "subject": r["subject"],
              "grade": r["grade"], "kp": r["kp"], "source": r["source"],
              "qcount": r["qcount"], "created": r["created"]} for r in rows]})
+
+    def api_practice_assign(self):
+        """老师把某个关卡指派给孩子（管理员 token，老师经 WorkBuddy 调用）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        pid = b.get("practice_id")
+        children = b.get("child_ids") or []
+        if not pid or not isinstance(children, list):
+            return self._json(400, {"error": "缺 practice_id/child_ids"})
+        con = self._conn()
+        pr = con.execute("SELECT id FROM assigned_practices WHERE id=?", (pid,)).fetchone()
+        con.close()
+        if not pr:
+            return self._json(404, {"error": "关卡不存在"})
+        now = int(time.time())
+        with self.lock, self._conn() as c:
+            for cid in children:
+                try:
+                    cid = int(cid)
+                except Exception:
+                    continue
+                c.execute("INSERT INTO assigned_practice_targets"
+                          "(practice_id,child_id,status,updated) VALUES(?,?,'pending',?) "
+                          "ON CONFLICT(practice_id,child_id) DO UPDATE SET "
+                          "status='pending', updated=excluded.updated", (pid, cid, now))
+        return self._json(200, {"ok": True, "practice_id": pid,
+                                "assigned": len(children)})
+
+    def api_practices_mine(self):
+        """孩子查老师布置给自己的关卡（X-Account-Token 登录）。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        con = self._conn()
+        try:
+            cids = [r["id"] for r in con.execute(
+                "SELECT id FROM child_profiles WHERE account_id=?",
+                (me["account_id"],)).fetchall()]
+            if not cids:
+                return self._json(200, {"ok": True, "practices": []})
+            ph = ",".join("?" for _ in cids)
+            rows = con.execute(
+                "SELECT p.id,p.title,p.subject,p.grade,p.kp,t.status,t.best_correct,t.best_total "
+                "FROM assigned_practice_targets t JOIN assigned_practices p ON p.id=t.practice_id "
+                "WHERE t.child_id IN (" + ph + ") AND p.status='active' "
+                "ORDER BY t.updated DESC LIMIT 50", cids).fetchall()
+        finally:
+            con.close()
+        return self._json(200, {"ok": True, "practices": [
+            {"id": r["id"], "title": r["title"], "subject": r["subject"],
+             "grade": r["grade"], "kp": r["kp"], "status": r["status"],
+             "best": (str(r["best_correct"]) + "/" + str(r["best_total"])
+                      if r["best_total"] else "")} for r in rows]})
 
     def api_teacher_summary(self):
         """老师端汇总：每个孩子的闯关数/正确率/用时（需管理员 token）。"""
