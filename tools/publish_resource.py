@@ -70,7 +70,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # 与 KioskLauncher/app/src/main/java/com/gathin/tvhome/sync/SignedJson.java 的
 # SECRET_HEX 必须完全一致（同一把 32 字节共享密钥）。
-DEFAULT_SECRET_HEX = "7d3e9a1c5b2f8406e1c9d7a3b5f20846c8e0a2d4f6b8e0c2a4d6f8b0e2c4a6d8"
+# 已轮换：真实密钥不再入库，从环境变量或 server/.env.ota 读取。
+DEFAULT_SECRET_HEX = (os.environ.get("TVLOCK_OTA_SECRET") or "").strip().lower() \
+    or "0000000000000000000000000000000000000000000000000000000000000000"
 
 # 与客户端 ManagedConfig 的白名单保持一致
 ALLOWED = {
