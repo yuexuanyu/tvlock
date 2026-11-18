@@ -46,8 +46,9 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
+        <!-- 2.9.68：闯关打卡是程序主体，打开即进这里，无需家长验证 -->
         <activity
-            android:name="com.gathin.tvlock.guard.MainActivity"
+            android:name="com.gathin.tvlock.guard.KidsHomeActivity"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -55,6 +56,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 管控与配置：从闯关页「家长模式」进入，才走同意+口令门禁 -->
+        <activity
+            android:name="com.gathin.tvlock.guard.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask" />
 
         <!-- 2.9.52：摄像头检测独立菜单页（收费功能，云端校验授权） -->
         <activity
@@ -150,11 +157,7 @@
         <!-- 2.9.68：真机自测入口（售后/开发用）。
              只在调用方是 shell/adb（uid 2000/0）时才生效，普通 App 与用户触发无效。
              用来在不走完"口令→配置页"的情况下验证休息页/答题页的计时行为。 -->
-        <!-- 2.9.68：儿童闯关 + 排行榜 -->
-        <activity
-            android:name=".KidsHomeActivity"
-            android:exported="false"
-            android:label="闯关乐园" />
+        <!-- 2.9.68：儿童闯关 + 排行榜（KidsHomeActivity 已在顶部声明为 launcher） -->
         <activity
             android:name=".KidsRankActivity"
             android:exported="false"

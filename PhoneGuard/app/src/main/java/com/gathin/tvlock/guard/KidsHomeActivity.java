@@ -218,7 +218,9 @@ public class KidsHomeActivity extends Activity {
         LinearLayout gap2 = new LinearLayout(this);
         gap2.setPadding(KidsUi.dp(this, 8), 0, KidsUi.dp(this, 8), 0);
         dock2.addView(gap2, new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
-        dock2.addView(KidsUi.softPill(this, "← 家长模式", 46, v -> finish()),
+        // 家长管控/配置在这里才验证口令（进入 MainActivity 走 consent + PIN 门禁）
+        dock2.addView(KidsUi.softPill(this, "🔒 家长模式（管控设置）", 46,
+                v -> startActivity(new Intent(this, MainActivity.class))),
                 new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
         root.addView(dock2);
     }
