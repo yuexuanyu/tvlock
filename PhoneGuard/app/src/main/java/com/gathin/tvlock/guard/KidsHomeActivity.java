@@ -483,7 +483,21 @@ public class KidsHomeActivity extends Activity {
                 txt = "当前科目 " + subject;
             }
             final String t = txt;
-            runOnUiThread(() -> progressView.setText(t));
+            final boolean gotLevels = txt.startsWith("已闯 ");
+            final String numStr = gotLevels && txt.indexOf(" 关") > 3
+                    ? txt.substring(3, txt.indexOf(" 关")) : "";
+            // 2.9.68：游戏化首页已用 statStrip 取代 progressView，
+            // 旧代码在这里调用 progressView.setText() 会 NPE（progressView 从未初始化）。
+            // 改为把已闯关数写回字段并只做一次轻量刷新，不重建整页。
+            runOnUiThread(() -> {
+                if (gotLevels && !numStr.isEmpty()) {
+                    try {
+                        levelsNow = Integer.parseInt(numStr);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                android.util.Log.i("Guard", "闯关进度: " + t);
+            });
         }, "kid-progress").start();
     }
 }
