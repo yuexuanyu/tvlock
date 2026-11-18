@@ -346,7 +346,28 @@ CREATE TABLE IF NOT EXISTS challenge_results (
     passed        INTEGER NOT NULL,
     created       INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_result_child ON challenge_results(child_id, created);
+
+-- 2.9.68：逐题作答明细（老师端"错哪题/选错啥/耗时"的地基）
+CREATE TABLE IF NOT EXISTS challenge_answer_details (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_token TEXT NOT NULL,
+    child_id      INTEGER NOT NULL,
+    grade         TEXT NOT NULL,
+    subject       TEXT NOT NULL,
+    qid           TEXT NOT NULL,
+    q_index       INTEGER NOT NULL,
+    stem_snapshot TEXT,
+    kp            TEXT,
+    chosen_index  INTEGER,
+    chosen_text   TEXT,
+    correct_index INTEGER,
+    correct_text  TEXT,
+    is_correct    INTEGER NOT NULL,
+    elapsed_ms    INTEGER DEFAULT 0,
+    answered_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_detail_child ON challenge_answer_details(child_id, answered_at);
+CREATE INDEX IF NOT EXISTS idx_detail_kp ON challenge_answer_details(kp, is_correct);CREATE INDEX IF NOT EXISTS idx_result_child ON challenge_results(child_id, created);
 CREATE TABLE IF NOT EXISTS learning_progress (
     child_id   INTEGER NOT NULL,
     grade      TEXT NOT NULL,
@@ -1788,6 +1809,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_challenge_config_get()
         if p == "/api/v1/practices":
             return self.api_practices_list()
+        # 2.9.68：老师端统计（汇总 + 明细）
+        if p == "/api/v1/teacher/summary":
+            return self.api_teacher_summary()
+        if p == "/api/v1/teacher/details":
+            return self.api_teacher_details()
         # 2.9.68：AI 直连配置（key 脱敏返回）
         if p == "/admin/ai/config":
             return self.api_ai_config_get()
@@ -3273,6 +3299,46 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       " VALUES(?,?,?,?,?,?,?,?,?)",
                       (sess["child_id"], tok, sess["grade"], sess["subject"],
                        total, correct, accuracy, 1 if passed else 0, now))
+            # 2.9.68：逐题明细（用会话保存的洗牌顺序还原孩子选了什么、正确答案是什么）
+            try:
+                opt_order = json.loads(sess["option_order"])
+            except Exception:
+                opt_order = []
+            qmeta = {}
+            for qid in qids:
+                qr = c.execute("SELECT stem,kp,options,answer FROM questions WHERE qid=?",
+                               (qid,)).fetchone()
+                if qr:
+                    try:
+                        qmeta[qid] = (qr["stem"], qr["kp"], json.loads(qr["options"]), qr["answer"])
+                    except Exception:
+                        pass
+            # 每题耗时（客户端上报 elapsed 数组，可选）
+            try:
+                elapsed_list = b.get("elapsed") or []
+            except Exception:
+                elapsed_list = []
+            for i, qid in enumerate(qids):
+                ch = amap.get(qid)
+                is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                stem_s, kp_s, orig_opts, orig_ans = qmeta.get(qid, ("", "", [], 0))
+                order = opt_order[i] if i < len(opt_order) else []
+                def text_at(shuffled_idx):
+                    if shuffled_idx is None or shuffled_idx < 0 or shuffled_idx >= len(order):
+                        return ""
+                    oi = order[shuffled_idx]
+                    return orig_opts[oi] if oi < len(orig_opts) else ""
+                correct_shuffled = key[i] if i < len(key) else -1
+                el = elapsed_list[i] if i < len(elapsed_list) and isinstance(elapsed_list[i], int) else 0
+                c.execute("INSERT INTO challenge_answer_details"
+                          "(session_token,child_id,grade,subject,qid,q_index,stem_snapshot,kp,"
+                          "chosen_index,chosen_text,correct_index,correct_text,is_correct,elapsed_ms,answered_at)"
+                          " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (tok, sess["child_id"], sess["grade"], sess["subject"], qid, i,
+                           stem_s, kp_s, ch if isinstance(ch, int) else -1,
+                           text_at(ch if isinstance(ch, int) else -1),
+                           correct_shuffled, text_at(correct_shuffled),
+                           1 if is_correct else 0, el, now))
             # 增量更新榜单聚合（唯一写入口）
             c.execute("INSERT INTO leaderboard_stats"
                       "(child_id,grade,subject,levels,answered,correct,accuracy,updated)"
@@ -3626,6 +3692,69 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             {"id": r["id"], "title": r["title"], "subject": r["subject"],
              "grade": r["grade"], "kp": r["kp"], "source": r["source"],
              "qcount": r["qcount"], "created": r["created"]} for r in rows]})
+
+    def api_teacher_summary(self):
+        """老师端汇总：每个孩子的闯关数/正确率/用时（需管理员 token）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        q = parse_qs(urlparse(self.path).query)
+        grade = (q.get("grade") or [""])[0]
+        subject = (q.get("subject") or [""])[0]
+        where, args = "", []
+        if grade:
+            where += " AND s.grade=?"; args.append(grade)
+        if subject:
+            where += " AND s.subject=?"; args.append(subject)
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT p.id child_id, p.nickname, p.avatar_id, p.grade, "
+                "s.subject, s.levels, s.answered, s.correct, s.accuracy, "
+                "(SELECT AVG(elapsed_ms) FROM challenge_answer_details d "
+                " WHERE d.child_id=p.id AND d.subject=s.subject) avg_ms "
+                "FROM child_profiles p JOIN leaderboard_stats s ON s.child_id=p.id "
+                "WHERE 1=1" + where + " ORDER BY s.levels DESC", args).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            out.append({"child_id": r["child_id"], "nickname": r["nickname"],
+                        "avatar_id": r["avatar_id"], "grade": r["grade"],
+                        "subject": r["subject"], "levels": r["levels"],
+                        "answered": r["answered"], "correct": r["correct"],
+                        "accuracy": r["accuracy"],
+                        "avg_seconds": round((r["avg_ms"] or 0) / 1000.0, 1)})
+        return self._json(200, {"ok": True, "students": out})
+
+    def api_teacher_details(self):
+        """老师端明细：逐题作答（题干/孩子选项/正确答案/耗时/对错/知识点）。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        q = parse_qs(urlparse(self.path).query)
+        child_id = (q.get("child_id") or [""])[0]
+        only_wrong = (q.get("only_wrong") or [""])[0] in ("1", "true")
+        where, args = "", []
+        if child_id:
+            where += " AND child_id=?"; args.append(child_id)
+        if only_wrong:
+            where += " AND is_correct=0"
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT * FROM challenge_answer_details WHERE 1=1" + where +
+                " ORDER BY answered_at DESC LIMIT 200", args).fetchall()
+        finally:
+            con.close()
+        items = []
+        for r in rows:
+            items.append({"qid": r["qid"], "stem": r["stem_snapshot"],
+                          "kp": r["kp"], "subject": r["subject"], "grade": r["grade"],
+                          "chosen": r["chosen_text"], "correct": r["correct_text"],
+                          "is_correct": bool(r["is_correct"]),
+                          "elapsed_seconds": round((r["elapsed_ms"] or 0) / 1000.0, 1),
+                          "answered_at": r["answered_at"]})
+        return self._json(200, {"ok": True, "items": items,
+                                "total": len(items)})
 
     def api_leaderboard(self):
         """双榜：levels / accuracy，按年级科目分榜，含我的名次。"""

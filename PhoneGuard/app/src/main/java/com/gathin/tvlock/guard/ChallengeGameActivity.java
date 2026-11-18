@@ -31,6 +31,9 @@ public class ChallengeGameActivity extends Activity {
     private JSONArray questions;
     private int current;
     private int[] choices;
+    /** 2.9.68：每题展示时刻，用于统计答题耗时（老师端明细）。 */
+    private long questionShownAt;
+    private int[] elapsed;
     private TextView qText;
     private TextView progressText;
     private LinearLayout optBox;
@@ -115,8 +118,10 @@ public class ChallengeGameActivity extends Activity {
                     return;
                 }
                 choices = new int[questions.length()];
+                elapsed = new int[questions.length()];
                 for (int i = 0; i < choices.length; i++) {
                     choices[i] = -1;
+                    elapsed[i] = 0;
                 }
                 current = 0;
                 runOnUiThread(this::showQuestion);
@@ -141,6 +146,7 @@ public class ChallengeGameActivity extends Activity {
             showQuestion();
             return;
         }
+        questionShownAt = System.currentTimeMillis();
         progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
@@ -192,6 +198,11 @@ public class ChallengeGameActivity extends Activity {
                     ans.put(a);
                 }
                 req.put("answers", ans);
+                JSONArray el = new JSONArray();
+                for (int i = 0; i < elapsed.length; i++) {
+                    el.put(elapsed[i]);
+                }
+                req.put("elapsed", el);
                 String resp = ConfigSync.challengePost(this,
                         "/api/v1/challenge/submit", req.toString());
                 JSONObject o = new JSONObject(resp);
