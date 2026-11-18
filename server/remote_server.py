@@ -3131,7 +3131,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         """校验 child 属于该账号，防越权。"""
         if not child_id:
             return None
-        con = self._conn()
+        con = STORE._conn()
         try:
             return con.execute(
                 "SELECT * FROM child_profiles WHERE id=? AND account_id=?",
@@ -3166,7 +3166,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(400, {"error": "年级不对"})
         opt = 1 if b.get("leaderboard_opt_in") else 0
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             if cid:
                 row = c.execute("SELECT * FROM child_profiles WHERE id=? AND account_id=?",
                                 (cid, me["account_id"])).fetchone()
@@ -3207,7 +3207,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if subject not in self.SUBJECTS:
             return self._json(400, {"error": "科目不对"})
         # 学习进度（题序上限）
-        con = self._conn()
+        con = STORE._conn()
         try:
             prog = con.execute("SELECT max_ord FROM learning_progress "
                                "WHERE child_id=? AND grade=? AND subject=?",
@@ -3220,7 +3220,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             con.close()
         if not rows:
             # 兜底：不限定 ord
-            con = self._conn()
+            con = STORE._conn()
             try:
                 rows = con.execute(
                     "SELECT * FROM questions WHERE enabled=1 AND subject=? AND grade=? "
@@ -3230,7 +3230,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         # 2.9.68：老师布置的特殊关卡——用指定题目，不走难度曲线
         practice_id = b.get("practice_id") or 0
         if practice_id:
-            con = self._conn()
+            con = STORE._conn()
             try:
                 tgt = con.execute("SELECT 1 FROM assigned_practice_targets "
                                   "WHERE practice_id=? AND child_id=?",
@@ -3250,7 +3250,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if len(rows) < 2:
             return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
         # 先用 order 分档（前期简单、后期稳定）：按关卡数决定配比
-        con = self._conn()
+        con = STORE._conn()
         try:
             lr = con.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
                              "AND grade=? AND subject=?",
@@ -3298,7 +3298,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                           "explanation": q["explanation"] or ""})
         tok = secrets.token_urlsafe(24)
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             c.execute("INSERT INTO challenge_sessions"
                       "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created,practice_id)"
                       " VALUES(?,?,?,?,?,?,?,'open',?,?,?)",
@@ -3325,7 +3325,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         answers = b.get("answers") or []
         if not tok or not isinstance(answers, list):
             return self._json(400, {"error": "bad params"})
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?", (tok,)).fetchone()
             if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
                 return self._json(400, {"error": "会话无效或已过期"})
@@ -3437,7 +3437,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
 
     # ---------- 2.9.68：AI 直连（老师可选，配 API 地址+Key） ----------
     def _ai_config_load(self):
-        con = self._conn()
+        con = STORE._conn()
         try:
             r = con.execute("SELECT value FROM meta WHERE key='ai_provider'").fetchone()
         finally:
@@ -3504,7 +3504,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             cfg["api_key_enc"] = self._ai_key_crypt(api_key, True)
         cfg["enabled"] = enabled
         cfg["updated"] = int(time.time())
-        con = self._conn()
+        con = STORE._conn()
         try:
             con.execute("INSERT INTO meta(key,value) VALUES('ai_provider',?) "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -3694,7 +3694,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         now = int(time.time())
         inserted = skipped = 0
         qids = []
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             for q in qs:
                 if not isinstance(q, dict):
                     continue
@@ -3748,7 +3748,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         me = self._api_account()
         if me is None:
             return self._json(401, {"error": "login required"})
-        con = self._conn()
+        con = STORE._conn()
         try:
             rows = con.execute("SELECT p.*, (SELECT COUNT(*) FROM assigned_practice_items i "
                                "WHERE i.practice_id=p.id) AS qcount "
@@ -3772,7 +3772,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         title = (b.get("title") or "老师").strip()[:40]
         code = secrets.token_hex(4).upper()       # 8 位
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             c.execute("INSERT INTO teacher_bind_codes(code,title,created,expires) "
                       "VALUES(?,?,?,?)", (code, title, now, now + 3600))
         return self._json(200, {"ok": True, "code": code, "title": title,
@@ -3790,7 +3790,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(400, {"error": "bad json"})
         code = (b.get("code") or "").strip().upper()
         child_id = b.get("child_id") or 0
-        con = self._conn()
+        con = STORE._conn()
         try:
             cr = con.execute("SELECT * FROM teacher_bind_codes WHERE code=?", (code,)).fetchone()
             ch = con.execute("SELECT id FROM child_profiles WHERE id=? AND account_id=?",
@@ -3802,7 +3802,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if not ch:
             return self._json(403, {"error": "孩子档案无效"})
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             c.execute("INSERT OR IGNORE INTO teacher_student_bindings"
                       "(code_title,child_id,created) VALUES(?,?,?)",
                       (cr["title"], child_id, now))
@@ -3813,7 +3813,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         """老师看自己绑定的学生列表（管理员 token）。"""
         if not self._admin_ok():
             return self._json(403, {"error": "forbidden"})
-        con = self._conn()
+        con = STORE._conn()
         try:
             rows = con.execute(
                 "SELECT b.code_title, b.child_id, p.nickname, p.avatar_id, p.grade, "
@@ -3842,13 +3842,13 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         children = b.get("child_ids") or []
         if not pid or not isinstance(children, list):
             return self._json(400, {"error": "缺 practice_id/child_ids"})
-        con = self._conn()
+        con = STORE._conn()
         pr = con.execute("SELECT id FROM assigned_practices WHERE id=?", (pid,)).fetchone()
         con.close()
         if not pr:
             return self._json(404, {"error": "关卡不存在"})
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with STORE.lock, STORE._conn() as c:
             for cid in children:
                 try:
                     cid = int(cid)
@@ -3866,7 +3866,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         me = self._api_account()
         if me is None:
             return self._json(401, {"error": "login required"})
-        con = self._conn()
+        con = STORE._conn()
         try:
             cids = [r["id"] for r in con.execute(
                 "SELECT id FROM child_profiles WHERE account_id=?",
@@ -3899,7 +3899,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             where += " AND s.grade=?"; args.append(grade)
         if subject:
             where += " AND s.subject=?"; args.append(subject)
-        con = self._conn()
+        con = STORE._conn()
         try:
             rows = con.execute(
                 "SELECT p.id child_id, p.nickname, p.avatar_id, p.grade, "
@@ -3932,7 +3932,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             where += " AND child_id=?"; args.append(child_id)
         if only_wrong:
             where += " AND is_correct=0"
-        con = self._conn()
+        con = STORE._conn()
         try:
             rows = con.execute(
                 "SELECT * FROM challenge_answer_details WHERE 1=1" + where +
@@ -3963,7 +3963,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(400, {"error": "参数不对"})
         order = "levels DESC, updated ASC" if board == "levels" \
             else "accuracy DESC, answered DESC, updated ASC"
-        con = self._conn()
+        con = STORE._conn()
         try:
             # 正确率榜设门槛：至少答过 20 题
             extra = " AND answered>=20" if board == "accuracy" else ""
@@ -4003,7 +4003,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         me = self._api_account()
         if me is None:
             return self._json(401, {"error": "login required"})
-        con = self._conn()
+        con = STORE._conn()
         try:
             rows = con.execute(
                 "SELECT s.*,p.nickname FROM leaderboard_stats s "
