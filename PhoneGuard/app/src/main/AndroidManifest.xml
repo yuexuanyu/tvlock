@@ -146,5 +146,16 @@
             android:name=".CameraGuardService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <!-- 2.9.68：真机自测入口（售后/开发用）。
+             只在调用方是 shell/adb（uid 2000/0）时才生效，普通 App 与用户触发无效。
+             用来在不走完"口令→配置页"的情况下验证休息页/答题页的计时行为。 -->
+        <receiver
+            android:name=".DebugReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.ts.guard.DEBUG" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

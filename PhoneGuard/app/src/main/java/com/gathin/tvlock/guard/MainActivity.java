@@ -92,6 +92,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
         GuardState.clearLegacyPin(this);
+        // 2.9.68：真机自测入口。MIUI 的 Greezer 会拦截发给本应用的广播
+        //（日志：Greezer Denial ... need cached broadcast），所以改走
+        // Activity 启动参数 —— am start 不会被拦。
+        //   adb shell am start -n com.ts.guard/.MainActivity --es debug rest
+        handleDebugIntent(getIntent());
         // 2.4.8：上次崩溃过就立刻把栈弹给家长看（不用摸进「我的」找），
         // 同时方便拍照发售后。标记取一次即清，不会反复弹。
         showCrashIfAny();
@@ -1090,6 +1095,41 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         revokeEntry();
+    }
+
+    /** 2.9.68：处理调试启动参数（仅 adb 可用；普通用户无从触发）。 */
+    private void handleDebugIntent(android.content.Intent it) {
+        if (it == null) {
+            return;
+        }
+        String act = it.getStringExtra("debug");
+        if (act == null || act.isEmpty()) {
+            return;
+        }
+        // 稍等，等 UI 与悬浮窗权限状态就绪
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            switch (act) {
+                case "rest":
+                    RestOverlay.show(this);
+                    break;
+                case "quiz":
+                    QuizOverlay.show(this);
+                    break;
+                case "close":
+                    QuizOverlay.hide();
+                    RestOverlay.hide();
+                    break;
+                case "state":
+                    android.util.Log.i("Guard", "DEBUG状态 休息剩余="
+                            + GuardState.restLeftMs(this) / 1000 + "s"
+                            + " 本轮剩余=" + GuardState.leftMs(this) / 1000 + "s"
+                            + " 摄像头=" + GuardState.camOn(this)
+                            + " 无障碍=" + (QuizAccessibilityService.isReady() ? "在线" : "掉线"));
+                    break;
+                default:
+                    break;
+            }
+        }, 800L);
     }
 
     @Override
