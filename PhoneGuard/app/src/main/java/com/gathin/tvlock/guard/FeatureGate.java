@@ -69,7 +69,7 @@ public final class FeatureGate {
                 return false;
             }
             cached = o.optJSONObject("features");
-            cachedAt = System.currentTimeMillis();
+            cachedAt = TrustedClock.now();
             if (cached != null) {
                 persist(ctx, cached);       // 落盘，供断网期间沿用
             }
@@ -90,7 +90,7 @@ public final class FeatureGate {
      */
     public static boolean enabled(Context ctx, String feature) {
         JSONObject c = cached;
-        if (c == null || System.currentTimeMillis() - cachedAt > FRESH_MS) {
+        if (c == null || TrustedClock.now() - cachedAt > FRESH_MS) {
             // 2.9.53：内存缓存过期 → 尝试落盘结果（断网宽限期）
             if (!loadPersisted(ctx)) {
                 return false;
@@ -122,7 +122,10 @@ public final class FeatureGate {
         try {
             ctx.getSharedPreferences("guard", Context.MODE_PRIVATE).edit()
                     .putString(K_CACHE, features == null ? "" : features.toString())
-                    .putLong(K_CACHE_AT, System.currentTimeMillis())
+                    // 2.9.59：用**防篡改时钟**。审查实测：宽限期原本用
+                    // System.currentTimeMillis()，孩子把系统时间往前调即可无限续期。
+                    // TrustedClock 与口令门禁同源，专门防"改时间"。
+                    .putLong(K_CACHE_AT, TrustedClock.now())
                     .apply();
         } catch (Throwable ignored) {
         }
@@ -138,7 +141,7 @@ public final class FeatureGate {
             if (at <= 0L || js == null || js.isEmpty()) {
                 return false;
             }
-            if (System.currentTimeMillis() - at > OFFLINE_GRACE_MS) {
+            if (TrustedClock.now() - at > OFFLINE_GRACE_MS) {
                 return false;          // 超过宽限期，不再信任旧结果
             }
             cached = new JSONObject(js);

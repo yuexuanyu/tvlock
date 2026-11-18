@@ -353,6 +353,20 @@ grep -q "MediaPaused\|pauseMedia" PhoneGuard/app/src/main/java/com/gathin/tvlock
 grep -q "resumeMediaIfPaused" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuizActivity.java && ok "答完/放行后恢复播放" || no "未恢复播放"
 grep -q "ensureGuardService" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "打开App确保计时服务在跑" || no "服务不自愈"
 
+echo "── 2.9.59 会员制与付费链路 ──"
+FG="$G/FeatureGate.java"
+CG="$G/CameraGuardActivity.java"
+CS="$G/CameraGuardService.java"
+SRV="server/remote_server.py"
+
+has "$FG" "TrustedClock.now()" && ok "授权判定用防篡改时钟（防改时间续期）" || no "授权用系统时钟，可被改时间绕过"
+has "$FG" "OFFLINE_GRACE_MS" && ok "断网宽限期存在" || no "无断网宽限期"
+has "$CG" "LIC_UNKNOWN" && ok "授权三态（避免未就绪当成未开通）" || no "授权无三态，存在竞态"
+has "$CS" "FeatureGate.enabled" && ok "相机服务层自己验授权（不只拦界面）" || no "服务层无授权校验，改prefs即绕过"
+has "$SRV" "def remote_data_allowed" && ok "远程数据双条件判定" || no "缺 remote_data 判定"
+has "$SRV" "allow_detail" && ok "设备明细按授权裁剪" || no "未付费仍返回设备明细"
+grep -q "FEATURES = " "$SRV" && ok "功能清单在服务端" || no "缺功能清单"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

@@ -36,8 +36,16 @@ public class CameraGuardActivity extends Activity {
     private Switch camRequireFace;
     private EditText camDistanceEdit;
 
-    /** 云端授权是否通过（false 时整页禁用）。 */
-    private boolean licensed;
+    /**
+     * 2.9.59：授权**三态**。
+     * 审查实测到竞态：licensed 是普通 boolean，refreshLicense() 先起线程再赋值，
+     * 首次恒为 false → 已付费家长在冷启动/弱网下点保存会被告知"未开通"。
+     * 把"还没结论"当成"没权限"是本次第三次犯同一类错，故改成三态。
+     */
+    private static final int LIC_UNKNOWN = 0;
+    private static final int LIC_YES = 1;
+    private static final int LIC_NO = 2;
+    private volatile int licState = LIC_UNKNOWN;
 
     private LinearLayout body;
     private TextView statusView;
@@ -139,7 +147,7 @@ public class CameraGuardActivity extends Activity {
             } catch (Throwable ignored) {
             }
             final boolean okf = ok;
-            licensed = okf;
+            licState = okf ? LIC_YES : LIC_NO;
             runOnUiThread(() -> applyLicenseUi(okf));
         }, "license-check").start();
     }
@@ -195,7 +203,11 @@ public class CameraGuardActivity extends Activity {
 
     /** 保存：把界面上的值写入配置，并按需启停相机服务。 */
     private void onSave() {
-        if (!licensed) {
+        if (licState == LIC_UNKNOWN) {
+            Toast.makeText(this, "正在校验授权，请稍候再保存", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (licState == LIC_NO) {
             Toast.makeText(this, "该功能未开通，无法保存", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -243,8 +255,9 @@ public class CameraGuardActivity extends Activity {
         box.addView(camSwitch);
 
         box.addView(Ui.ghost(this, "打开检测预览（对照测试）", v -> {
-            if (!licensed) {
-                Toast.makeText(this, "该功能未开通", Toast.LENGTH_SHORT).show();
+            if (licState != LIC_YES) {
+                Toast.makeText(this, licState == LIC_UNKNOWN ? "正在校验授权…" : "该功能未开通",
+                        Toast.LENGTH_SHORT).show();
                 return;
             }
             startActivity(new android.content.Intent(this, CameraPreviewActivity.class));

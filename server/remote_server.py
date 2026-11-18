@@ -2808,21 +2808,29 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         acc = me["account_id"]
         sub = STORE.subscription(acc)
         now = int(time.time())
+        # 2.9.59：**设备状态明细属于 remote_data 付费功能**。
+        # 真机审查实测：旧版只把 allowed 标成 false，却照样把 status/phone 全发出去，
+        # 等于"未付费也能远程看到孩子在用什么、用了多久"——付费点形同虚设。
+        # 现在未开通时只回设备数量（让家长知道家里有几台），明细一律不下发。
+        allow_detail = remote_data_allowed(sub, acc)
         out = []
         for r in STORE.devices_of(acc):
-            try:
-                st = json.loads(r["status"] or "{}")
-            except Exception:
-                st = {}
-            out.append({
-                "id": r["id"],
-                "online": (now - (r["last_seen"] or 0)) < 90,
-                "status": st,
-            })
+            if allow_detail:
+                try:
+                    st = json.loads(r["status"] or "{}")
+                except Exception:
+                    st = {}
+                out.append({
+                    "id": r["id"],
+                    "online": (now - (r["last_seen"] or 0)) < 90,
+                    "status": st,
+                })
+            else:
+                out.append({"id": r["id"], "online": False, "status": {}})
         return self._json(200, {
             "ok": True,
             "devices": out,
-            "phone": STORE.get_phone_status(acc),
+            "phone": (STORE.get_phone_status(acc) if allow_detail else {}),
             "subscription": {
                 "state": sub["state"] if sub else "none",
                 "allowed": remote_data_allowed(sub, acc),

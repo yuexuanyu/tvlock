@@ -78,6 +78,27 @@ public final class CameraGuardService extends Service implements PostureMonitor.
         // 2.3.3：整段包起来。真机反馈「一开摄像头就闪退」——服务里抛任何异常
         // 都会直接崩进程，而家长根本不知道发生了什么。现在失败只降级：
         // 上报一条已捕获异常，关掉开关，下次家长打开 App 能在自检里看到原因。
+        // 2.9.59：**服务层自己验授权**，不信任 prefs。
+        // 审查实测：改 GuardState 的 cam_on 布尔（一个普通 SharedPreferences 值）
+        // 就能让摄像头跑起来，FeatureGate 只拦了界面层。
+        // 这里在启动时向云端确认；未通过则立刻停掉并清开关。
+        // 注意必须异步（不能阻塞 onCreate），用线程查。
+        new Thread(() -> {
+            boolean ok;
+            try {
+                ok = FeatureGate.refresh(this)
+                        && FeatureGate.enabled(this, FeatureGate.CAMERA_GUARD);
+            } catch (Throwable t) {
+                // 网络异常时按断网宽限期结果判定（FeatureGate 内部已处理）
+                ok = FeatureGate.enabled(this, FeatureGate.CAMERA_GUARD);
+            }
+            if (!ok) {
+                Log.w(TAG, "摄像头功能未授权，停止服务");
+                GuardState.setCamOn(this, false);
+                GuardState.setQuizFailReason(this, "摄像头检测未开通或试用已结束");
+                stopSelf();
+            }
+        }, "cam-license").start();
         try {
             createChannel();
             Notification n = build();
