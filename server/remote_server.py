@@ -1543,7 +1543,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.0.0"
+SERVER_VERSION = "tvlock-remote/3.0.1"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -2213,6 +2213,9 @@ class Handler(BaseHTTPRequestHandler):
         # 2.2.7：手机端登录 + 改配置
         if p == "/api/v1/login":
             return self.api_login()
+        # 2.9.68：手机端注册（客户自己开通账号，JSON API）
+        if p == "/api/v1/register":
+            return self.api_register()
         if p == "/api/v1/config":
             return self.api_set_config()
         if p == "/api/v1/phone/poll":
@@ -2817,6 +2820,47 @@ document.getElementById('d').addEventListener('submit', async (e) => {
     def _api_account(self):
         """手机 App 用 X-Account-Token 头带会话，不用 Cookie。"""
         return STORE.session((self.headers.get("X-Account-Token") or "").strip())
+
+    def api_register(self):
+        """手机端注册账号（JSON API）。返回 token + account，前端直接登录。
+
+        与网页 /register 同一套规则：用户名 2-32 字符、密码 >=6 位、
+        可选绑定码（电视扫码卡上的码）。新账号送 7 天试用（create_account 里设）。
+        """
+        ip = self._ip()
+        if bind_blocked(ip):
+            return self._json(429, {"error": "尝试太多次了，等 10 分钟再试"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        user = (b.get("username") or "").strip()
+        pw = b.get("password") or ""
+        code = (b.get("code") or "").strip()
+        if len(user) < 2 or len(user) > 32:
+            return self._json(400, {"error": "用户名请用 2~32 个字符"})
+        if len(pw) < 6:
+            return self._json(400, {"error": "密码至少 6 位"})
+        if code and not STORE.bind_code_ok(code):
+            note_bind_fail(ip)
+            return self._json(400, {"error": "绑定码无效或已过期"})
+        uid = STORE.create_account(user, pw)
+        if uid is None:
+            return self._json(400, {"error": "这个用户名已经有人用了"})
+        if code:
+            berr = STORE.bind(code, uid)
+            if berr:
+                # 账号已建好不能丢，让它先登录，提示稍后绑定
+                tok = STORE.new_session(uid)
+                return self._json(200, {"ok": True, "token": tok,
+                                        "account": user,
+                                        "warning": "账号已创建，绑定失败：" + berr
+                                                   + "，请稍后在绑定页重试"})
+        tok = STORE.new_session(uid)
+        return self._json(200, {"ok": True, "token": tok, "account": user})
 
     def api_login(self):
         n = int(self.headers.get("Content-Length") or 0)

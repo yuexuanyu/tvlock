@@ -571,7 +571,11 @@ public class MainActivity extends Activity {
         loginBox = new LinearLayout(this);
         loginBox.setOrientation(LinearLayout.VERTICAL);
         loginBox.addView(Ui.primary(this, "登录账号", v -> showLoginDialog()));
+        loginBox.addView(Ui.ghost(this, "没有账号？点这里注册（新用户免费试用 7 天）",
+                v -> showRegisterDialog()));
         box().addView(loginBox);
+        box().addView(Ui.ghost(this, "会员中心（查看订阅与会员功能）", v ->
+                startActivity(new Intent(MainActivity.this, MembershipActivity.class))));
 
         box().addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
         box().addView(Ui.ghost(this, "退出登录", v -> {
@@ -1212,6 +1216,73 @@ public class MainActivity extends Activity {
                     Integer.parseInt(restMinutesEdit.getText().toString().trim()));
         } catch (NumberFormatException ignored) {
         }
+    }
+
+    /**
+     * 2.9.68：注册对话框。客户自己开通账号，不必找售后。
+     * 新账号送 7 天会员试用（服务端 create_account 里设）。
+     */
+    private void showRegisterDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("注册后即可管理规则、远程看护。新用户免费试用 7 天。\n"
+                + "如果电视已经出现绑定码，可以一并填上完成绑定。");
+        hint.setTextSize(13);
+        hint.setTextColor(Ui.SUB);
+        box.addView(hint);
+
+        final EditText userEd = Ui.edit(this, "账号（2-32 个字符）", "", 0);
+        userEd.setSingleLine(true);
+        box.addView(userEd);
+
+        final EditText pwEd = Ui.edit(this, "密码（至少 6 位）", null, Ui.INPUT_TEXT_PW);
+        box.addView(pwEd);
+
+        final EditText codeEd = Ui.edit(this, "电视绑定码（可选，8 位）", "", 0);
+        codeEd.setSingleLine(true);
+        box.addView(codeEd);
+
+        new AlertDialog.Builder(this)
+                .setTitle("注册账号")
+                .setView(box)
+                .setPositiveButton("注册并登录", (d, w) -> doRegister(
+                        userEd.getText().toString().trim(),
+                        pwEd.getText().toString().trim(),
+                        codeEd.getText().toString().trim()))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doRegister(String u, String p, String code) {
+        if (u.isEmpty() || p.isEmpty()) {
+            Toast.makeText(this, "账号和密码都要填", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "注册中…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String warn = ConfigSync.register(this, u, p, code);
+            // register 成功返回 null 或 warning；这里用 token 是否生成判断成功
+            boolean ok = ConfigSync.loggedIn(this);
+            if (ok) {
+                ConfigSync.pull(this);
+            }
+            final boolean okf = ok;
+            final String w = warn;
+            runOnUiThread(() -> {
+                refresh();
+                if (okf) {
+                    String msg = "注册成功" + (w == null || w.isEmpty() ? "" : "：" + w);
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "注册失败：" + (w == null ? "未知错误" : w),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "cfg-register").start();
     }
 
     /** 账号密码用弹窗填，避免键盘挡住页面上的按钮。 */

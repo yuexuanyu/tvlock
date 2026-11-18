@@ -67,6 +67,11 @@ public final class ConfigSync {
         prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER).apply();
     }
 
+    /** 2.9.68：会员中心用 —— 拉取订阅状态（走 devices 接口，它带 subscription）。 */
+    public static String getForMembership(Context ctx) throws Exception {
+        return get(base(ctx) + "/api/v1/devices", token(ctx));
+    }
+
     static String serverBase(Context ctx) {
         return base(ctx);
     }
@@ -78,6 +83,33 @@ public final class ConfigSync {
             u = GuardState.DEFAULT_SERVER;
         }
         return u.trim().endsWith("/") ? u.trim().substring(0, u.trim().length() - 1) : u.trim();
+    }
+
+    /**
+     * 2.9.68：注册账号并保存会话。返回错误文案，成功返回 null。
+     * 可选绑定码（电视扫码卡上的码），留空也能注册。
+     */
+    public static String register(Context ctx, String user, String pw, String code) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("username", user);
+            req.put("password", pw);
+            req.put("code", code == null ? "" : code);
+            String body = post(base(ctx) + "/api/v1/register", req.toString(), null);
+            JSONObject r = new JSONObject(body);
+            String tok = r.optString("token", "");
+            if (tok.isEmpty()) {
+                return r.optString("error", "注册失败");
+            }
+            prefs(ctx).edit()
+                    .putString(KEY_TOKEN, tok)
+                    .putString(KEY_USER, r.optString("account", user))
+                    .apply();
+            String warn = r.optString("warning", "");
+            return warn.isEmpty() ? null : warn;   // 有警告也算成功
+        } catch (Throwable e) {
+            return e == null ? "注册失败" : e.getMessage();
+        }
     }
 
     /** 登录并保存会话 token。返回错误文案，成功返回 null。 */
