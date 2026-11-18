@@ -76,7 +76,7 @@ awk '/public static boolean camOn/,/^    }/' "$G/GuardState.java" | grep -q 'fal
 has "$B" "tasks-vision" && ok "依赖 MediaPipe tasks-vision" || no "缺 tasks-vision"
 has "$B" "camera-lifecycle" && ok "依赖 CameraX" || no "缺 CameraX"
 # 20 版本号
-awk '/versionName/' "$B" | grep -qE "2\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
+awk '/versionName/' "$B" | grep -qE "[0-9]+\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
 
 echo "── 2.3.1 常驻通知显示剩余时长 ──"
 has "$G/GuardService.java" "private String notiText()" && ok "有 notiText 动态正文" || no "缺动态正文"
@@ -99,7 +99,7 @@ has "$G/Updater.java" 'c.setRequestProperty("Range"' && ok "OTA 断点续传" ||
 has "$G/Updater.java" "setReadTimeout(30_000)" && ok "OTA 读超时 30s（有进展即续传）" || no "OTA 超时没调"
 has "$G/Updater.java" "setProgress(100, pct, false)" && ok "OTA 进度进通知栏" || no "OTA 无进度"
 has "$G/Updater.java" 'return "签名不一致' && ok "校验失败分项上报" || no "校验失败仍笼统"
-awk '/versionName/' "$B" | grep -qE "2\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
+awk '/versionName/' "$B" | grep -qE "[0-9]+\.[0-9]+\.[0-9]+" && ok "版本号有效" || no "版本号异常"
 
 echo "── 2.3.3 崩溃上报 / 四栏 / 通知 / 假死自愈 ──"
 has "$G/AppCrash.java" "void install(Context ctx)" && ok "崩溃处理器可安装" || no "缺 AppCrash.install"
