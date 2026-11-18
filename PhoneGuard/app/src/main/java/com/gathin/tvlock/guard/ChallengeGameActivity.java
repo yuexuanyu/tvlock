@@ -99,7 +99,7 @@ public class ChallengeGameActivity extends Activity {
     }
 
     private void startChallenge() {
-        Toast.makeText(this, "出题ing…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "正在出题…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
                 JSONObject req = new JSONObject();

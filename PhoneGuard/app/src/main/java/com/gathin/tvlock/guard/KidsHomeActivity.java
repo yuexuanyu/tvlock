@@ -61,7 +61,7 @@ public class KidsHomeActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTitle("闯关闯关");
+        setTitle("闯关打卡");
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
         root = new LinearLayout(this);
@@ -225,12 +225,26 @@ public class KidsHomeActivity extends Activity {
         tl.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 10));
         root.addView(tl);
 
-        // 底部入口（安静的文字按钮）
-        root.addView(KidsUi.softPill(this, "🚀 去闯关练习", 50, v -> syncProfileAndStart()));
-        root.addView(KidsUi.softPill(this, "🏆 排行榜", 50, v ->
-                startActivity(new Intent(this, KidsRankActivity.class))));
-        root.addView(KidsUi.softPill(this, "🔒 家长模式（管控设置）", 50, v ->
-                startActivity(new Intent(this, MainActivity.class))));
+        // 底部入口：横排一行，避免纵向堆叠把「家长模式」埋到屏幕外
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.HORIZONTAL);
+        dock.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 20));
+        Button b1 = KidsUi.softPill(this, "🚀 闯关", 48, v -> syncProfileAndStart());
+        Button b2 = KidsUi.softPill(this, "🏆 排行", 48, v ->
+                startActivity(new Intent(this, KidsRankActivity.class)));
+        Button b3 = KidsUi.softPill(this, "🔒 家长", 48, v ->
+                startActivity(new Intent(this, MainActivity.class)));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                0, KidsUi.dp(this, 48), 1f);
+        dlp.rightMargin = Ui.dp(this, 6);
+        b1.setLayoutParams(dlp);
+        b2.setLayoutParams(dlp);
+        b3.setLayoutParams(new LinearLayout.LayoutParams(
+                0, KidsUi.dp(this, 48), 1f));
+        dock.addView(b1);
+        dock.addView(b2);
+        dock.addView(b3);
+        root.addView(dock);
     }
 
     /** 工具模式：重绘今日任务清单（勾选状态变化）。 */
@@ -303,7 +317,7 @@ public class KidsHomeActivity extends Activity {
         // ④ 巨型 CTA
         Button start = KidsUi.pillButton(this, "🚀 出发闯关", 68, v -> {
             if (!ConfigSync.loggedIn(this)) {
-                Toast.makeText(this, "请家长先在「我的」页登录账号登录", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "请家长先在「家长模式」里登录账号", Toast.LENGTH_LONG).show();
                 return;
             }
             if (nickname.isEmpty()) {
@@ -330,33 +344,25 @@ public class KidsHomeActivity extends Activity {
         root.addView(practiceBox);
 
         // ⑥ 底部入口（小胶囊，不抢 CTA 的视觉）
+        // 3 个入口横排一行（跟工具模式一致，避免埋到屏幕外）
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setPadding(0, KidsUi.dp(this, 16), 0, 0);
-        dock.addView(KidsUi.softPill(this, "🏆 排行榜", 48, v ->
-                        startActivity(new Intent(this, KidsRankActivity.class))),
-                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.HORIZONTAL);
-        mid.setPadding(KidsUi.dp(this, 8), 0, KidsUi.dp(this, 8), 0);
-        dock.addView(mid, new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
-        dock.addView(KidsUi.softPill(this, "👤 我的档案", 48, v -> showProfileDialog()),
-                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 48), 1f));
+        dock.setPadding(0, KidsUi.dp(this, 16), 0, Ui.dp(this, 16));
+        Button gb1 = KidsUi.softPill(this, "👤 档案", 48, v -> showProfileDialog());
+        Button gb2 = KidsUi.softPill(this, "🏫 绑老师", 48, v -> showBindTeacherDialog());
+        Button gb3 = KidsUi.softPill(this, "🔒 家长", 48, v ->
+                startActivity(new Intent(this, MainActivity.class)));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                0, KidsUi.dp(this, 48), 1f);
+        glp.rightMargin = Ui.dp(this, 6);
+        gb1.setLayoutParams(glp);
+        gb2.setLayoutParams(glp);
+        gb3.setLayoutParams(new LinearLayout.LayoutParams(
+                0, KidsUi.dp(this, 48), 1f));
+        dock.addView(gb1);
+        dock.addView(gb2);
+        dock.addView(gb3);
         root.addView(dock);
-
-        LinearLayout dock2 = new LinearLayout(this);
-        dock2.setOrientation(LinearLayout.HORIZONTAL);
-        dock2.setPadding(0, KidsUi.dp(this, 8), 0, KidsUi.dp(this, 20));
-        dock2.addView(KidsUi.softPill(this, "🏫 绑定老师", 46, v -> showBindTeacherDialog()),
-                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
-        LinearLayout gap2 = new LinearLayout(this);
-        gap2.setPadding(KidsUi.dp(this, 8), 0, KidsUi.dp(this, 8), 0);
-        dock2.addView(gap2, new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
-        // 家长管控/配置在这里才验证口令（进入 MainActivity 走 consent + PIN 门禁）
-        dock2.addView(KidsUi.softPill(this, "🔒 家长模式（管控设置）", 46,
-                v -> startActivity(new Intent(this, MainActivity.class))),
-                new LinearLayout.LayoutParams(0, KidsUi.dp(this, 46), 1f));
-        root.addView(dock2);
     }
 
     /** 只刷新科目卡选中态，不重建整页（避免滚动位置丢失、老师关卡闪没）。 */
