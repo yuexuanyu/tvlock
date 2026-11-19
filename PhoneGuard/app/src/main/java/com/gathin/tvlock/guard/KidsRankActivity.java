@@ -58,6 +58,14 @@ public class KidsRankActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 2.9.69：手机锁竖屏；平板(sw600dp)允许横屏走专用布局
+        try {
+            if (getResources().getBoolean(R.bool.allow_landscape)) {
+                setRequestedOrientation(android.content.pm.ActivityInfo
+                        .SCREEN_ORIENTATION_UNSPECIFIED);
+            }
+        } catch (Throwable ignored) {
+        }
         setTitle("排行榜");
         grade = getSharedPreferences("guard", MODE_PRIVATE)
                 .getString("kid_grade", GRADES[0]);

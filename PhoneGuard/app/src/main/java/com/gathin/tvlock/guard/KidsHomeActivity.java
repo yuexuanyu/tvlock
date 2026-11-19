@@ -61,6 +61,14 @@ public class KidsHomeActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 2.9.69：手机锁竖屏；平板(sw600dp)允许横屏走专用布局
+        try {
+            if (getResources().getBoolean(R.bool.allow_landscape)) {
+                setRequestedOrientation(android.content.pm.ActivityInfo
+                        .SCREEN_ORIENTATION_UNSPECIFIED);
+            }
+        } catch (Throwable ignored) {
+        }
         setTitle("闯关打卡");
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
@@ -746,6 +754,30 @@ public class KidsHomeActivity extends Activity {
             } catch (Exception ignored) {
                 txt = "当前科目 " + subject;
             }
+            // 2.9.69：从地图汇总真实星星数（原来 starsNow 只有工具模式打卡才加，
+            // 游戏模式闯关得的星一颗都不算，首页"⭐星级"恒为 0）
+            try {
+                org.json.JSONObject req = new org.json.JSONObject();
+                String mapResp = ConfigSync.challengeGet(this,
+                        "/api/v1/challenge/map?child_id=" + childId
+                                + "&subject=" + java.net.URLEncoder.encode(subject, "UTF-8"));
+                org.json.JSONObject mo = new org.json.JSONObject(mapResp);
+                org.json.JSONArray chs = mo.optJSONArray("chapters");
+                int totalStars = 0;
+                if (chs != null) {
+                    for (int i = 0; i < chs.length(); i++) {
+                        org.json.JSONObject ch = chs.optJSONObject(i);
+                        org.json.JSONArray lvs = ch == null ? null : ch.optJSONArray("levels");
+                        if (lvs == null) continue;
+                        for (int j = 0; j < lvs.length(); j++) {
+                            org.json.JSONObject lv = lvs.optJSONObject(j);
+                            if (lv != null) totalStars += lv.optInt("stars", 0);
+                        }
+                    }
+                }
+                starsNow = totalStars;
+            } catch (Throwable ignored) {
+            }
             final String t = txt;
             final boolean gotLevels = txt.startsWith("已闯 ");
             final String numStr = gotLevels && txt.indexOf(" 关") > 3
@@ -754,6 +786,9 @@ public class KidsHomeActivity extends Activity {
             // 旧代码在这里调用 progressView.setText() 会 NPE（progressView 从未初始化）。
             // 改为把已闯关数写回字段并只做一次轻量刷新，不重建整页。
             runOnUiThread(() -> {
+                if (isToolMode()) {
+                    buildUi();          // 让地图星数反映到界面
+                }
                 if (gotLevels && !numStr.isEmpty()) {
                     try {
                         levelsNow = Integer.parseInt(numStr);

@@ -58,6 +58,14 @@ public class ChallengeGameActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 2.9.69：手机锁竖屏；平板(sw600dp)允许横屏走专用布局
+        try {
+            if (getResources().getBoolean(R.bool.allow_landscape)) {
+                setRequestedOrientation(android.content.pm.ActivityInfo
+                        .SCREEN_ORIENTATION_UNSPECIFIED);
+            }
+        } catch (Throwable ignored) {
+        }
         setTitle("闯关中");
         childId = getIntent().getIntExtra("child_id", 0);
         subject = getIntent().getStringExtra("subject");
@@ -68,13 +76,34 @@ public class ChallengeGameActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(KidsUi.PAGE);
+        // 2.9.69：平板横屏用两栏（题干左 / 选项右 2×2），手机竖屏保持单栏。
+        final boolean wide = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 18);
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(sv);
+
+        // 横屏时：左栏（关卡标题+题干），右栏（选项+按钮）
+        final LinearLayout leftCol = wide ? new LinearLayout(this)
+                : root;
+        final LinearLayout rightCol = wide ? new LinearLayout(this)
+                : root;
+        if (wide) {
+            leftCol.setOrientation(LinearLayout.VERTICAL);
+            rightCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, wide ? 0.45f : 1f);
+            llp.rightMargin = Ui.dp(this, 14);
+            root.addView(leftCol, llp);
+            root.addView(rightCol, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f));
+        }
+        final LinearLayout qCol = leftCol;      // 题干区
+        final LinearLayout oCol = rightCol;     // 选项区
 
         // 2.9.69：闯关感 —— 关卡标题（第N关 / BOSS）
         levelTitle = new TextView(this);
@@ -82,18 +111,18 @@ public class ChallengeGameActivity extends Activity {
         levelTitle.setTextColor(KidsUi.INK);
         levelTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         levelTitle.setPadding(0, 0, 0, Ui.dp(this, 4));
-        root.addView(levelTitle);
+        qCol.addView(levelTitle);
 
         // 宝石进度（KidsUi 已有组件，之前一直没用上）
         gemView = KidsUi.gemProgress(this, 4, 0);
-        root.addView(gemView, new LinearLayout.LayoutParams(
+        qCol.addView(gemView, new LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 26)));
 
         progressText = new TextView(this);
         progressText.setTextSize(13);
         progressText.setTextColor(KidsUi.MUTED);
         progressText.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
-        root.addView(progressText);
+        qCol.addView(progressText);
 
         // 连击提示（答对才显示）
         comboView = new TextView(this);
@@ -101,18 +130,18 @@ public class ChallengeGameActivity extends Activity {
         comboView.setTextColor(KidsUi.CTA_TOP);
         comboView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         comboView.setVisibility(android.view.View.GONE);
-        root.addView(comboView);
+        qCol.addView(comboView);
 
         qText = new TextView(this);
         qText.setTextSize(26);
         qText.setTextColor(KidsUi.INK);
         qText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         qText.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
-        root.addView(qText);
+        qCol.addView(qText);
 
         optBox = new LinearLayout(this);
         optBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(optBox);
+        oCol.addView(optBox);
 
         // 2.9.69：选项和「下一题」必须视觉隔离 —— 原来紧贴在一起，
         // 孩子还没选就误点下一题。这里加一个明显的间隔 + 只读提示。
@@ -122,7 +151,7 @@ public class ChallengeGameActivity extends Activity {
         spacer.setTextColor(KidsUi.MUTED);
         spacer.setGravity(android.view.Gravity.CENTER);
         spacer.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 8));
-        root.addView(spacer);
+        oCol.addView(spacer);
 
         nextBtn = Ui.primary(this, "下一题 →", v -> next());
         nextBtn.setEnabled(false);
@@ -130,7 +159,7 @@ public class ChallengeGameActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56));
         nlp.topMargin = Ui.dp(this, 10);
         nlp.bottomMargin = Ui.dp(this, 8);
-        root.addView(nextBtn, nlp);
+        oCol.addView(nextBtn, nlp);
 
         startChallenge();
     }
