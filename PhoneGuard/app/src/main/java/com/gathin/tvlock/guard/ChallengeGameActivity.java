@@ -112,10 +112,23 @@ public class ChallengeGameActivity extends Activity {
         optBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(optBox);
 
+        // 2.9.69：选项和「下一题」必须视觉隔离 —— 原来紧贴在一起，
+        // 孩子还没选就误点下一题。这里加一个明显的间隔 + 只读提示。
+        TextView spacer = new TextView(this);
+        spacer.setText("选一个答案，再点下面的按钮");
+        spacer.setTextSize(13);
+        spacer.setTextColor(KidsUi.MUTED);
+        spacer.setGravity(android.view.Gravity.CENTER);
+        spacer.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 8));
+        root.addView(spacer);
+
         nextBtn = Ui.primary(this, "下一题 →", v -> next());
         nextBtn.setEnabled(false);
-        root.addView(nextBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56));
+        nlp.topMargin = Ui.dp(this, 10);
+        nlp.bottomMargin = Ui.dp(this, 8);
+        root.addView(nextBtn, nlp);
 
         startChallenge();
     }
@@ -220,6 +233,7 @@ public class ChallengeGameActivity extends Activity {
             Button b = Ui.primary(this, opts.optString(i), v -> {
                 choices[current] = idx;
                 nextBtn.setEnabled(true);
+                nextBtn.setAlpha(1f);
                 for (int j = 0; j < optBox.getChildCount(); j++) {
                     optBox.getChildAt(j).setBackground(
                             Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
@@ -232,6 +246,7 @@ public class ChallengeGameActivity extends Activity {
             optBox.addView(b, lp);
         }
         nextBtn.setEnabled(false);
+        nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
         nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
     }
 
