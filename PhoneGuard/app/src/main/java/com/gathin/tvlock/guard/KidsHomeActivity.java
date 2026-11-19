@@ -380,6 +380,7 @@ public class KidsHomeActivity extends Activity {
 
         // ④ 巨型 CTA
         Button start = KidsUi.pillButton(this, "🚀 出发闯关", 68, v -> {
+            // 2.9.69：先进地图选关，而不是直接开始（闯关感）
             if (!ConfigSync.loggedIn(this)) {
                 Toast.makeText(this, "请家长先在「家长模式」里登录账号", Toast.LENGTH_LONG).show();
                 return;
@@ -388,7 +389,7 @@ public class KidsHomeActivity extends Activity {
                 showProfileDialog();
                 return;
             }
-            syncProfileAndStart();
+            startActivity(new Intent(this, ChallengeMapActivity.class));
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 68));

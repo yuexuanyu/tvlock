@@ -1718,7 +1718,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.6.2"
+SERVER_VERSION = "tvlock-remote/3.7.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1885,6 +1885,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_challenge_config_get()
         if p == "/api/v1/practices":
             return self.api_practices_list()
+        # 2.9.69：关卡地图（GET）
+        if p == "/api/v1/challenge/map":
+            return self.api_challenge_map()
         # 2.9.68：老师端统计（汇总 + 明细）
         if p == "/api/v1/teacher/summary":
             return self.api_teacher_summary()
@@ -2427,6 +2430,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_challenge_start()
         if p == "/api/v1/challenge/submit":
             return self.api_challenge_submit()
+        # 2.9.69：单题即时判分（孩子答一题立刻知道对错，闯关感的核心）
+        if p == "/api/v1/challenge/answer":
+            return self.api_challenge_answer()
         if p == "/api/v1/child/profile":
             return self.api_child_profile()
         if p == "/api/v1/challenge/config":
@@ -3367,6 +3373,97 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                 "questions": out_q, "grade": grade, "subject": subject,
                                 "level_no": level + 1,
                                 "is_boss": ((level + 1) % 5 == 0)})
+
+    def api_challenge_map(self):
+        """关卡地图：返回章节与每个关卡的星级/锁定/boss 状态。
+
+        <p>数据来源：challenge_results 按 created 顺序映射关号，
+        每关取历史最高星；当前关 = 已过 + 1；更后的关锁定。
+        """
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        child_id = _safe_int((q.get("child_id") or ["0"])[0], 0)
+        subject = (q.get("subject") or ["数学"])[0]
+        child = self._child_of(me["account_id"], child_id)
+        if not child:
+            return self._json(403, {"error": "孩子档案无效"})
+        con = STORE._conn()
+        try:
+            rows = con.execute(
+                "SELECT correct,total,passed FROM challenge_results "
+                "WHERE child_id=? AND subject=? ORDER BY created",
+                (child_id, subject)).fetchall()
+        finally:
+            con.close()
+        best = {}
+        for i, r in enumerate(rows):
+            no = i + 1
+            st = stars_of(r["correct"], r["total"])
+            best[no] = max(best.get(no, 0), st)
+        cleared = len(rows)
+        total_levels = max(10, cleared + 3)     # 至少显示到当前+2
+        CHAP = 5
+        chapters = []
+        for start in range(1, total_levels + 1, CHAP):
+            lv = []
+            for no in range(start, min(start + CHAP, total_levels + 1)):
+                lv.append({
+                    "no": no,
+                    "stars": best.get(no, 0),
+                    "is_boss": (no % CHAP == 0),
+                    "locked": no > cleared + 1,
+                    "current": no == cleared + 1,
+                })
+            chapters.append({"name": "第 %d 章" % ((start - 1) // CHAP + 1), "levels": lv})
+        return self._json(200, {"ok": True, "cleared": cleared,
+                                "subject": subject, "chapters": chapters})
+
+    def api_challenge_answer(self):
+        """2.9.69：单题即时判分。
+
+        <p>为什么需要：原来客户端答完一题什么反馈都没有（答案只在服务端），
+        孩子要交卷才知道对错 —— 完全没有闯关的即时反馈感。
+
+        <p>**判分口径必须和 submit 完全一致**（同一份 answer_key），
+        否则会出现"当时说对、交卷算错"的不信任问题。
+
+        <p>返回值刻意**不包含正确答案文本**（只在答错时返回 right 下标），
+        防止有人逐题试探刷出答案。
+        """
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        tok = (b.get("token") or "").strip()
+        qid = (b.get("qid") or "").strip()
+        choice = b.get("choice")
+        if not tok or not qid:
+            return self._json(400, {"error": "bad params"})
+        with STORE.lock, STORE.conn() as c:
+            sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?",
+                             (tok,)).fetchone()
+            if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
+                return self._json(400, {"error": "会话无效或已过期"})
+            if not self._child_of(me["account_id"], sess["child_id"]):
+                return self._json(403, {"error": "无权作答"})
+            qids = json.loads(sess["qids"])
+            key = json.loads(sess["answer_key"])
+            if qid not in qids:
+                return self._json(400, {"error": "题目不属于本次会话"})
+            idx = qids.index(qid)
+            right = key[idx]
+            ok = isinstance(choice, int) and choice == right
+        # 答错才返回正确下标（用于教学反馈）；答对不返回，减少试探空间
+        return self._json(200, {"ok": True, "correct": bool(ok),
+                                "right": right if not ok else -1})
 
     def api_challenge_submit(self):
         """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""

@@ -166,6 +166,12 @@
             android:exported="false"
             android:label="排行榜" />
         <activity
+            android:name=".ChallengeMapActivity"
+            android:screenOrientation="portrait"
+            android:exported="false"
+            android:label="闯关地图" />
+
+        <activity
             android:name=".ChallengeGameActivity"
             android:screenOrientation="portrait"
             android:exported="false"

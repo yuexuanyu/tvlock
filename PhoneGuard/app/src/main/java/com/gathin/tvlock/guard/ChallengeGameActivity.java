@@ -47,6 +47,8 @@ public class ChallengeGameActivity extends Activity {
     /** 2.9.69：已出结果。置位后 showQuestion 不再触发提交，
      *  否则结果弹窗关掉后 current>=length 会反复 submit，把结果页卡住。 */
     private boolean finished;
+    /** 本题是否已作答（防重复点击/改答案）。 */
+    private boolean answeredThis;
     private int[] elapsed;
     private TextView qText;
     private TextView progressText;
@@ -221,6 +223,7 @@ public class ChallengeGameActivity extends Activity {
                                 Ui.dp(this, 26)));
             }
         }
+        answeredThis = false;
         progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
@@ -231,13 +234,21 @@ public class ChallengeGameActivity extends Activity {
         for (int i = 0; i < opts.length(); i++) {
             final int idx = i;
             Button b = Ui.primary(this, opts.optString(i), v -> {
+                if (answeredThis) {
+                    return;              // 本题已作答，忽略重复点击
+                }
+                answeredThis = true;
                 choices[current] = idx;
                 nextBtn.setEnabled(true);
                 nextBtn.setAlpha(1f);
+                // 2.9.69：锁定所有选项（本题已作答，不能再改）
                 for (int j = 0; j < optBox.getChildCount(); j++) {
+                    optBox.getChildAt(j).setEnabled(false);
                     optBox.getChildAt(j).setBackground(
                             Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
                 }
+                // **单题即时判分**：答对弹跳、答错抖动+标绿正确项
+                judgeAnswer(current, idx, v);
             });
             b.setAllCaps(false);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -248,6 +259,63 @@ public class ChallengeGameActivity extends Activity {
         nextBtn.setEnabled(false);
         nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
         nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
+    }
+
+    /**
+     * 2.9.69：单题即时判分。服务端用与交卷相同的 answer_key 判分，
+     * 保证"当时说对、交卷算错"不会发生。
+     */
+    private void judgeAnswer(int index, int choice, android.view.View clicked) {
+        org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
+        if (q == null || token == null || token.isEmpty()) {
+            return;
+        }
+        final String qid = q.optString("qid", "");
+        new Thread(() -> {
+            boolean ok = false;
+            int right = -1;
+            try {
+                org.json.JSONObject req = new org.json.JSONObject();
+                req.put("token", token);
+                req.put("qid", qid);
+                req.put("choice", choice);
+                String resp = ConfigSync.challengePost(this, "/api/v1/challenge/answer",
+                        req.toString());
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                ok = o.optBoolean("correct", false);
+                right = o.optInt("right", -1);
+            } catch (Throwable ignored) {
+            }
+            final boolean okf = ok;
+            final int r = right;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (okf) {
+                    KidsUi.pop(clicked);
+                    combo++;
+                    Toast.makeText(this, "答对了！", Toast.LENGTH_SHORT).show();
+                } else {
+                    KidsUi.shake(clicked);
+                    combo = 0;
+                    if (r >= 0 && optBox != null && r < optBox.getChildCount()) {
+                        optBox.getChildAt(r).setBackground(
+                                Ui.round(KidsUi.OK_TXT, 12, this));
+                    }
+                    Toast.makeText(this, "再想想～", Toast.LENGTH_SHORT).show();
+                }
+                if (comboView != null) {
+                    if (combo >= 2) {
+                        comboView.setText("🔥 连对 x" + combo + "！");
+                        comboView.setVisibility(android.view.View.VISIBLE);
+                        KidsUi.pop(comboView);
+                    } else {
+                        comboView.setVisibility(android.view.View.GONE);
+                    }
+                }
+            });
+        }, "judge").start();
     }
 
     private void next() {

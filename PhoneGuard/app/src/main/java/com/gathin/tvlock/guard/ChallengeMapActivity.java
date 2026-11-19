@@ -1,0 +1,216 @@
+package com.gathin.tvlock.guard;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 关卡地图（2.9.69）。
+ *
+ * <p>把原来的「出发闯关」一个按钮，升级成章节 + 关卡节点的地图：
+ * 已通关（显示星星）、当前关（可点，呼吸提示）、未解锁（灰锁）、Boss 关（红色）。
+ *
+ * <p>数据来自 `/api/v1/challenge/map`（服务端按历史成绩算星级与解锁进度）。
+ */
+public class ChallengeMapActivity extends Activity {
+
+    private LinearLayout root;
+    private int childId;
+    private String subject;
+    private String grade;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("闯关地图");
+        childId = getSharedPreferences("guard", MODE_PRIVATE).getInt("kid_child_id", 0);
+        subject = getSharedPreferences("guard", MODE_PRIVATE)
+                .getString("kid_subject", "数学");
+        grade = getSharedPreferences("guard", MODE_PRIVATE)
+                .getString("kid_grade", "一年级");
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(KidsUi.PAGE);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = KidsUi.dp(this, 18);
+        root.setPadding(pad, pad, pad, pad);
+        sv.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(sv);
+
+        TextView t = new TextView(this);
+        t.setText("🗺️ 闯关地图 · " + subject);
+        t.setTextSize(22);
+        t.setTextColor(KidsUi.INK);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setPadding(0, 0, 0, KidsUi.dp(this, 6));
+        root.addView(t);
+
+        TextView tip = new TextView(this);
+        tip.setText("点亮的关卡可以重复挑战，星星取历史最高");
+        tip.setTextSize(13);
+        tip.setTextColor(KidsUi.MUTED);
+        tip.setPadding(0, 0, 0, KidsUi.dp(this, 10));
+        root.addView(tip);
+
+        root.addView(KidsUi.softPill(this, "🔄 刷新地图", 46, v -> loadMap()));
+        loadMap();
+    }
+
+    private void loadMap() {
+        if (!ConfigSync.loggedIn(this)) {
+            Toast.makeText(this, "请家长先登录账号", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new Thread(() -> {
+            String resp = null;
+            try {
+                resp = ConfigSync.challengeGet(this,
+                        "/api/v1/challenge/map?child_id=" + childId
+                                + "&subject=" + java.net.URLEncoder.encode(subject, "UTF-8"));
+            } catch (Throwable ignored) {
+            }
+            final String data = resp;
+            runOnUiThread(() -> render(data));
+        }, "map-load").start();
+    }
+
+    private void render(String data) {
+        // 清掉旧章节（保留前 4 个固定控件：标题/提示/刷新按钮）
+        while (root.getChildCount() > 3) {
+            root.removeViewAt(root.getChildCount() - 1);
+        }
+        if (data == null || data.isEmpty()) {
+            root.addView(msg("地图加载失败，点上面刷新重试", KidsUi.BAD_TXT));
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject(data);
+            JSONArray chapters = o.optJSONArray("chapters");
+            if (chapters == null || chapters.length() == 0) {
+                root.addView(msg("还没有关卡数据", KidsUi.MUTED));
+                return;
+            }
+            for (int i = 0; i < chapters.length(); i++) {
+                JSONObject ch = chapters.optJSONObject(i);
+                if (ch == null) {
+                    continue;
+                }
+                TextView name = new TextView(this);
+                name.setText("📚 " + ch.optString("name", "章节"));
+                name.setTextSize(17);
+                name.setTextColor(KidsUi.INK);
+                name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                name.setPadding(0, KidsUi.dp(this, 12), 0, KidsUi.dp(this, 6));
+                root.addView(name);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                JSONArray levels = ch.optJSONArray("levels");
+                if (levels != null) {
+                    for (int j = 0; j < levels.length(); j++) {
+                        JSONObject lv = levels.optJSONObject(j);
+                        if (lv == null) {
+                            continue;
+                        }
+                        View node = buildNode(lv);
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                0, KidsUi.dp(this, 84), 1f);
+                        lp.rightMargin = KidsUi.dp(this, 6);
+                        row.addView(node, lp);
+                    }
+                }
+                root.addView(row);
+            }
+        } catch (Exception e) {
+            root.addView(msg("地图数据异常：" + e.getClass().getSimpleName(), KidsUi.BAD_TXT));
+        }
+    }
+
+    /** 单个关卡节点：显示关号 + 星级，三态用底色区分。 */
+    private android.view.View buildNode(JSONObject lv) {
+        int no = lv.optInt("no", 1);
+        int stars = lv.optInt("stars", 0);
+        boolean locked = lv.optBoolean("locked", false);
+        boolean isBoss = lv.optBoolean("is_boss", false);
+        boolean current = lv.optBoolean("current", false);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        int bg;
+        int txtColor;
+        if (locked) {
+            bg = 0xFFE3EAF5;
+            txtColor = KidsUi.MUTED;
+        } else if (isBoss) {
+            bg = KidsUi.CTA_TOP;
+            txtColor = 0xFFFFFFFF;
+        } else if (current) {
+            bg = KidsUi.STAR;
+            txtColor = KidsUi.INK;
+        } else {
+            bg = KidsUi.OK_BG;
+            txtColor = KidsUi.OK_TXT;
+        }
+        col.setBackground(Ui.round(bg, 16, this));
+
+        TextView num = new TextView(this);
+        num.setText(locked ? "🔒" : (isBoss ? "👾" : (current ? "▶" : String.valueOf(no))));
+        num.setTextSize(20);
+        num.setGravity(Gravity.CENTER);
+        num.setTextColor(txtColor);
+        col.addView(num);
+
+        TextView star = new TextView(this);
+        star.setText(stars > 0 ? repeatStar(stars) : (locked ? "" : "未通关"));
+        star.setTextSize(11);
+        star.setGravity(Gravity.CENTER);
+        star.setTextColor(txtColor);
+        col.addView(star);
+
+        if (!locked) {
+            final int levelNo = no;
+            col.setOnClickListener(v -> {
+                // 从当前关开始挑战（服务端按已闯关数推进，这里只做提示）
+                Toast.makeText(this, "开始第 " + levelNo + " 关", Toast.LENGTH_SHORT).show();
+                android.content.Intent it = new android.content.Intent(
+                        this, ChallengeGameActivity.class);
+                it.putExtra("child_id", childId);
+                it.putExtra("subject", subject);
+                it.putExtra("grade", grade);
+                startActivity(it);
+            });
+        }
+        return col;
+    }
+
+    private String repeatStar(int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            sb.append("⭐");
+        }
+        return sb.toString();
+    }
+
+    private TextView msg(String text, int color) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(15);
+        t.setTextColor(color);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, KidsUi.dp(this, 30), 0, KidsUi.dp(this, 30));
+        return t;
+    }
+}
