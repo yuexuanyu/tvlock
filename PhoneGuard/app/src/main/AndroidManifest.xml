@@ -49,6 +49,7 @@
         <!-- 2.9.68：闯关打卡是程序主体，打开即进这里，无需家长验证 -->
         <activity
             android:name="com.gathin.tvlock.guard.KidsHomeActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -60,6 +61,7 @@
         <!-- 管控与配置：从闯关页「家长模式」进入，才走同意+口令门禁 -->
         <activity
             android:name="com.gathin.tvlock.guard.MainActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:launchMode="singleTask" />
 
@@ -160,15 +162,18 @@
         <!-- 2.9.68：儿童闯关 + 排行榜（KidsHomeActivity 已在顶部声明为 launcher） -->
         <activity
             android:name=".KidsRankActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:label="排行榜" />
         <activity
             android:name=".ChallengeGameActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:label="闯关中" />
 
         <activity
             android:name=".MembershipActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:label="会员中心" />
 

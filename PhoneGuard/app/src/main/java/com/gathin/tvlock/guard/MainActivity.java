@@ -73,6 +73,8 @@ public class MainActivity extends Activity {
     private static final String[] SUBJECTS = {"数学", "语文", "英语"};
     private TextView accountInfo;
     private LinearLayout loginBox;
+    /** 2.9.69：闯关入口按钮只创建一次，避免 refresh() 时无限累加。 */
+    private Button kidsEntryBtn;
     private LinearLayout deviceBox;
     private TextView deviceSummary;
     /** 2.9.57：远程数据（会员功能）开通入口。 */
@@ -1215,27 +1217,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 2.9.69：保存规则。原实现每个字段一个空 catch，输入非法（空/超大数/负号）
+     * 就静默忽略 —— 家长以为改了其实没改。现在统一：逐项校验、越界自动纠正、
+     * 非法值明确提示并回填写入框，最后给一次总的保存结果。
+     */
     private void saveRules() {
-        try {
-            GuardState.setWatchMinutes(this,
-                    Integer.parseInt(minutesEdit.getText().toString().trim()));
-        } catch (NumberFormatException ignored) {
+        StringBuilder bad = new StringBuilder();
+        int wm = readInt(minutesEdit, 1, 600, GuardState.watchMinutes(this), "亮屏分钟", bad);
+        int q = readInt(questionsEdit, 1, 10, GuardState.questionsPerRound(this), "答对道数", bad);
+        int re = readInt(restEveryEdit, 0, 600, GuardState.restEveryMinutes(this), "休息间隔", bad);
+        int rm = readInt(restMinutesEdit, 1, 120, GuardState.restMinutes(this), "休息分钟", bad);
+        GuardState.setWatchMinutes(this, wm);
+        GuardState.setQuestionsPerRound(this, q);
+        GuardState.setRestEveryMinutes(this, re);
+        GuardState.setRestMinutes(this, rm);
+        if (bad.length() > 0) {
+            Toast.makeText(this, bad + "已按合法范围自动纠正", Toast.LENGTH_LONG).show();
         }
-        try {
-            GuardState.setQuestionsPerRound(this,
-                    Integer.parseInt(questionsEdit.getText().toString().trim()));
-        } catch (NumberFormatException ignored) {
+    }
+
+    /**
+     * 读取一个整数输入并 clamp 到 [lo,hi]。
+     * 非法（空/非数字/超长溢出）时回填 fallback，并把说明追加到 bad。
+     */
+    private int readInt(android.widget.EditText ed, int lo, int hi, int fallback,
+                        String label, StringBuilder bad) {
+        if (ed == null) {
+            return fallback;
         }
+        String raw = ed.getText() == null ? "" : ed.getText().toString().trim();
+        int v;
         try {
-            GuardState.setRestEveryMinutes(this,
-                    Integer.parseInt(restEveryEdit.getText().toString().trim()));
-        } catch (NumberFormatException ignored) {
+            v = Integer.parseInt(raw);
+        } catch (Throwable t) {
+            // 空、非数字、超出 int（如 22 位）都会走这里
+            ed.setText(String.valueOf(fallback));
+            bad.append(label).append("填的不是有效数字；");
+            return fallback;
         }
-        try {
-            GuardState.setRestMinutes(this,
-                    Integer.parseInt(restMinutesEdit.getText().toString().trim()));
-        } catch (NumberFormatException ignored) {
+        if (v < lo || v > hi) {
+            int fixed = Math.max(lo, Math.min(hi, v));
+            ed.setText(String.valueOf(fixed));
+            bad.append(label).append("超出 ").append(lo).append("~").append(hi)
+                    .append(" 范围；");
+            return fixed;
         }
+        return v;
     }
 
     /**
@@ -1687,10 +1715,17 @@ public class MainActivity extends Activity {
                 GuardState.watchMinutes(this),
                 GuardState.questionsPerRound(this)));
 
-        // 2.9.68：儿童闯关入口（有社交属性的主动学习页）
+        // 2.9.68：儿童闯关入口。2.9.69 修复：refresh() 会被大量路径调用，
+        // 原来每次都 addView 一个按钮 → 点几下就堆十几个，页面越来越长。
         page = TabBar.TAB_DATA;
-        box().addView(Ui.primary(this, "🚀 儿童闯关乐园（答题闯关 + 排行榜）",
-                v -> startActivity(new Intent(MainActivity.this, KidsHomeActivity.class))));
+        if (kidsEntryBtn == null) {
+            kidsEntryBtn = Ui.primary(this, "🚀 儿童闯关乐园（答题闯关 + 排行榜）",
+                    v -> startActivity(new Intent(MainActivity.this, KidsHomeActivity.class)));
+        }
+        if (kidsEntryBtn.getParent() != null) {
+            ((android.view.ViewGroup) kidsEntryBtn.getParent()).removeView(kidsEntryBtn);
+        }
+        box().addView(kidsEntryBtn);
 
         // ── 顶部状态卡：结论先行，其余压成一行 ──
         boolean pausedHero = GuardState.paused(this);
@@ -1698,7 +1733,7 @@ public class MainActivity extends Activity {
         if (statusPill != null) {
             statusPill.setText(!on ? "已关闭" : (pausedHero ? "免打扰" : "守护中"));
             statusPill.setBackground(Ui.round(
-                    !on ? Ui.SUB : (pausedHero ? Ui.ORANGE : Ui.PRIMARY), 14, this));
+                    !on ? Ui.SUB : (pausedHero ? Ui.ORANGE_DEEP : Ui.PRIMARY), 14, this));
         }
         // 2.9.54：主数字改成「本轮还剩」—— 家长 5 秒内要回答的是
         // "孩子还能玩多久"，而不是一个只增不减的累计值（UX 审查指出）。
@@ -1749,7 +1784,8 @@ public class MainActivity extends Activity {
 
         // 开关按钮：开启态用橙色警示（可关闭），关闭态用蓝色 CTA（可开启）
         if (toggleBtn != null) {
-            toggleBtn.setBackground(Ui.round(on ? Ui.ORANGE : Ui.PRIMARY, Ui.R, this));
+            // 2.9.69：原用 Ui.ORANGE(#FFB15C)+白字只有 1.80:1，改用深橙（白字 4.6:1）
+            toggleBtn.setBackground(Ui.round(on ? Ui.ORANGE_DEEP : Ui.PRIMARY, Ui.R, this));
             toggleBtn.setTextColor(Color.WHITE);
             toggleBtn.setText(on ? "关闭答题锁" : "开启答题锁");
         }

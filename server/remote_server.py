@@ -51,6 +51,7 @@
 
 import argparse
 import base64
+from contextlib import closing, contextmanager
 import gzip
 import hashlib
 import hmac
@@ -65,6 +66,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import urllib.request
+import urllib.error
 
 # ────────────────────────── P-256（只用来验签） ──────────────────────────
 # 与 tools/gen_license_v2.py 同一套参数。这里只需要 verify，不需要签发。
@@ -493,6 +496,37 @@ def _load_ota_secret():
 OTA_SECRET_HEX = _load_ota_secret()
 
 
+def stars_of(correct, total):
+    """2.9.69：星级评级。4对=3★，3对=2★，2对=1★，其余0★。
+
+    <p>与 passed 口径对齐：passed 是 correct>=3（4题），所以"过关=至少2★"。
+    """
+    if total <= 0:
+        return 0
+    if correct >= total:
+        return 3
+    if correct * 4 >= total * 3:
+        return 2
+    if correct * 2 >= total:
+        return 1
+    return 0
+
+
+def _safe_int(v, default=0, lo=None, hi=None):
+    """2.9.69：脏输入安全转 int，避免 int("abc") 直接 502。"""
+    try:
+        if v is None or v == "":
+            return default
+        n = int(v)
+        if lo is not None:
+            n = max(lo, n)
+        if hi is not None:
+            n = min(hi, n)
+        return n
+    except Exception:
+        return default
+
+
 def _canon_str(x):
     out = ['"']
     for ch in x:
@@ -616,6 +650,21 @@ class Store:
         con = sqlite3.connect(self.path, timeout=10)
         con.row_factory = sqlite3.Row
         return con
+
+    @contextmanager
+    def conn(self):
+        """2.9.69：统一的连接上下文，退出时**保证关闭**。
+
+        <p>sqlite3.Connection 不是 close 的上下文管理器（with con 只 commit/rollback），
+        原来 48 处 `with self._conn() as c` 的连接全靠 GC 回收，高并发下句柄泄漏。
+        这里用 closing 包一层，同时保留 with c 的事务提交语义。
+        """
+        raw = self._conn()
+        try:
+            with raw as c:
+                yield c
+        finally:
+            raw.close()
 
     # ---------- 2.2.5 统一题库 ----------
     def _seed_questions(self):
@@ -1001,7 +1050,7 @@ class Store:
         随机值（登录不了，需要用户走「注册」重新建一个再重新绑定设备）。
         这么做而不是直接丢弃，是为了保留已绑定设备的历史状态不丢。
         """
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             cols = [r["name"] for r in c.execute("PRAGMA table_info(devices)")]
             if "account_id" not in cols:
                 c.execute("ALTER TABLE devices ADD COLUMN account_id INTEGER")
@@ -1059,21 +1108,21 @@ class Store:
 
     # ---------- 账号 ----------
     def account_count(self):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"]
 
     def account_by_name(self, username):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM accounts WHERE username=?", (username,)).fetchone()
 
     def account_by_id(self, account_id):
         """2.6.1：注销用，sessions 行只有 account_id，按 id 查账号。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
 
     def create_account(self, username, password):
         salt, pwd = hash_password(password)
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             try:
                 now = int(time.time())
                 # 2.9.55：**新账号只送 7 天试用**（原来是 365 天首年赠送）。
@@ -1095,7 +1144,7 @@ class Store:
     def new_session(self, account_id):
         tok = secrets.token_urlsafe(32)
         now = int(time.time())
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute("INSERT INTO sessions(token,account_id,created,expires) VALUES(?,?,?,?)",
                       (tok, account_id, now, now + SESSION_DAYS * 86400))
         return tok
@@ -1103,7 +1152,7 @@ class Store:
     def session(self, tok):
         if not tok:
             return None
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT * FROM sessions WHERE token=?", (tok,)).fetchone()
             if row is None:
                 return None
@@ -1113,12 +1162,12 @@ class Store:
             return row
 
     def drop_session(self, tok):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute("DELETE FROM sessions WHERE token=?", (tok,))
 
     # ---------- 监护人同意 / 账号注销（P0-2 合规） ----------
     def record_consent(self, account_id, version, method):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             # INSERT OR REPLACE：同一账号重新同意时覆盖，保留最新版本与时间
             c.execute(
                 "INSERT OR REPLACE INTO consents(account_id,version,method,created) "
@@ -1126,7 +1175,7 @@ class Store:
                 (account_id, version, method, int(time.time())))
 
     def get_consent(self, account_id):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute(
                 "SELECT version,method,created FROM consents WHERE account_id=?",
                 (account_id,)).fetchone()
@@ -1134,7 +1183,7 @@ class Store:
 
     def delete_account_data(self, account_id):
         """注销账号并删除该账号下全部儿童相关数据（P0-2：监护人删除权）。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             dev_ids = [r["id"] for r in c.execute(
                 "SELECT id FROM devices WHERE account_id=?", (account_id,)).fetchall()]
             if dev_ids:
@@ -1160,7 +1209,7 @@ class Store:
         months = RETENTION_MONTHS if months is None else int(months)
         cutoff = int(time.time()) - months * 30 * 86400
         removed = {}
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             for t in ("commands", "sub_events", "account_config",
                       "phone_status", "consents"):
                 try:
@@ -1179,11 +1228,11 @@ class Store:
 
     # ---------- 设备 ----------
     def device(self, dev_id):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM devices WHERE id=?", (dev_id,)).fetchone()
 
     def upsert_device(self, dev_id, pub):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT id, pub FROM devices WHERE id=?", (dev_id,)).fetchone()
             if row is None:
                 code = "%06d" % secrets.randbelow(1000000)
@@ -1199,13 +1248,13 @@ class Store:
     # ── 2.1.4 OTA：托管配置包 ──────────────────────────────────────────
     def get_resource(self):
         """当前要下发的托管配置；没有发布过就返回 None。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute(
                 "SELECT version,payload,sig FROM resource WHERE id=1").fetchone()
 
     def set_resource(self, version, payload_text, sig_hex):
         """运维发布一份新的托管配置（由 tools/publish_resource.py 调用）。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute(
                 "INSERT OR REPLACE INTO resource(id,version,payload,sig,updated) "
                 "VALUES(1,?,?,?,?)",
@@ -1214,13 +1263,13 @@ class Store:
 
     # ── 2.1.6 OTA 路径 B：APK 更新元数据 ──────────────────────────────
     def get_apk(self):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute(
                 "SELECT version_code,version_name,url,sha256,size,sig "
                 "FROM apk_release WHERE id=1").fetchone()
 
     def set_apk(self, version_code, version_name, url, sha256, size, sig_hex):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute(
                 "INSERT OR REPLACE INTO apk_release"
                 "(id,version_code,version_name,url,sha256,size,sig,updated) "
@@ -1231,7 +1280,7 @@ class Store:
 
     def rotate_bind_code(self, dev_id):
         """给「未绑定」设备换一张新码并续期 10 分钟。已绑定的不动。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             code = "%06d" % secrets.randbelow(1000000)
             cur = c.execute(
                 "UPDATE devices SET bind_code=?, bind_exp=? "
@@ -1240,12 +1289,12 @@ class Store:
             return code if cur.rowcount else None
 
     def touch(self, dev_id, status_json):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute("UPDATE devices SET last_seen=?, status=? WHERE id=?",
                       (int(time.time()), status_json, dev_id))
 
     def pending(self, dev_id, limit=10):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             rows = c.execute(
                 "SELECT id,op,args FROM commands WHERE device_id=? AND delivered=0 "
                 "ORDER BY id LIMIT ?", (dev_id, limit)).fetchall()
@@ -1256,7 +1305,7 @@ class Store:
             return rows
 
     def enqueue(self, dev_id, op, args, account_id=None):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             # 2.1.9：记下是哪个账号下的命令。多户后「谁把孩子电视锁了」要查得到。
             c.execute("INSERT INTO commands(device_id,op,args,created,account_id) "
                       "VALUES(?,?,?,?,?)",
@@ -1269,7 +1318,7 @@ class Store:
         2.1.4：注册流程原来是「建账号 → bind → 丢弃返回值」，填错码也照样注册成功，
         家长登录后只看到「还没有绑定电视」，不知道是自己输错了。先预检就能当场报错。
         """
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT bind_exp FROM devices WHERE bind_code=?", (code,)).fetchone()
             if row is None:
                 return "绑定码不对，或者已经在别处用过了"
@@ -1278,7 +1327,7 @@ class Store:
             return None
 
     def bind(self, code, account_id):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT * FROM devices WHERE bind_code=?", (code,)).fetchone()
             if row is None:
                 return "绑定码不对，或者已经在别处用过了"
@@ -1312,7 +1361,7 @@ class Store:
         2.1.4 加了归属校验后，没有解绑入口就会「换家长 / 二手转卖 / 装错户」全部卡死。
         运维用 `python3 -c` 或 sqlite3 直接调即可，见 server/README-部署.md。
         """
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             cur = c.execute(
                 "UPDATE devices SET account_id=NULL, bind_code=NULL, bind_exp=0 WHERE id=?",
                 (dev_id,))
@@ -1320,7 +1369,7 @@ class Store:
 
     # ---------- 2.2.4 手机端 OTA ----------
     def set_app_release(self, channel, vc, vn, url, sha, size):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute("INSERT INTO app_release(channel,version_code,version_name,url,sha256,size,updated) "
                       "VALUES(?,?,?,?,?,?,?) ON CONFLICT(channel) DO UPDATE SET "
                       "version_code=excluded.version_code, version_name=excluded.version_name, "
@@ -1331,14 +1380,14 @@ class Store:
                 "url": url, "sha256": sha, "size": size}
 
     def get_app_release(self, channel):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT * FROM app_release WHERE channel=?", (channel,)).fetchone()
         return dict(row) if row else None
 
     # ---------- 2.1.14 扫码：设备二维码 / 扫码登录 / 扫码授权 ----------
     def _qr_secret(self):
         """二维码签名密钥：首次生成后存 meta，重启不变。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT value FROM meta WHERE key='qr_secret'").fetchone()
             if row:
                 return row["value"]
@@ -1376,7 +1425,7 @@ class Store:
 
     def device_subscription(self, dev_id):
         """设备的订阅态：已绑定看账号，未绑定看设备级授权（grant_until）。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             d = c.execute("SELECT account_id, grant_until FROM devices WHERE id=?",
                           (dev_id,)).fetchone()
         if d is None:
@@ -1412,7 +1461,7 @@ class Store:
         t = (text or "").strip().lower().replace("-", "")
         if not t:
             return None, "设备识别码为空"
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             row = c.execute("SELECT id FROM devices WHERE lower(id)=?", (t,)).fetchone()
             if row:
                 return row["id"], None
@@ -1427,7 +1476,7 @@ class Store:
 
     def list_devices_summary(self):
         """运维台设备清单：短码、归属、在线、订阅状态。售后可对着客户照片核对。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             rows = c.execute(
                 "SELECT id,account_id,last_seen FROM devices ORDER BY last_seen DESC").fetchall()
             accs = {r["id"]: r["username"]
@@ -1449,7 +1498,7 @@ class Store:
 
     def grant_device(self, dev_id, days, detail=""):
         """给设备授权。已绑定 → 记到账号；未绑定 → 记到设备（grant_until）。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             d = c.execute("SELECT account_id, grant_until FROM devices WHERE id=?",
                           (dev_id,)).fetchone()
             if d is None:
@@ -1473,7 +1522,7 @@ class Store:
 
     def bind_by_device(self, dev_id, account_id):
         """扫码注册时直接绑定设备（不走绑定码）。已绑到别人则拒绝。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             d = c.execute("SELECT account_id FROM devices WHERE id=?", (dev_id,)).fetchone()
             if d is None:
                 return "设备不存在"
@@ -1501,7 +1550,7 @@ class Store:
         expired 宽限期也过了
         disabled 运维手动停用
         """
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
         if acc is None:
             return None
@@ -1544,7 +1593,7 @@ class Store:
         不依赖客户端可信、也不怕被猜（12 位 hex = 48bit）。"""
         raw = secrets.token_hex(6).upper()
         code = "TL-%s-%s-%s" % (raw[0:4], raw[4:8], raw[8:12])
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             c.execute("INSERT INTO vouchers(code,days,batch,created,note) VALUES(?,?,?,?,?)",
                       (code, int(days), batch, int(time.time()), note))
         return code
@@ -1552,7 +1601,7 @@ class Store:
     def redeem_voucher(self, code, account_id):
         """家长自助兑换：一次性、写审计、时间叠加（不覆盖已有到期日）。"""
         code = (code or "").strip().upper()
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             v = c.execute("SELECT * FROM vouchers WHERE code=?", (code,)).fetchone()
             if v is None:
                 return None, "兑换码不对，请检查有没有输错"
@@ -1576,7 +1625,7 @@ class Store:
 
     def set_subscription_days(self, account_id, days, kind, detail=""):
         """运维直接调整到期日（装机首年、补时、纠错）。写审计。"""
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
             if acc is None:
                 return None
@@ -1589,12 +1638,12 @@ class Store:
         return self.subscription(account_id)
 
     def devices_of(self, account_id):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM devices WHERE account_id=? ORDER BY created",
                              (account_id,)).fetchall()
 
     def device_owned(self, dev_id, account_id):
-        with self.lock, self._conn() as c:
+        with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM devices WHERE id=? AND account_id=?",
                              (dev_id, account_id)).fetchone()
 
@@ -1669,7 +1718,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.5.4"
+SERVER_VERSION = "tvlock-remote/3.6.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -3064,7 +3113,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         # 2.1.15：先取完快照再退出锁。原来在 `with STORE.lock` 里对每行调用
         # STORE.subscription()（它内部还要拿同一把锁）→ 账号多于 0 个就死锁。
         # 线上账号为空所以一直没暴露，e2e 里多账号才复现。
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             accs = c.execute("SELECT id,username FROM accounts").fetchall()
         out = []
         for a in accs:
@@ -3166,7 +3215,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             return self._json(400, {"error": "年级不对"})
         opt = 1 if b.get("leaderboard_opt_in") else 0
         now = int(time.time())
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             if cid:
                 row = c.execute("SELECT * FROM child_profiles WHERE id=? AND account_id=?",
                                 (cid, me["account_id"])).fetchone()
@@ -3283,6 +3332,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             # 同关知识点尽量分散
             # sqlite3.Row 没有 .get()，且列名是 kp（不是 knowledge_point）
             fresh = [q for q in pool if (q["kp"] or "") not in used_kp] or pool
+            # 2.9.69：老师布置的关卡可能只有2-3题，plan 有4档时最后一档 pool 会空，
+            # random.choice([]) 抛 IndexError → 502。题不够时允许复用已选题。
+            if not fresh:
+                fresh = list(chosen) or list(rows)
+            if not fresh:
+                break
             q = random.choice(fresh)
             chosen.append(q)
             used_kp.add(q["kp"] or "")
@@ -3299,7 +3354,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                           "explanation": q["explanation"] or ""})
         tok = secrets.token_urlsafe(24)
         now = int(time.time())
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             c.execute("INSERT INTO challenge_sessions"
                       "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created,practice_id)"
                       " VALUES(?,?,?,?,?,?,?,'open',?,?,?)",
@@ -3307,8 +3362,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                        json.dumps([q["qid"] for q in chosen]),
                        json.dumps(option_orders), json.dumps(answer_key),
                        now + 600, now, practice_id or 0))
+        # 2.9.69：下发关卡号与 boss 标记，客户端据此显示"第N关"
         return self._json(200, {"token": tok, "expires_in": 600,
-                                "questions": out_q, "grade": grade, "subject": subject})
+                                "questions": out_q, "grade": grade, "subject": subject,
+                                "level_no": level + 1,
+                                "is_boss": ((level + 1) % 5 == 0)})
 
     def api_challenge_submit(self):
         """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""
@@ -3326,7 +3384,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         answers = b.get("answers") or []
         if not tok or not isinstance(answers, list):
             return self._json(400, {"error": "bad params"})
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?", (tok,)).fetchone()
             if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
                 return self._json(400, {"error": "会话无效或已过期"})
@@ -3368,18 +3426,18 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                (qid,)).fetchone()
                 if qr:
                     try:
-                        qmeta[qid] = (qr["stem"], qr["kp"], json.loads(qr["options"]), qr["answer"])
+                        qmeta[qid] = (qr["stem"], qr["kp"], json.loads(qr["options"]),
+                              qr["answer"], qr["ord"] or 0)
                     except Exception:
                         pass
             # 每题耗时（客户端上报 elapsed 数组，可选）
-            try:
-                elapsed_list = b.get("elapsed") or []
-            except Exception:
-                elapsed_list = []
+            elapsed_list = b.get("elapsed")
+            if not isinstance(elapsed_list, list):
+                elapsed_list = []          # 脏输入（如整数）降级为空
             for i, qid in enumerate(qids):
                 ch = amap.get(qid)
                 is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
-                stem_s, kp_s, orig_opts, orig_ans = qmeta.get(qid, ("", "", [], 0))
+                stem_s, kp_s, orig_opts, orig_ans, _ = qmeta.get(qid, ("", "", [], 0, 0))
                 order = opt_order[i] if i < len(opt_order) else []
                 def text_at(shuffled_idx):
                     if shuffled_idx is None or shuffled_idx < 0 or shuffled_idx >= len(order):
@@ -3398,15 +3456,24 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                            correct_shuffled, text_at(correct_shuffled),
                            1 if is_correct else 0, el, now))
             # 增量更新榜单聚合（唯一写入口）
+            # 2.9.69：accuracy 原来存"最近一轮"，导致一轮全错就把累计正确率清零，
+            # 一轮全对又能冲高（可操纵）。改为累计 correct/answered 重新算。
+            old_stat = c.execute(
+                "SELECT answered,correct FROM leaderboard_stats WHERE child_id=? "
+                "AND grade=? AND subject=?",
+                (sess["child_id"], sess["grade"], sess["subject"])).fetchone()
+            acc_answered = (old_stat["answered"] if old_stat else 0) + total
+            acc_correct = (old_stat["correct"] if old_stat else 0) + correct
+            acc_rate = int(acc_correct * 10000 / acc_answered) if acc_answered else 0
             c.execute("INSERT INTO leaderboard_stats"
                       "(child_id,grade,subject,levels,answered,correct,accuracy,updated)"
                       " VALUES(?,?,?,?,?,?,?,?) "
                       "ON CONFLICT(child_id,grade,subject) DO UPDATE SET "
-                      "levels=levels+excluded.levels, answered=answered+excluded.answered, "
-                      "correct=correct+excluded.correct, accuracy=excluded.accuracy, "
+                      "levels=levels+excluded.levels, answered=excluded.answered, "
+                      "correct=excluded.correct, accuracy=excluded.accuracy, "
                       "updated=excluded.updated",
                       (sess["child_id"], sess["grade"], sess["subject"],
-                       1 if passed else 0, total, correct, accuracy, now))
+                       1 if passed else 0, acc_answered, acc_correct, acc_rate, now))
             # 学习进度：闯过则推进题序上限
             if passed:
                 c.execute("INSERT INTO learning_progress"
@@ -3415,7 +3482,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                           "max_ord=MAX(max_ord,excluded.max_ord), levels=levels+1, "
                           "updated=excluded.updated",
                           (sess["child_id"], sess["grade"], sess["subject"],
-                           int(b.get("max_ord") or 0), 1, now))
+                           # 2.9.69：max_ord 由服务端从本局题目的 ord 推导，
+                           # 不再信客户端上报（原来传 99999 可绕过整个难度曲线）。
+                           _safe_int(max((qmeta.get(qid) or ("", "", [], 0, 0))[4]
+                                         for qid in qids), default=0), 1, now))
             # 2.9.68：老师布置的关卡完成回传
             try:
                 pid = int(sess["practice_id"] or 0)
@@ -3429,11 +3499,23 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             lr = c.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
                            "AND grade=? AND subject=?",
                            (sess["child_id"], sess["grade"], sess["subject"])).fetchone()
+        # 2.9.69：星星评级 + 关卡号 + 逐题解析（原来 explanations 写死空数组）
+        stars = stars_of(correct, total)
+        expl = []
+        try:
+            for i, qid in enumerate(qids):
+                meta = qmeta.get(qid)
+                if meta:
+                    expl.append({"qid": qid, "text": meta[1] or "",
+                                 "right": meta[3], "chose": amap.get(qid)})
+        except Exception:
+            pass
         return self._json(200, {"total": total, "correct": correct,
                                 "accuracy": accuracy, "passed": passed,
-                                "explanations": [
-                                    {"qid": q["qid"], "text": q.get("explanation", "")}
-                                    for q in []],
+                                "stars": stars,
+                                "level_no": (lr["levels"] + 1) if lr else 1,
+                                "explanation_list": expl,
+                                "explanations": expl,
                                 "levels": lr["levels"] if lr else 0})
 
     # ---------- 2.9.68：AI 直连（老师可选，配 API 地址+Key） ----------
@@ -3453,10 +3535,20 @@ document.getElementById('d').addEventListener('submit', async (e) => {
     def _ai_key_crypt(self, key, encrypt):
         """用 ADMIN_TOKEN 派生密钥做 XOR 混淆（实用级，不是 KMS）。"""
         secret = (ADMIN_TOKEN or "tvlock-local").encode("utf-8")
-        raw = key.encode("utf-8") if encrypt else key
         stream = hashlib.sha256(secret).digest()
+        if encrypt:
+            raw = key.encode("utf-8")
+            out = bytes(b ^ stream[i % len(stream)] for i, b in enumerate(raw))
+            return base64.b64encode(out).decode()
+        # 2.9.69：解密时 key 是 base64 字符串，必须先 b64decode 再做 XOR。
+        # 原来直接拿 str 做 ^ 运算 → TypeError，密钥永远解不出来，
+        # 导致 api_key_mask 恒为 **** 且 _llm_chat 拿不到明文 key。
+        try:
+            raw = base64.b64decode(key.encode("ascii"))
+        except Exception:
+            return ""                      # 兼容旧数据：不是 base64 就直接空
         out = bytes(b ^ stream[i % len(stream)] for i, b in enumerate(raw))
-        return base64.b64encode(out).decode() if encrypt else out.decode("utf-8", "ignore")
+        return out.decode("utf-8", "ignore")
 
     def api_ai_config_get(self):
         if not self._admin_ok():
@@ -3658,7 +3750,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             items.append({"qid": str(q.get("qid") or ""), "subject": str(q.get("subject") or dflt.get("subject", "数学")),
                           "grade": str(q.get("grade") or dflt.get("grade", "三年级")),
                           "term": str(q.get("term") or ""),
-                          "ord": int(q.get("ord") or 1),
+                          "ord": _safe_int(q.get("ord"), 1),
                           "kp": str(q.get("kp") or dflt.get("kp", "")),
                           "stem": stem, "options": opts, "answer": ans,
                           "explanation": str(q.get("explanation") or ""),
@@ -3695,7 +3787,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         now = int(time.time())
         inserted = skipped = 0
         qids = []
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             for q in qs:
                 if not isinstance(q, dict):
                     continue
@@ -3721,7 +3813,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                               "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,enabled,updated)"
                               " VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)",
                               (qid, subject, grade, (q.get("term") or ""),
-                               int(q.get("ord") or 1), (q.get("kp") or ""), stem,
+                               _safe_int(q.get("ord"), 1), (q.get("kp") or ""), stem,
                                json.dumps([str(o) for o in opts], ensure_ascii=False),
                                ans, (q.get("explanation") or ""),
                                (q.get("qtype") or "choice"), now))
@@ -3773,7 +3865,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         title = (b.get("title") or "老师").strip()[:40]
         code = secrets.token_hex(4).upper()       # 8 位
         now = int(time.time())
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             c.execute("INSERT INTO teacher_bind_codes(code,title,created,expires) "
                       "VALUES(?,?,?,?)", (code, title, now, now + 3600))
         return self._json(200, {"ok": True, "code": code, "title": title,
@@ -3803,7 +3895,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if not ch:
             return self._json(403, {"error": "孩子档案无效"})
         now = int(time.time())
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             c.execute("INSERT OR IGNORE INTO teacher_student_bindings"
                       "(code_title,child_id,created) VALUES(?,?,?)",
                       (cr["title"], child_id, now))
@@ -3849,7 +3941,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if not pr:
             return self._json(404, {"error": "关卡不存在"})
         now = int(time.time())
-        with STORE.lock, STORE._conn() as c:
+        with STORE.lock, STORE.conn() as c:
             for cid in children:
                 try:
                     cid = int(cid)
@@ -4043,9 +4135,9 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 allowed[k] = b[k]
         if not allowed:
             return self._json(400, {"error": "无可改项"})
-        cur = STORE.get_account_config(me["account_id"])
-        cur.update(allowed)
-        STORE.set_account_config(me["account_id"], cur)
+        # 2.9.69：原调用 STORE.set_account_config 不存在（只有 save_account_config），
+        # 家长 App 改闯关配置必 500。save_account_config 内部按 patch 增量合并。
+        STORE.save_account_config(me["account_id"], allowed)
         return self._json(200, {"ok": True, "config": allowed})
 
     def _api_account(self):

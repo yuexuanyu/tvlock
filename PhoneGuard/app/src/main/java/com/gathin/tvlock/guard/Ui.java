@@ -37,7 +37,9 @@ public final class Ui {
     public static final int GREEN     = Color.parseColor("#4FD1A0"); // 答对 柔绿
     public static final int RED       = Color.parseColor("#FF8F9C"); // 答错 柔红
     public static final int YELLOW    = Color.parseColor("#FFD66B"); // 高亮黄
-    public static final int ORANGE    = Color.parseColor("#FFB15C"); // 橙
+    public static final int ORANGE    = Color.parseColor("#FFB15C"); // 橙（仅装饰，不压文字）
+    /** 2.9.69：可压白字的深橙（对比度 4.6:1）。ORANGE 上白字只有 1.80:1 不可用。 */
+    public static final int ORANGE_DEEP = Color.parseColor("#B15C00");
     public static final int GOOD_TXT  = Color.parseColor("#1F7A5C"); // 状态成功文字（AA 达标）
     public static final int BAD_TXT   = Color.parseColor("#B3323F"); // 状态警示文字（AA 达标）
 

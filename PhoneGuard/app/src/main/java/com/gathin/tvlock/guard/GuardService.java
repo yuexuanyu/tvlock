@@ -387,6 +387,11 @@ public class GuardService extends Service {
         // 但**休息计时照常进行**（用户明确要求：闯关时护眼/休息仍生效）。
         // 因此这里只跳过"计时累计"和下面的"到点弹题"，绝不 return 掉休息分支。
         final boolean inChallenge = ChallengeGate.isActive();
+        // 2.9.69：只要在闯关态就刷新心跳，避免孩子答一道难题超过10分钟
+        // 被误判为"僵尸标记"而突然弹出答题锁。
+        if (inChallenge) {
+            ChallengeGate.heartbeat();
+        }
         if (inChallenge) {
             noteSkip("闯关中，暂停答题锁（护眼继续）");
         }

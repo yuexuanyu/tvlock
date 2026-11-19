@@ -255,7 +255,9 @@ public final class RestOverlay {
 
             countdown = new TextView(app);
             countdown.setText(minutes + ":00");
-            countdown.setTextColor(Ui.GREEN);
+            // 2.9.69：原来用 Ui.GREEN(#4FD1A0)，在浅蓝底上只有 1.71:1，
+            // 52sp 大字也看不清。改深绿（白/浅底 5.25:1 达标）。
+            countdown.setTextColor(Ui.GOOD_TXT);
             countdown.setTextSize(52);
             countdown.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             countdown.setGravity(Gravity.CENTER);

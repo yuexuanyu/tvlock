@@ -35,6 +35,10 @@ public class KidsRankActivity extends Activity {
 
     private LinearLayout root;
     private String board = "levels";
+    /** 2.9.69：榜单内容独立容器，避免用 getChildCount() 魔法数当边界（快速切榜会重复叠加）。 */
+    private LinearLayout rankBox;
+    /** 加载序号：快速切榜时丢弃过期回调，防止旧结果覆盖新结果。 */
+    private int loadSeq = 0;
     private String grade;
     private String subject;
 
@@ -101,10 +105,14 @@ public class KidsRankActivity extends Activity {
         root.addView(filter);
 
         root.addView(Ui.ghost(this, "🔄 刷新榜单", v -> load()));
+        rankBox = new LinearLayout(this);
+        rankBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(rankBox);
         load();
     }
 
     private void load() {
+        final int seq = ++loadSeq;      // 本次加载序号
         if (!ConfigSync.loggedIn(this)) {
             Toast.makeText(this, "请家长先登录账号", Toast.LENGTH_LONG).show();
             return;
@@ -120,7 +128,12 @@ public class KidsRankActivity extends Activity {
                 JSONObject me = o.optJSONObject("me");
                 final JSONArray fitems = items == null ? new JSONArray() : items;
                 final String myRank = me == null ? "-" : String.valueOf(me.optInt("rank", 0));
-                runOnUiThread(() -> render(fitems, myRank));
+                runOnUiThread(() -> {
+                    if (seq != loadSeq) {
+                        return;         // 已有更新的请求，丢弃这次结果
+                    }
+                    render(fitems, myRank);
+                });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
                 runOnUiThread(() -> Toast.makeText(this, "加载失败：" + msg,
@@ -130,10 +143,10 @@ public class KidsRankActivity extends Activity {
     }
 
     private void render(JSONArray items, String myRank) {
-        // 只保留标题tab等前几个控件，清掉旧榜单
-        while (root.getChildCount() > 5) {
-            root.removeViewAt(root.getChildCount() - 1);
+        if (rankBox == null) {
+            return;
         }
+        rankBox.removeAllViews();       // 只清榜单区，不动标题/tab
         TextView myCard = new TextView(this);
         myCard.setText("🎖 我在" + (board.equals("levels") ? "闯关数榜" : "正确率榜")
                 + " 第 " + myRank + " 名");
@@ -142,7 +155,7 @@ public class KidsRankActivity extends Activity {
         myCard.setBackground(Ui.round(0xFFFFF3CC, 16, this));
         myCard.setPadding(Ui.dp(this, 16), Ui.dp(this, 16),
                 Ui.dp(this, 16), Ui.dp(this, 16));
-        root.addView(myCard, new LinearLayout.LayoutParams(
+        rankBox.addView(myCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         for (int i = 0; i < items.length(); i++) {
@@ -174,7 +187,7 @@ public class KidsRankActivity extends Activity {
             if (it.optBoolean("is_me", false)) {
                 row.setBackground(Ui.round(Ui.SOFT, 12, this));
             }
-            root.addView(row, new LinearLayout.LayoutParams(
+            rankBox.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }

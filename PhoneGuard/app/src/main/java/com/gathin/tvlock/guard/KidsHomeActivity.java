@@ -55,6 +55,8 @@ public class KidsHomeActivity extends Activity {
     /** 工具模式：今日打卡状态。 */
     private final boolean[] todayFlags = new boolean[4];
     private int todayDone = 0;
+    /** 当天已经结算过星星的任务数，防重复保存刷星。 */
+    private int starsSettledToday = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,6 +109,7 @@ public class KidsHomeActivity extends Activity {
                 java.util.Locale.US).format(new java.util.Date());
         if (day.equals(p.getString("kid_checkin_day", ""))) {
             todayDone = p.getInt("kid_checkin_done", 0);
+            starsSettledToday = p.getInt("kid_checkin_settled", 0);
             String flags = p.getString("kid_checkin_flags", "");
             for (int i = 0; i < todayFlags.length && i < flags.length(); i++) {
                 todayFlags[i] = flags.charAt(i) == '1';
@@ -124,6 +127,7 @@ public class KidsHomeActivity extends Activity {
                 .putString("kid_checkin_day", new java.text.SimpleDateFormat("yyyy-MM-dd",
                         java.util.Locale.US).format(new java.util.Date()))
                 .putInt("kid_checkin_done", todayDone)
+                .putInt("kid_checkin_settled", starsSettledToday)
                 .putString("kid_checkin_flags", flagsString())
                 .apply();
     }
@@ -167,7 +171,7 @@ public class KidsHomeActivity extends Activity {
     private void showDirectLoginDialog() {
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
         b.setTitle("家长登录 / 注册");
-        b.setMessage("输入框关成绩、排行榜需要账号。\n孩子闯关不用登录，家长登录是为了保存进度。");
+        b.setMessage("闯关成绩、排行榜需要账号。\n孩子闯关不用登录，家长登录是为了保存进度。");
         b.setPositiveButton("登录", (d, w) -> {
             // 复用 MainActivity 的登录逻辑（通过 Intent 带参数让它直接弹登录框）
             Intent it = new Intent(this, MainActivity.class);
@@ -253,11 +257,18 @@ public class KidsHomeActivity extends Activity {
 
         // 保存今日打卡
         Button save = KidsUi.pillButton(this, "保存今日打卡 ★", 60, v -> {
+            // 2.9.69：同一天反复保存只能拿一次星（原来每点一次都 +done*2，
+            // 孩子连点10次就刷到几十颗星）。只补"比上次已结算更多的差额"。
             int done = 0;
             for (boolean b : todayFlags) if (b) done++;
+            int gain = Math.max(0, done - starsSettledToday) * 2;
+            starsSettledToday = done;
             todayDone = done;
-            starsNow += done * 2;
-            Toast.makeText(this, "已保存今日打卡 · +" + (done * 2) + "★",
+            starsNow += gain;
+            saveProfile();
+            Toast.makeText(this, gain > 0
+                            ? ("已保存今日打卡 · +" + gain + "★")
+                            : "今日打卡已保存（没有新增星星）",
                     Toast.LENGTH_SHORT).show();
             buildUi();
         });
@@ -553,9 +564,23 @@ public class KidsHomeActivity extends Activity {
         LinearLayout grades = new LinearLayout(this);
         grades.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < GRADES.length; i++) {
-            Button b = Ui.chip(this, GRADES[i], grade.equals(GRADES[i]), v -> v.setTag("sel"));
+            final Button b = Ui.chip(this, GRADES[i], grade.equals(GRADES[i]), null);
             b.setTag(grade.equals(GRADES[i]) ? "sel" : "");
-            grades.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+            b.setOnClickListener(v -> {
+                // 2.9.69：原来只给自己打 sel 标记、不清其他项，
+                // 导致选了两个年级后读到的还是旧值（档案不生效）。
+                for (int k = 0; k < grades.getChildCount(); k++) {
+                    android.view.View c = grades.getChildAt(k);
+                    boolean me = (c == v);
+                    c.setTag(me ? "sel" : "");
+                    c.setBackground(Ui.round(me ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                    if (c instanceof android.widget.TextView) {
+                        ((android.widget.TextView) c).setTextColor(
+                                me ? android.graphics.Color.WHITE : Ui.INK);
+                    }
+                }
+            });
+            grades.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
         }
         box.addView(grades);
 

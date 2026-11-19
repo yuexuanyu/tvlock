@@ -15,41 +15,65 @@ package com.gathin.tvlock.guard;
  *   <li>休息计时（restMs）：闯关中**继续**（护眼不受影响）。</li>
  * </ul>
  *
- * <p>标记由闯关 Activity 的 onResume/onPause 维护。
+ * <p>2.9.69：**改为引用计数**。原来用单个 boolean，Activity 切换顺序是
+ * A.onPause → B.onResume：从闯关首页跳答题页时，首页 onExit 先把标记清成 false，
+ * 答题页 onResume 才置 true，中间窗口里 GuardService 的 tick 会误判"不在闯关"
+ * → 突然弹答题锁/累计观看时长。引用计数保证只要还有一个闯关页在前台就为真。
+ *
+ * <p>同时把"僵尸自愈"从一刀切超时改为心跳：{@link #heartbeat()} 由活跃页面定期
+ * 刷新，只有"长期没有任何心跳"才自愈 —— 避免孩子答一道难题超过 8 分钟时
+ * 标记被误清。
  */
 public final class ChallengeGate {
 
-    private static volatile boolean active = false;
-    private static volatile long lastChangeAt = 0L;
+    private static volatile int count = 0;
+    private static volatile long lastHeartbeatAt = 0L;
+
+    /** 超过 10 分钟没有任何心跳才判定僵尸（比原来 8 分钟一刀切更宽容）。 */
+    private static final long STALE_MS = 10L * 60_000L;
 
     private ChallengeGate() {
     }
 
     public static void onEnter() {
-        active = true;
-        lastChangeAt = System.currentTimeMillis();
+        count++;
+        if (count == 1) {
+            lastHeartbeatAt = System.currentTimeMillis();
+        }
     }
 
     public static void onExit() {
-        active = false;
-        lastChangeAt = System.currentTimeMillis();
+        if (count > 0) {
+            count--;
+        }
+        if (count == 0) {
+            lastHeartbeatAt = System.currentTimeMillis();
+        }
     }
 
-    /** 闯关页是否正在进行。带 8 秒新鲜度，防止 onPause 丢失导致卡死。 */
+    /** 活跃页面定期调用，刷新心跳（防长时间答题被误判僵尸）。 */
+    public static void heartbeat() {
+        if (count > 0) {
+            lastHeartbeatAt = System.currentTimeMillis();
+        }
+    }
+
+    /** 是否处于闯关态。 */
     public static boolean isActive() {
-        if (!active) {
+        if (count <= 0) {
             return false;
         }
-        if (lastChangeAt > 0L
-                && System.currentTimeMillis() - lastChangeAt > 8 * 60_000L) {
-            active = false;                   // 僵尸标记自愈
+        if (lastHeartbeatAt > 0L
+                && System.currentTimeMillis() - lastHeartbeatAt > STALE_MS) {
+            // 长期无心跳：onPause 丢失的僵尸标记，自愈
+            forceReset();
             return false;
         }
         return true;
     }
 
     public static void forceReset() {
-        active = false;
-        lastChangeAt = 0L;
+        count = 0;
+        lastHeartbeatAt = 0L;
     }
 }

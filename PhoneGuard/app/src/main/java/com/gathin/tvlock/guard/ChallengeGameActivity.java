@@ -28,12 +28,25 @@ public class ChallengeGameActivity extends Activity {
     private String subject;
     private String grade;
     private int practiceId;
+    /** 2.9.69：闯关感 —— 关卡号/连击/进度宝石/星星。 */
+    private int levelNo = 1;
+    private boolean isBoss;
+    private int combo = 0;
+    private TextView levelTitle;
+    private android.view.View gemView;
+    private TextView comboView;
     private String token;
     private JSONArray questions;
     private int current;
     private int[] choices;
     /** 2.9.68：每题展示时刻，用于统计答题耗时（老师端明细）。 */
     private long questionShownAt;
+    /** 2.9.69：交卷防重入，弱网连点只发一次 POST。 */
+    private final java.util.concurrent.atomic.AtomicBoolean submitting =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** 2.9.69：已出结果。置位后 showQuestion 不再触发提交，
+     *  否则结果弹窗关掉后 current>=length 会反复 submit，把结果页卡住。 */
+    private boolean finished;
     private int[] elapsed;
     private TextView qText;
     private TextView progressText;
@@ -52,7 +65,7 @@ public class ChallengeGameActivity extends Activity {
         practiceId = getIntent().getIntExtra("practice_id", 0);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
+        sv.setBackgroundColor(KidsUi.PAGE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 18);
@@ -61,14 +74,36 @@ public class ChallengeGameActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(sv);
 
+        // 2.9.69：闯关感 —— 关卡标题（第N关 / BOSS）
+        levelTitle = new TextView(this);
+        levelTitle.setTextSize(20);
+        levelTitle.setTextColor(KidsUi.INK);
+        levelTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        levelTitle.setPadding(0, 0, 0, Ui.dp(this, 4));
+        root.addView(levelTitle);
+
+        // 宝石进度（KidsUi 已有组件，之前一直没用上）
+        gemView = KidsUi.gemProgress(this, 4, 0);
+        root.addView(gemView, new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 26)));
+
         progressText = new TextView(this);
-        progressText.setTextSize(15);
-        progressText.setTextColor(Ui.SUB);
+        progressText.setTextSize(13);
+        progressText.setTextColor(KidsUi.MUTED);
+        progressText.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         root.addView(progressText);
+
+        // 连击提示（答对才显示）
+        comboView = new TextView(this);
+        comboView.setTextSize(16);
+        comboView.setTextColor(KidsUi.CTA_TOP);
+        comboView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        comboView.setVisibility(android.view.View.GONE);
+        root.addView(comboView);
 
         qText = new TextView(this);
         qText.setTextSize(26);
-        qText.setTextColor(Ui.INK);
+        qText.setTextColor(KidsUi.INK);
         qText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         qText.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         root.addView(qText);
@@ -112,6 +147,8 @@ public class ChallengeGameActivity extends Activity {
                 JSONObject o = new JSONObject(resp);
                 token = o.optString("token", "");
                 questions = o.optJSONArray("questions");
+                levelNo = o.optInt("level_no", 1);
+                isBoss = o.optBoolean("is_boss", false);
                 if (token.isEmpty() || questions == null || questions.length() == 0) {
                     final String err = o.optString("error", "出题失败");
                     runOnUiThread(() -> {
@@ -139,6 +176,9 @@ public class ChallengeGameActivity extends Activity {
     }
 
     private void showQuestion() {
+        if (finished) {
+            return;                  // 已出结果，不再重绘/重复提交
+        }
         if (current >= questions.length()) {
             submit();
             return;
@@ -150,6 +190,24 @@ public class ChallengeGameActivity extends Activity {
             return;
         }
         questionShownAt = System.currentTimeMillis();
+        // 2.9.69：闯关感 —— 关卡标题、宝石进度、连击
+        if (levelTitle != null) {
+            levelTitle.setText((isBoss ? "👾 BOSS 关 · 第 " + levelNo + " 关"
+                    : "🎮 第 " + levelNo + " 关") + "  ·  " + subject);
+            levelTitle.setTextColor(isBoss ? KidsUi.CTA_TOP : KidsUi.INK);
+        }
+        if (gemView != null && optBox != null) {
+            // 用新的宝石进度替换旧的
+            android.view.ViewGroup gp = (android.view.ViewGroup) gemView.getParent();
+            if (gp != null) {
+                gp.removeView(gemView);
+                gemView = KidsUi.gemProgress(this, questions.length(), current);
+                gp.addView(gemView, gp.indexOfChild(progressText),
+                        new LinearLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                Ui.dp(this, 26)));
+            }
+        }
         progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
@@ -182,11 +240,87 @@ public class ChallengeGameActivity extends Activity {
             Toast.makeText(this, "选一个答案吧", Toast.LENGTH_SHORT).show();
             return;
         }
+        // 2.9.69：记录本题耗时（毫秒），否则老师端"答题耗时"全是0
+        if (elapsed != null && current < elapsed.length) {
+            elapsed[current] = (int) Math.min(60000L,
+                    System.currentTimeMillis() - questionShownAt);
+        }
         current++;
         showQuestion();
     }
 
+    /**
+     * 2.9.69：闯关结果页 —— 带星星评级与过关动画。
+     * 原来只是一个 AlertDialog 文字，孩子完全没有"过关"的感觉。
+     */
+    private void showResult(boolean passed, int correct, int total, int levels, int stars) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(passed ? "🎉 过关！" : "差一点，再来一次！");
+        title.setTextSize(26);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(passed ? KidsUi.OK_TXT : KidsUi.BAD_TXT);
+        title.setGravity(android.view.Gravity.CENTER);
+        box.addView(title);
+
+        // 三颗星（点亮 stars 颗）
+        android.view.View starView = KidsUi.starRow(this, stars, 3);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56));
+        slp.topMargin = Ui.dp(this, 12);
+        box.addView(starView, slp);
+
+        TextView detail = new TextView(this);
+        detail.setText("答对 " + correct + " / " + total
+                + "\n累计闯过 " + levels + " 关");
+        detail.setTextSize(15);
+        detail.setTextColor(KidsUi.MUTED);
+        detail.setGravity(android.view.Gravity.CENTER);
+        detail.setPadding(0, Ui.dp(this, 10), 0, 0);
+        box.addView(detail);
+
+        new android.app.AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton(passed ? "继续闯关" : "再试一次", (d, w) -> {
+                    if (passed) {
+                        finish();
+                    } else {
+                        // 失败重试：重新出题（新 token）
+                        finished = false;
+                        submitting.set(false);
+                        combo = 0;
+                        startChallenge();
+                    }
+                })
+                .setNeutralButton("看排行榜", (d, w) -> {
+                    finish();
+                    startActivity(new android.content.Intent(this, KidsRankActivity.class));
+                })
+                .show();
+
+        // 过关时星星依次点亮（纯代码动画，尊重系统"减少动画"设置）
+        if (passed && !KidsUi.reduceMotion(this)) {
+            starView.setAlpha(0f);
+            starView.animate().alpha(1f).setDuration(400).start();
+            KidsUi.pop(title);
+        }
+    }
+
     private void submit() {
+        if (!submitting.compareAndSet(false, true)) {
+            return;                  // 已在交卷中，忽略重复点击
+        }
+        // 最后一题的耗时（点交卷时还没走 next()）
+        if (elapsed != null && current < elapsed.length && questionShownAt > 0) {
+            elapsed[current] = (int) Math.min(60000L,
+                    System.currentTimeMillis() - questionShownAt);
+        }
         nextBtn.setEnabled(false);
         Toast.makeText(this, "判分中…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
@@ -213,20 +347,11 @@ public class ChallengeGameActivity extends Activity {
                 final int total = o.optInt("total", 0);
                 final boolean passed = o.optBoolean("passed", false);
                 final int levels = o.optInt("levels", 0);
+                final int stars = o.optInt("stars", 0);
                 runOnUiThread(() -> {
-                    String msg = (passed ? "🎉 闯关成功！" : "继续加油！")
-                            + "\n答对 " + correct + "/" + total
-                            + " · 累计闯过 " + levels + " 关";
-                    new android.app.AlertDialog.Builder(this)
-                            .setTitle("闯关结果")
-                            .setMessage(msg)
-                            .setPositiveButton("好", (d, w) -> finish())
-                            .setNeutralButton("看排行榜", (d, w) -> {
-                                finish();
-                                startActivity(new android.content.Intent(
-                                        this, KidsRankActivity.class));
-                            })
-                            .show();
+                    finished = true;
+                    submitting.set(false);
+                    showResult(passed, correct, total, levels, stars);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
