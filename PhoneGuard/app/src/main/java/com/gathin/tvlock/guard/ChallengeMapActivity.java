@@ -96,7 +96,7 @@ public class ChallengeMapActivity extends Activity {
 
     private void render(String data) {
         // 清掉旧章节（保留前 4 个固定控件：标题/提示/刷新按钮）
-        while (root.getChildCount() > 3) {
+        while (root.getChildCount() > 4) {
             root.removeViewAt(root.getChildCount() - 1);
         }
         if (data == null || data.isEmpty()) {
@@ -105,6 +105,55 @@ public class ChallengeMapActivity extends Activity {
         }
         try {
             JSONObject o = new JSONObject(data);
+            // 2.9.69：勋章墙（服务端算，未获得的置灰）
+            JSONArray badges = o.optJSONArray("badges");
+            if (badges != null && badges.length() > 0) {
+                TextView bh = new TextView(this);
+                int got = 0;
+                for (int i = 0; i < badges.length(); i++) {
+                    JSONObject b = badges.optJSONObject(i);
+                    if (b != null && b.optBoolean("got", false)) {
+                        got++;
+                    }
+                }
+                bh.setText("🏅 我的勋章（" + got + "/" + badges.length() + "）");
+                bh.setTextSize(17);
+                bh.setTextColor(KidsUi.INK);
+                bh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                bh.setPadding(0, KidsUi.dp(this, 10), 0, KidsUi.dp(this, 6));
+                root.addView(bh);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for (int i = 0; i < badges.length(); i++) {
+                    JSONObject b = badges.optJSONObject(i);
+                    if (b == null) {
+                        continue;
+                    }
+                    boolean has = b.optBoolean("got", false);
+                    LinearLayout cell = new LinearLayout(this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setBackground(Ui.round(has ? KidsUi.OK_BG : 0xFFE3EAF5, 12, this));
+                    TextView ic = new TextView(this);
+                    ic.setText(has ? b.optString("icon", "🏅") : "🔒");
+                    ic.setTextSize(18);
+                    ic.setGravity(Gravity.CENTER);
+                    cell.addView(ic);
+                    TextView nm = new TextView(this);
+                    nm.setText(b.optString("name", ""));
+                    nm.setTextSize(10);
+                    nm.setGravity(Gravity.CENTER);
+                    nm.setTextColor(has ? KidsUi.OK_TXT : KidsUi.MUTED);
+                    cell.addView(nm);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            0, KidsUi.dp(this, 64), 1f);
+                    lp.rightMargin = KidsUi.dp(this, 4);
+                    row.addView(cell, lp);
+                }
+                root.addView(row);
+            }
+
             JSONArray chapters = o.optJSONArray("chapters");
             if (chapters == null || chapters.length() == 0) {
                 root.addView(msg("还没有关卡数据", KidsUi.MUTED));

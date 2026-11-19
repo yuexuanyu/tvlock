@@ -35,6 +35,12 @@ public class ChallengeGameActivity extends Activity {
     private TextView levelTitle;
     private android.view.View gemView;
     private TextView comboView;
+    /**
+     * 2.9.69：护心。与"4题对3题才过关"规则严格对齐 ——
+     * 错 1 题仍可能过关（留 1 心），错 2 题必挂（心用完），不欺骗孩子。
+     */
+    private int heartsLeft = 1;
+    private TextView heartsView;
     private String token;
     private JSONArray questions;
     private int current;
@@ -112,6 +118,13 @@ public class ChallengeGameActivity extends Activity {
         levelTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         levelTitle.setPadding(0, 0, 0, Ui.dp(this, 4));
         qCol.addView(levelTitle);
+
+        // 护心显示（Boss 关/普通关都显示，让孩子知道还能错几次）
+        heartsView = new TextView(this);
+        heartsView.setTextSize(15);
+        heartsView.setTextColor(KidsUi.BAD_TXT);
+        heartsView.setPadding(0, Ui.dp(this, 2), 0, 0);
+        root.addView(heartsView);
 
         // 宝石进度（KidsUi 已有组件，之前一直没用上）
         gemView = KidsUi.gemProgress(this, 4, 0);
@@ -253,6 +266,10 @@ public class ChallengeGameActivity extends Activity {
             }
         }
         answeredThis = false;
+        if (current == 0) {
+            heartsLeft = 1;          // 每关 1 颗护心
+            updateHearts();
+        }
         progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
@@ -294,6 +311,20 @@ public class ChallengeGameActivity extends Activity {
      * 2.9.69：单题即时判分。服务端用与交卷相同的 answer_key 判分，
      * 保证"当时说对、交卷算错"不会发生。
      */
+    /** 刷新护心显示。 */
+    private void updateHearts() {
+        if (heartsView == null) {
+            return;
+        }
+        if (heartsLeft > 0) {
+            heartsView.setText("❤️ 护心 x" + heartsLeft + "（再错就失败）");
+            heartsView.setTextColor(KidsUi.BAD_TXT);
+        } else {
+            heartsView.setText("💔 护心用完了");
+            heartsView.setTextColor(KidsUi.MUTED);
+        }
+    }
+
     private void judgeAnswer(int index, int choice, android.view.View clicked) {
         org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
         if (q == null || token == null || token.isEmpty()) {
@@ -328,11 +359,18 @@ public class ChallengeGameActivity extends Activity {
                 } else {
                     KidsUi.shake(clicked);
                     combo = 0;
+                    // 扣一颗护心
+                    heartsLeft = Math.max(0, heartsLeft - 1);
+                    updateHearts();
                     if (r >= 0 && optBox != null && r < optBox.getChildCount()) {
                         optBox.getChildAt(r).setBackground(
                                 Ui.round(KidsUi.OK_TXT, 12, this));
                     }
                     Toast.makeText(this, "再想想～", Toast.LENGTH_SHORT).show();
+                }
+                if (heartsLeft <= 0 && nextBtn != null) {
+                    // 心用完：本题后直接结算，避免孩子白做
+                    nextBtn.setText("结算 →");
                 }
                 if (comboView != null) {
                     if (combo >= 2) {

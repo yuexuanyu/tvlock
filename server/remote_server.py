@@ -496,6 +496,24 @@ def _load_ota_secret():
 OTA_SECRET_HEX = _load_ota_secret()
 
 
+def badges_of(cleared, total_stars, best_streak=0):
+    """2.9.69：勋章自动授予规则（全部由服务端算，客户端只显示）。
+
+    <p>只做"看得懂、摸得到"的成就，不做刷量型勋章。
+    """
+    out = []
+    def add(key, name, icon, got):
+        out.append({"key": key, "name": name, "icon": icon, "got": bool(got)})
+    add("first", "初出茅庐", "🌱", cleared >= 1)
+    add("ten", "十关小将", "🎖", cleared >= 10)
+    add("thirty", "三十而立", "🏅", cleared >= 30)
+    add("star15", "星光闪闪", "✨", total_stars >= 15)
+    add("star45", "星海遨游", "🌟", total_stars >= 45)
+    add("boss", "Boss 克星", "👾", cleared >= 5)      # 第5关是 boss
+    add("perfect", "全对达人", "💯", best_streak >= 1)  # 有过全对
+    return out
+
+
 def stars_of(correct, total):
     """2.9.69：星级评级。4对=3★，3对=2★，2对=1★，其余0★。
 
@@ -1718,7 +1736,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.7.1"
+SERVER_VERSION = "tvlock-remote/3.8.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -3417,7 +3435,15 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     "current": no == cleared + 1,
                 })
             chapters.append({"name": "第 %d 章" % ((start - 1) // CHAP + 1), "levels": lv})
+        # 2.9.69：勋章（全部由服务端算）
+        total_stars = sum(best.values())
+        perfect = 0
+        for i, r in enumerate(rows):
+            if r["correct"] >= r["total"]:
+                perfect += 1
         return self._json(200, {"ok": True, "cleared": cleared,
+                                "total_stars": total_stars,
+                                "badges": badges_of(cleared, total_stars, perfect),
                                 "subject": subject, "chapters": chapters})
 
     def api_challenge_answer(self):
