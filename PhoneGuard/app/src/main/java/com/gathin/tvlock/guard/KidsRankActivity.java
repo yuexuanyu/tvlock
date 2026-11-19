@@ -84,14 +84,21 @@ public class KidsRankActivity extends Activity {
         // 双榜 tab
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        Button b1 = Ui.chip(this, "🚀 闯关数", true, v -> {
+        final Button b1 = Ui.chip(this, "🚀 闯关数", true, null);
+        final Button b2 = Ui.chip(this, "🎯 正确率", false, null);
+        // 2.9.69：切榜后必须更新选中态，原来只改 board 不改颜色，
+        // 孩子看不出切没切。
+        b1.setOnClickListener(v -> {
             board = "levels";
+            paintTabs(b1, b2);
             load();
         });
-        Button b2 = Ui.chip(this, "🎯 正确率", false, v -> {
+        b2.setOnClickListener(v -> {
             board = "accuracy";
+            paintTabs(b1, b2);
             load();
         });
+        paintTabs(b1, b2);
         tabs.addView(b1, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
         tabs.addView(b2, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
         root.addView(tabs);
@@ -109,6 +116,15 @@ public class KidsRankActivity extends Activity {
         rankBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(rankBox);
         load();
+    }
+
+    /** 双榜 tab 的选中态（选中=主色底白字）。 */
+    private void paintTabs(Button b1, Button b2) {
+        boolean lv = "levels".equals(board);
+        b1.setBackground(Ui.round(lv ? Ui.PRIMARY : Ui.SOFT, 12, this));
+        b1.setTextColor(lv ? android.graphics.Color.WHITE : Ui.INK);
+        b2.setBackground(Ui.round(lv ? Ui.SOFT : Ui.PRIMARY, 12, this));
+        b2.setTextColor(lv ? Ui.INK : android.graphics.Color.WHITE);
     }
 
     private void load() {
@@ -136,8 +152,18 @@ public class KidsRankActivity extends Activity {
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
-                runOnUiThread(() -> Toast.makeText(this, "加载失败：" + msg,
-                        Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> {
+                    if (rankBox != null) {
+                        rankBox.removeAllViews();
+                        TextView err = new TextView(this);
+                        err.setText("榜单加载失败（" + msg + "）\n点上面「🔄 刷新榜单」重试");
+                        err.setTextSize(15);
+                        err.setTextColor(Ui.BAD_TXT);
+                        err.setGravity(Gravity.CENTER);
+                        err.setPadding(0, Ui.dp(this, 30), 0, Ui.dp(this, 30));
+                        rankBox.addView(err);
+                    }
+                });
             }
         }, "rank-load").start();
     }
@@ -146,7 +172,20 @@ public class KidsRankActivity extends Activity {
         if (rankBox == null) {
             return;
         }
-        rankBox.removeAllViews();       // 只清榜单区，不动标题/tab
+        rankBox.removeAllViews();
+        // 2.9.69：空榜要有明确提示，原来是一片空白
+        if (items == null || items.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("还没有人上榜～\n快去闯关，让你成为第一名！");
+            empty.setTextSize(15);
+            empty.setTextColor(Ui.SUB);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, Ui.dp(this, 40), 0, Ui.dp(this, 40));
+            rankBox.addView(empty, new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }       // 只清榜单区，不动标题/tab
         TextView myCard = new TextView(this);
         myCard.setText("🎖 我在" + (board.equals("levels") ? "闯关数榜" : "正确率榜")
                 + " 第 " + myRank + " 名");
@@ -175,15 +214,39 @@ public class KidsRankActivity extends Activity {
                 }
             }
             String medal = rank == 1 ? "🥇" : rank == 2 ? "🥈" : rank == 3 ? "🥉" : "";
-            TextView row = new TextView(this);
-            row.setText(medal + " " + rank + "   " + emoji + " " + nick
-                    + "        " + (board.equals("accuracy")
-                            ? (val / 100.0) + "%" : val + " 关"));
-            row.setTextSize(16);
-            row.setTextColor(Ui.INK);
+            // 2.9.69：改用横向布局排版（原来用全角空格对齐，不同字体必然错位）
+            String value = board.equals("accuracy")
+                    ? String.format(java.util.Locale.US, "%.1f%%", val / 100.0)
+                    : val + " 关";
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Ui.dp(this, 12), Ui.dp(this, 12),
                     Ui.dp(this, 12), Ui.dp(this, 12));
+
+            TextView rankTv = new TextView(this);
+            rankTv.setText(medal + " " + rank);
+            rankTv.setTextSize(16);
+            rankTv.setTextColor(Ui.SUB);
+            row.addView(rankTv, new LinearLayout.LayoutParams(
+                    Ui.dp(this, 56), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView nameTv = new TextView(this);
+            nameTv.setText(emoji + " " + nick);
+            nameTv.setTextSize(16);
+            nameTv.setTextColor(Ui.INK);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(nameTv, nlp);
+
+            TextView valTv = new TextView(this);
+            valTv.setText(value);
+            valTv.setTextSize(16);
+            valTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            valTv.setTextColor(board.equals("accuracy") ? KidsUi.OK_TXT : Ui.PRIMARY);
+            row.addView(valTv);
             if (it.optBoolean("is_me", false)) {
                 row.setBackground(Ui.round(Ui.SOFT, 12, this));
             }

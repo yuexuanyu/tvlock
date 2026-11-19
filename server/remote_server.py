@@ -1718,7 +1718,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.6.0"
+SERVER_VERSION = "tvlock-remote/3.6.1"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -3422,12 +3422,14 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 opt_order = []
             qmeta = {}
             for qid in qids:
-                qr = c.execute("SELECT stem,kp,options,answer FROM questions WHERE qid=?",
-                               (qid,)).fetchone()
+                qr = c.execute(
+                    "SELECT stem,kp,options,answer,ord,explanation FROM questions WHERE qid=?",
+                    (qid,)).fetchone()
                 if qr:
                     try:
                         qmeta[qid] = (qr["stem"], qr["kp"], json.loads(qr["options"]),
-                              qr["answer"], qr["ord"] or 0)
+                                      qr["answer"], qr["ord"] or 0,
+                                      qr["explanation"] or "")
                     except Exception:
                         pass
             # 每题耗时（客户端上报 elapsed 数组，可选）
@@ -3437,7 +3439,8 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             for i, qid in enumerate(qids):
                 ch = amap.get(qid)
                 is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
-                stem_s, kp_s, orig_opts, orig_ans, _ = qmeta.get(qid, ("", "", [], 0, 0))
+                stem_s, kp_s, orig_opts, orig_ans, _, _ = qmeta.get(
+                    qid, ("", "", [], 0, 0, ""))
                 order = opt_order[i] if i < len(opt_order) else []
                 def text_at(shuffled_idx):
                     if shuffled_idx is None or shuffled_idx < 0 or shuffled_idx >= len(order):
@@ -3505,9 +3508,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         try:
             for i, qid in enumerate(qids):
                 meta = qmeta.get(qid)
-                if meta:
-                    expl.append({"qid": qid, "text": meta[1] or "",
-                                 "right": meta[3], "chose": amap.get(qid)})
+                if meta and len(meta) >= 6:
+                    expl.append({"qid": qid,
+                                 "text": meta[5] or "",        # 讲解正文
+                                 "right": meta[3],             # 正确选项原始下标
+                                 "chose": amap.get(qid)})
         except Exception:
             pass
         return self._json(200, {"total": total, "correct": correct,

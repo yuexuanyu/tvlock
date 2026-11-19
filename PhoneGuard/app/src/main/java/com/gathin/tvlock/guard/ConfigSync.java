@@ -64,7 +64,14 @@ public final class ConfigSync {
     }
 
     public static void logout(Context ctx) {
-        prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER).apply();
+        // 2.9.69：必须连 kid_* 一起清。否则换账号登录后本地 child_id 还指向
+        // 上一个账号的孩子，闯关请求会 403「孩子档案无效」，用户完全不知道为什么。
+        prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER)
+                .remove("kid_child_id").remove("kid_nickname")
+                .remove("kid_avatar").remove("kid_grade")
+                .remove("kid_checkin_day").remove("kid_checkin_done")
+                .remove("kid_checkin_settled").remove("kid_checkin_flags")
+                .apply();
     }
 
     // ── 2.9.68：闯关 + 排行榜 ──────────────────────────────

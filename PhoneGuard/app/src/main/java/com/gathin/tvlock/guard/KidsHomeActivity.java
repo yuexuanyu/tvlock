@@ -606,9 +606,45 @@ public class KidsHomeActivity extends Activity {
                     // 旧代码在这里 setText 一个从未初始化的 TextView → NPE 闪退。
                     buildUi();
                     Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+                    // 2.9.69：改名/换年级必须同步到服务端，否则排行榜和老师端
+                    // 看到的还是旧名字（原来只有点"出发闯关"才顺带同步）。
+                    syncProfileToServer();
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /**
+     * 把本地档案同步到服务端（后台线程，失败只断言不影响本地）。
+     * 老师端/排行榜都读服务端的 child_profiles，不同步就会看到旧名字。
+     */
+    private void syncProfileToServer() {
+        if (!ConfigSync.loggedIn(this) || nickname.isEmpty()) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                org.json.JSONObject req = new org.json.JSONObject();
+                req.put("child_id", childId);
+                req.put("nickname", nickname);
+                req.put("avatar_id", avatarId);
+                req.put("grade", grade);
+                req.put("leaderboard_opt_in", true);
+                String resp = ConfigSync.challengePost(this, "/api/v1/child/profile",
+                        req.toString());
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                org.json.JSONObject c = o.optJSONObject("child");
+                if (c != null) {
+                    final int cid = c.optInt("child_id", childId);
+                    if (cid != childId && cid > 0) {
+                        childId = cid;
+                        runOnUiThread(this::saveProfile);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 网络失败不影响本地保存，下次点"出发闯关"还会再同步
+            }
+        }, "sync-profile").start();
     }
 
     private int indexOfAvatar(String id) {

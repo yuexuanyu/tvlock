@@ -253,7 +253,8 @@ public class ChallengeGameActivity extends Activity {
      * 2.9.69：闯关结果页 —— 带星星评级与过关动画。
      * 原来只是一个 AlertDialog 文字，孩子完全没有"过关"的感觉。
      */
-    private void showResult(boolean passed, int correct, int total, int levels, int stars) {
+    private void showResult(boolean passed, int correct, int total, int levels, int stars,
+                            org.json.JSONArray expl) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(android.view.Gravity.CENTER);
@@ -283,6 +284,36 @@ public class ChallengeGameActivity extends Activity {
         detail.setGravity(android.view.Gravity.CENTER);
         detail.setPadding(0, Ui.dp(this, 10), 0, 0);
         box.addView(detail);
+
+        // 2.9.69：答错题的讲解（只看错题，答对的不啰嗦）
+        if (expl != null && expl.length() > 0) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < expl.length(); i++) {
+                org.json.JSONObject e = expl.optJSONObject(i);
+                if (e == null) {
+                    continue;
+                }
+                int right = e.optInt("right", -1);
+                int chose = e.optInt("chose", -1);
+                String text = e.optString("text", "");
+                if (right >= 0 && chose == right) {
+                    continue;                       // 答对的不展示
+                }
+                if (sb.length() == 0) {
+                    sb.append("📖 这几题看一下：\n");
+                }
+                sb.append("· ").append(text.isEmpty() ? "记住这个知识点哦" : text).append("\n");
+            }
+            if (sb.length() > 0) {
+                TextView tips = new TextView(this);
+                tips.setText(sb.toString().trim());
+                tips.setTextSize(13);
+                tips.setTextColor(KidsUi.MUTED);
+                tips.setLineSpacing(Ui.dp(this, 3), 1f);
+                tips.setPadding(0, Ui.dp(this, 12), 0, 0);
+                box.addView(tips);
+            }
+        }
 
         new android.app.AlertDialog.Builder(this)
                 .setView(box)
@@ -348,10 +379,12 @@ public class ChallengeGameActivity extends Activity {
                 final boolean passed = o.optBoolean("passed", false);
                 final int levels = o.optInt("levels", 0);
                 final int stars = o.optInt("stars", 0);
+                // 2.9.69：答错讲解（服务端已下发，之前客户端从没用）
+                final org.json.JSONArray expl = o.optJSONArray("explanations");
                 runOnUiThread(() -> {
                     finished = true;
                     submitting.set(false);
-                    showResult(passed, correct, total, levels, stars);
+                    showResult(passed, correct, total, levels, stars, expl);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
