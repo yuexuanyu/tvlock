@@ -1669,7 +1669,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.5.3"
+SERVER_VERSION = "tvlock-remote/3.5.4"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
