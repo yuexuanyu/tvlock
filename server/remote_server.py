@@ -1669,7 +1669,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.5.2"
+SERVER_VERSION = "tvlock-remote/3.5.3"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -3281,10 +3281,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             if not pool:
                 pool = [q for q in rows if q["qid"] not in {c["qid"] for c in chosen}]
             # 同关知识点尽量分散
-            fresh = [q for q in pool if (q.get("knowledge_point") or "") not in used_kp] or pool
+            # sqlite3.Row 没有 .get()，且列名是 kp（不是 knowledge_point）
+            fresh = [q for q in pool if (q["kp"] or "") not in used_kp] or pool
             q = random.choice(fresh)
             chosen.append(q)
-            used_kp.add(q.get("knowledge_point") or "")
+            used_kp.add(q["kp"] or "")
         # 每题洗牌选项，答案只留服务端
         out_q, answer_key, option_orders = [], [], []
         for q in chosen:

@@ -1108,6 +1108,12 @@ public class MainActivity extends Activity {
         }
         String act = it.getStringExtra("debug");
         if (act == null || act.isEmpty()) {
+            // 2.9.69：闯关页「家长登录/注册」直达入口（跳过口令，家长自己操作）
+            if (it.getBooleanExtra("direct_login", false)) {
+                new android.os.Handler(getMainLooper()).postDelayed(this::showLoginDialog, 300L);
+            } else if (it.getBooleanExtra("direct_register", false)) {
+                new android.os.Handler(getMainLooper()).postDelayed(this::showRegisterDialog, 300L);
+            }
             return;
         }
         // 稍等，等 UI 与悬浮窗权限状态就绪

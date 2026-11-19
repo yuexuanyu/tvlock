@@ -43,8 +43,6 @@ public class KidsHomeActivity extends Activity {
     private static final String[] SUBJECTS = {"数学", "语文", "英语"};
 
     private LinearLayout root;
-    private TextView helloView;
-    private TextView progressView;
     private LinearLayout practiceBox;
     private int childId;
     private String nickname;
@@ -136,6 +134,55 @@ public class KidsHomeActivity extends Activity {
         return sb.toString();
     }
 
+    /**
+     * 登录状态条：家长入口前置到首屏。
+     *
+     * <p>用户反馈"登录注册藏得深、开始要的功能还得用户找"——
+     * 以前要 闯关页→家长模式→输口令→我的 四层才能登录。
+     * 这里在首屏直接显示：未登录→醒目的"家长登录/注册"按钮；
+     * 已登录→显示账号名（轻量，不打扰孩子）。
+     */
+    private void addLoginStrip(boolean toolMode) {
+        boolean logged = ConfigSync.loggedIn(this);
+        TextView bar = new TextView(this);
+        bar.setTextSize(toolMode ? 13 : 14);
+        bar.setTextColor(logged ? KidsUi.MUTED : KidsUi.BAD_TXT);
+        bar.setPadding(KidsUi.dp(this, 12), KidsUi.dp(this, logged ? 6 : 10),
+                KidsUi.dp(this, 12), KidsUi.dp(this, logged ? 6 : 10));
+        if (logged) {
+            bar.setText("👤 已登录：" + ConfigSync.user(this));
+        } else {
+            bar.setText("⚠️ 家长请先登录账号（闯关成绩和排行榜需要）→ 点这里");
+            bar.setBackground(Ui.round(0xFFFFE9E9, 12, this));
+            bar.setOnClickListener(v -> {
+                // 直接进家长模式登录，不绕口令：家长模式下"我的"页有登录入口，
+                // 但输口令也是一道坎。这里改为直接弹登录对话框。
+                showDirectLoginDialog();
+            });
+        }
+        root.addView(bar);
+    }
+
+    /** 从闯关页直接登录/注册（跳过家长模式口令，家长在自己的设备上操作）。 */
+    private void showDirectLoginDialog() {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("家长登录 / 注册");
+        b.setMessage("输入框关成绩、排行榜需要账号。\n孩子闯关不用登录，家长登录是为了保存进度。");
+        b.setPositiveButton("登录", (d, w) -> {
+            // 复用 MainActivity 的登录逻辑（通过 Intent 带参数让它直接弹登录框）
+            Intent it = new Intent(this, MainActivity.class);
+            it.putExtra("direct_login", true);
+            startActivity(it);
+        });
+        b.setNeutralButton("注册", (d, w) -> {
+            Intent it = new Intent(this, MainActivity.class);
+            it.putExtra("direct_register", true);
+            startActivity(it);
+        });
+        b.setNegativeButton("稍后", null);
+        b.show();
+    }
+
     /** 4-6 年级 = 工具模式；1-3 年级 = 游戏模式。 */
     private boolean isToolMode() {
         // 调试：debug tool 强制工具模式（方便真机验证，普通用户无入口）
@@ -153,6 +200,9 @@ public class KidsHomeActivity extends Activity {
      * 借鉴「小橘子的学习工作台」——连续打卡/今日完成/星星三个数字、孩子自己勾。
      */
     private void buildToolUi() {
+        // 0) 登录状态条
+        addLoginStrip(true);
+
         // 顶部：简洁身份条（不是天空英雄区）
         TextView head = new TextView(this);
         head.setText((nickname.isEmpty() ? "同学" : nickname) + " · " + grade);
@@ -264,6 +314,9 @@ public class KidsHomeActivity extends Activity {
             return;
         }
 
+        // 0) 登录状态条（家长入口前置，不用钻四层）
+        addLoginStrip(false);
+
         // ① 英雄区（天空渐变 + 星星 + 头像）
         String name = nickname.isEmpty() ? "小朋友，你好！" : nickname + "，欢迎回来！";
         String sub = nickname.isEmpty()
@@ -349,7 +402,7 @@ public class KidsHomeActivity extends Activity {
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setPadding(0, KidsUi.dp(this, 16), 0, Ui.dp(this, 16));
         Button gb1 = KidsUi.softPill(this, "👤 档案", 48, v -> showProfileDialog());
-        Button gb2 = KidsUi.softPill(this, "🏫 绑老师", 48, v -> showBindTeacherDialog());
+        Button gb2 = KidsUi.softPill(this, "🏫 我的老师", 48, v -> showBindTeacherDialog());
         Button gb3 = KidsUi.softPill(this, "🔒 家长", 48, v ->
                 startActivity(new Intent(this, MainActivity.class)));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
@@ -524,7 +577,9 @@ public class KidsHomeActivity extends Activity {
                         }
                     }
                     saveProfile();
-                    helloView.setText(emojiOf(avatarId) + " " + nickname + "，欢迎回来！");
+                    // 2.9.69：游戏化后已无 helloView，直接重建 UI 刷新名字/头像。
+                    // 旧代码在这里 setText 一个从未初始化的 TextView → NPE 闪退。
+                    buildUi();
                     Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("取消", null)
