@@ -48,7 +48,18 @@
 - ✅ 档案改名同步服务端、退出登录清 kid_*、排行榜空态/tab选中/横排布局
 - ✅ 「下一题」与选项隔离（提示文字+间距+未选置灰）
 
-## 六、**待修**（agent 报告但还没改的）
+## 六、3.8.0 已完成（爱心/勋章/老师端真机闭环）
+
+- ✅ **爱心机制**：每关 1 颗护心，答错扣、扣完按钮变「结算」；
+  与"4 题对 3 题才过关"规则严格对齐，不欺骗孩子。真机验证：答错后显示"💔 护心用完了"。
+- ✅ **勋章墙**：7 种成就（初出茅庐/十关小将/三十而立/星光闪闪/星海遨游/Boss克星/全对达人）
+  由服务端自动授予，未获得的置灰显示 🔒。真机验证：显示"我的勋章（1/7）"。
+- ✅ **老师端完整闭环真机验证**：生成班级码 → 出题建关卡 → 指派给孩子 →
+  孩子端查到 → 老师看汇总表 + 明细 + 绑定学生。
+- ✅ 明细数据完整：题干、孩子所选、正确答案、每题耗时均正确入库
+  （线上早期记录为空的属历史遗留，新数据已正常）。
+
+## 七、**待修**（agent 报告但还没改的）
 
 ### 高优先
 - [ ] **配置数字框无校验**：输入 22 位超大数能保存并破坏数据（agent-33 问题4）→ 需在 MainActivity 保存规则时 clamp
@@ -71,7 +82,7 @@
 - [ ] 答题页结果不显示解析（explanation 已下发但没用）
 - [ ] accuracy 显示口径（10000 制 vs 100 制）需统一
 
-## 七、关键文件
+## 八、关键文件
 
 - 服务端：`server/remote_server.py`（3.5.5）
 - 儿童端 UI：`KidsUi.java`(设计系统)、`KidsHomeActivity`(首页)、`ChallengeGameActivity`(答题)、`KidsRankActivity`(排行)
@@ -79,7 +90,7 @@
 - 家长端：`MainActivity.java`、`PinGate.java`
 - 文档：`docs/59`(兼容)、`docs/60`(玩法)、`docs/61`(闯关)、`docs/62`(老师端IA)、`docs/63`(AI出题)、`docs/64`(小程序)、`docs/65`(年龄分档)
 
-## 八、验证方式
+## 九、验证方式
 
 - 构建：`export TVLOCK_KEYSTORE=...; export TVLOCK_STORE_PASS=$(cat keys-rotated/.passphrase); export TVLOCK_KEY_ALIAS=tvlock-v2; export TVLOCK_KEY_PASS="$TVLOCK_STORE_PASS"; bash scripts/build_guard.sh`
 - 门禁：`bash scripts/qa_g48.sh`（应 198/198）
