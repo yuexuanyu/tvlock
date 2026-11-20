@@ -29,7 +29,9 @@
   - **中文默写关卡 practice 106** 真机验证：画板+「识别并提交」UI 正常；乱画时 ML Kit 从 APK 内离线加载 Hani_ctc/Latn_ctc 模型成功（logcat 实证），认不出走"重写"降级（预期）
   - **服务端 passed 门槛 bug**：`passed = correct >= max(3,total-1)` 在 total=2 时要求答对 3 题，全对也显示"差一点"。改为 `total>0 and (correct==total or correct>=max(3,total-1))`（纯增量，其他口径不变），已 self-update 部署（bytes 276032）；在线复验 practice 107 提交 2/2 → passed=True stars=3
   - 题库现 **4156 题**（老师建关卡插入 6 道），sig=newkey match=True；**复算签名坑**：必须用 `hmac.new(bytes.fromhex(keyhex), canon, sha256)`，用 `key.encode()` 会误判不匹配
-- **待做**：①**guard 3.9.14 OTA 发布 + git commit（当前 git 有 build.gradle/KidsHomeActivity/remote_server.py/STATUS 未提交）**；②用户拍板 A（保持 bundled 离线 OCR 零成本已上线）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）；③真实手写笔迹（非乱画）OCR 准确率验证；用户已决定「暂不加其他科目，先做精语文英语」
+- **guard 3.9.14 发布完成（round5 收尾）**：commit 8e63237 已 push（d3a0468..8e63237），OTA 已发 sha256 b4de9bfec3e04b731fd255c4f39dce4c65eb4fd7a78fd458bc0a8ea09b138a05（与本地一致），服务端 latest?channel=guard 返回 189/3.9.14 ✓；git 工作区干净
+- **中文真实笔迹 OCR 验证（关键证据，指向 A/B 决策）**：真机在画板用 adb 模拟笔画写「三」「大」，logcat 实证 `OCR process succeeded via visionkit pipeline`（OCR 确实跑了），但 UI 无判分反馈、无教学面板、护心不变 → 说明 OCR 返回的识别文本为空，走了「没认出→重写」降级分支。这提示 **bundled OCR（text-recognition-chinese，本质是印刷体文档 OCR）对触屏手写单字识别率很差**（也可能是 adb swipe 笔画质量偏低，非绝对结论）。这是 docs/65 里 A/B 决策的实测依据：若确认手写识别率不够，应走 B（ML Kit Digital Ink 联机笔迹识别，Gboard 同源，专为手写设计，+20MB 按需下载模型）
+- **待做**：①**用户拍板 A（保持 bundled 离线 OCR 零成本已上线，但手写单字识别率存疑）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）**——需用户决策才能继续；②真实人手写笔迹（非 adb 模拟）OCR 准确率验证；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 
