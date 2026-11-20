@@ -1,9 +1,9 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 15:25（3.9.10 已构建+真机验证：榜单授权开关从「设备卡」挪到「我的」tab 固定可见；修复没绑电视的家庭看不到开关、绑多台电视出现多个开关的问题）
+> 更新时间：2026-11-20 16:41（电视 3.9.12 / vc187 已覆盖安装+真机验证题库 3990 题；修复电视题库验签全链路：签名证书、OTA 密钥、两套 OTA 表分裂、6 小时限频自愈）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零、3.9.10 现状（最新）
+## 零、3.9.12 现状（最新）
 
 ### 已上线
 - 服务端 `tvlock-remote/3.9.0`：https://erazer-msfv41qq.tail77240e.ts.net
@@ -14,9 +14,14 @@
 - **guard 3.9.10 / vc185**（sha256 4b5e5a1a…）——榜单合规授权开关位置修复：
   - `MainActivity.buildUi()`：开关从 `renderDevices()` 的设备卡循环里挪到「我的」tab 账号区，套 `Ui.card` + `Ui.title("隐私与榜单")`；原来只有 `tvCount>0` 才渲染，没绑电视的家长看不到开关、绑 2 台出现 2 个
   - 真机验证：0 台电视账号也能在「我的」tab 看到开关，false→true 切换生效并触发同步；门禁 198/198
-- **tv / console OTA 仍 3.9.8 / versionCode 183**（tv 4548f758… / console 930833a9…）
-- 题库 **3990 题**（语文二 150 / 英语一 150 / 英语二 157，本次补 160 题），`/api/v1/questions` 已验证
-- 电视题库 `quiz_url` 已下发（签名 resource v100 指向 `/api/v1/questions`）
+- **tv OTA 3.9.12 / vc187**（sha256 be43cda87…）——电视题库全链路修复 + 真机验证：
+  - 电视现装 2.6.6 从没升级（vc65，v2「Rotated 2026」证书）；用 `keys-rotated/tvlock-release-v2.jks` alias=tvlock-v2 同签名覆盖（保住数据 accumulated=10041），已备份 2.6.6 原包到 `apk/backup/`
+  - 三个叠加故障：①服务端 OTA 包用旧证书无法覆盖 → v2 重签；②两套 OTA 表分裂：`app_release`（app/latest 读，publish-app 写）与 `apk_release`（电视 poll get_apk 读，publish-apk 写）→ 两表都发；③题库数据 sig 服务端用全零密钥签，电视内置 newkey 验不过 → `POST /admin/set-ota-secret` 把服务端 OTA 密钥设为 newkey（6647e2b3…e0ca）立即生效
+  - resource v100 验签失败是存储态问题，重发 v101（sig 不变 c154ed64…）后 `RESOURCE applied v=101`；`QuestionSync` 加自愈：上次失败且本地无可用远程题库时忽略 6 小时限频立即重试（成功仍保持 6h）
+  - 真机验证：`QuestionSync 成功 3990 题`、`bank=3990` 稳定；门禁 198/198
+- **console OTA 仍 3.9.8 / versionCode 183**（console 930833a9…）
+- 题库 **3990 题**（语文二 150 / 英语一 150 / 英语二 157，本次补 160 题），`/api/v1/questions` 已验证；服务端 OTA 密钥已与三端 newkey 对齐
+- 电视题库 `quiz_url` 已下发（签名 resource v101 指向 `/api/v1/questions`，真机已生效）
 - 门禁 `bash scripts/qa_g48.sh` = 198/198
 
 ### StudyOnTV 7 项防沉迷借鉴（全部完成）

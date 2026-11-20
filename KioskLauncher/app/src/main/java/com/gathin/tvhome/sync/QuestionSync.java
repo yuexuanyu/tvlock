@@ -153,8 +153,15 @@ public final class QuestionSync {
         long now = System.currentTimeMillis();
         long last = sp.getLong(KEY_LAST_SYNC_MS, 0L);
         if (!force && last > 0L && now - last < MIN_INTERVAL_MS) {
-            Log.i(TAG, "距上次同步不足 6 小时，跳过");
-            return;
+            // 自愈：上次同步失败、且本地没有验签通过的远程题库时，忽略 6 小时限频立即重试。
+            // 现场缺陷：广播/同步失败也会写 last_sync_ms，导致服务端密钥轮换修好后
+            // 电视仍被限频卡 6 小时，题库一直停在内置旧库甚至 bank=0。
+            // 只有"已经有一份可用远程题库"时才保持限频，成功后再也不频繁联网。
+            if (remoteQuestionCount(ctx) > 0) {
+                Log.i(TAG, "距上次同步不足 6 小时，跳过");
+                return;
+            }
+            Log.i(TAG, "上次失败且无可用远程题库，忽略限频立即重试");
         }
 
         HttpURLConnection conn = null;

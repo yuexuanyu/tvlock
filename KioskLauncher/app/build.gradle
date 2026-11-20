@@ -53,8 +53,8 @@ android {
         minSdk 26
         targetSdk 34
         // g33：试用授权 + 在线题库 + 崩溃取证 + 家长设置加固。
-        versionCode 183
-        versionName '3.9.8'
+        versionCode 187
+        versionName '3.9.12'
     }
 
     buildTypes {
