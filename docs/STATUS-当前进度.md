@@ -1,9 +1,9 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 21:31（书写题大工程 round1：服务端判分改造+160 题导入+手机端手写/打字 UI+guard 3.9.13/vc188 正确签名 OTA 已发布；E2E 13/13 + 门禁 198/198 全过；手机已装 3.9.13 验证闯关链正常）
+> 更新时间：2026-11-20 21:52（书写题大工程 round4：老师指派关卡已支持书写题（本地 19/19 + 门禁 198/198），补上真机确定性验证路径；代码已提交 commit fd8fe57，**未部署不动线上**；两处代码风险（OCR 连点/默写泄题）已修=e48fc3a 同样待随下版上线；A/B 手写方案仍待用户拍板）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零之前、书写题大工程（进行中，goal goal-888c810e… round1/30）
+## 零之前、书写题大工程（进行中，goal goal-888c810e… round4/30）
 - 目标：语文默写（手写识别，避免拼音打字泄题）+ 英语拼写（打字输入），分科施策；按教材新出书写题；改造服务端/手机端/电视端；测试发布
 - **服务端已部署**（remote_server.py，功能探测无版本号变更，仍 "tvlock-remote/3.9.0"）：
   - questions 表加 `answer_text TEXT`（书写题文本答案）；challenge_sessions 加 `answer_texts/qtypes`；_migrate() ALTER 兼容旧库
@@ -20,7 +20,9 @@
   - 门禁 198/198
 - **电视端天然降级**：`Questions.java:65-67 valid()` 要求 options>=2 && 0<=answer<size，写题 options=[] 被静默丢弃，无需改代码；QuestionSync toNative TreeMap 全字段排序含 answer_text，验签能过
 - **测试**：`server/e2e_writing_test.py` 本地临时库真实 HTTP E2E **13/13 全过**（能力门控/选题/写题不带选项/答对/答错 right_text/submit）；grade_write 9/9 单测过
-- **待做**：手机真机写题 UI 实测（写题占题库 4% 随机抽不到，可用 admin 布置写题关卡）→ 书写题 round2 深化；用户已决定「暂不加其他科目，先做精语文英语」，并要求调研更好的手写识别开源方案（当前 ML Kit bundled OCR 是脱机图片识别，与孩子触屏联机笔迹错配；ML Kit Digital Ink Recognition 更匹配但模型 20MB 需按需下载，调研结论见 round2）
+- **round2 静态审查修复（commit e48fc3a，未上线，同 3.9.13/vc188 版本号不触发更新）**：①`renderWriteQuestion` OCR 异步期间提交/重写按钮没禁用→连点重复 OCR+重复 POST，已改为识别期间禁用三个控件、识别为空时恢复；②`judgeWriteAnswer` 答错直接显示正确答案+重练同题→孩子照抄，默写失效，已删书写题重练改直接 `postAutoNext()`（答案仍作事后反馈）
+- **round4 老师指派支持写题（commit fd8fe57，未部署）**：`api_ai_confirm`（/admin/ai/confirm，老师建关卡）原只收 options>=2 选择题、写题被跳过→老师无法布置默写/拼写。已参照 import_questions 改造：写题允许 options=[]、answer_text 必填、answer 下标固定 0、qid 哈希计入 answer_text；新增 `server/test_assign_write.py` 本地 HTTP 测试 **19/19 全过**（布置写题关卡→入库→指派→孩子带 practice_id+supports_write start 拿到写题→交文本判对/错/right_text/英文拒收 reed）
+- **待做**：①用户拍板 A（保持 bundled 离线 OCR 零成本已上线）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）；②拍板后升 guard 版本把 e48fc3a+fd8fe57 两批修复一起上线；③用 `/admin/ai/confirm` 布置写题关卡做真机确定性验证（手机 737515e1 在线、装 3.9.13，需先升版本带上写题修复）；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 
