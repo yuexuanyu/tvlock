@@ -1,13 +1,17 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 14:07（3.9.8 已发布：StudyOnTV 7 项防沉迷借鉴完成 + 三端版本对齐 + 排行榜家长授权 + 题库补齐 3990 题）
+> 更新时间：2026-11-20 14:53（3.9.9 已发布：修复真机两处必崩——悬浮底栏 ScrollView + 关卡页 Handler NPE；真机验证闯关闭环+榜单默认空）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零、3.9.8 现状（最新）
+## 零、3.9.9 现状（最新）
 
 ### 已上线
 - 服务端 `tvlock-remote/3.9.0`：https://erazer-msfv41qq.tail77240e.ts.net
-- **三端 OTA 全部 3.9.8 / versionCode 183**（guard dd1fd7b6… / tv 4548f758… / console 930833a9…）
+- **guard OTA 3.9.9 / vc184**（sha256 95690cc7…）——修复真机两处必崩：
+  - `KidsHomeActivity.buildFloatingDock()`：悬浮底栏误挂进 ScrollView（只能一个直接 child）→ 改挂 FrameLayout + 幂等摘旧；此前 3.8.3 埋 bug，用户一直用 3.8.0 未触发，3.9.8 起真机一开 App 就崩
+  - `ChallengeGameActivity.retryHandler` 字段初始化期调 `getMainLooper()`（Activity 未 attach，mBase 为 null）→ 改 `Looper.getMainLooper()`；此前点关卡进不去
+  - 真机验证：首页正常、答题锁判分闭环（2 题解锁）、关卡答题+自动前进、榜单默认空（合规）、门禁 198/198
+- **tv / console OTA 仍 3.9.8 / versionCode 183**（tv 4548f758… / console 930833a9…）
 - 题库 **3990 题**（语文二 150 / 英语一 150 / 英语二 157，本次补 160 题），`/api/v1/questions` 已验证
 - 电视题库 `quiz_url` 已下发（签名 resource v100 指向 `/api/v1/questions`）
 - 门禁 `bash scripts/qa_g48.sh` = 198/198
