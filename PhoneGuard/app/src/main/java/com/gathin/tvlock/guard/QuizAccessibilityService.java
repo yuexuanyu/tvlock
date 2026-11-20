@@ -2,9 +2,11 @@ package com.gathin.tvlock.guard;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.Toast;
 
 /**
  * 2.9.0：用无障碍服务顶起答题页 / 休息页。
@@ -85,8 +87,85 @@ public class QuizAccessibilityService extends AccessibilityService {
                     lastForegroundAtMs = System.currentTimeMillis();
                 }
                 lastForegroundPkg = p;
+                // 3.9.7：锁定态下禁止孩子溜进系统设置关权限/卸载。
+                // 必须放在包名更新的后面（lastForegroundPkg 已是新值）。
+                guardSensitiveSettings(p, event);
             }
         }
+    }
+
+    // ── 3.9.7：锁定时禁止改系统设置 ──────────────────────
+    /** 系统设置包名（各家 ROM 都是它）。 */
+    private static final String SETTINGS_PKG = "com.android.settings";
+    /** 应用商店 / 应用市场包名前缀（防卸载）。 */
+    private static final String[] MARKET_PKGS = {
+            "com.android.vending",          // Google Play
+            "com.miui.securitycenter",      // 小米安全中心（应用管理/卸载入口）
+            "com.miui.appmanager",
+            "com.huawei.appmarket",
+            "com.huawei.systemmanager",
+            "com.tencent.android.qqdownloader",
+            "com.oppo.market", "com.vivo.market", "com.heytap.market"
+    };
+    /** 同一次入侵的拦截节流：2 秒内不重复弹 HOME/Toast。 */
+    private static volatile long lastGuardAtMs = 0L;
+
+    /**
+     * 检测到前台进入敏感设置页时，若当前处于锁定态则按 HOME 踢回。
+     *
+     * <p>放行规则（绝不误伤家长）：
+     * <ul>
+     *   <li>开关关闭 / 未锁定 → 不管；</li>
+     *   <li>{@link MainActivityGate#isInternalHop()}：家长在 App 内主动跳授权页 → 放行；</li>
+     *   <li>{@link MainActivityGate#isParentUiReallyVisible()}：家长配置页在前台 → 放行。</li>
+     * </ul>
+     * 只有「孩子玩着玩着溜进设置」才拦。
+     */
+    private void guardSensitiveSettings(String pkg, AccessibilityEvent event) {
+        if (pkg == null || !isSensitive(pkg, event)) {
+            return;
+        }
+        if (MainActivityGate.isInternalHop() || MainActivityGate.isParentUiReallyVisible()) {
+            return;
+        }
+        Context ctx = getApplicationContext();
+        if (ctx == null || !GuardState.blockSettingsWhenLocked(ctx)
+                || !GuardState.isLockedNow(ctx)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastGuardAtMs < 2_000L) {
+            return;                       // 节流，避免设置页反复回调刷屏
+        }
+        lastGuardAtMs = now;
+        Log.w(TAG, "锁定态检测到系统设置页(" + pkg + ")，踢回桌面");
+        Toast.makeText(ctx, "现在是锁定时间，不能改设置", Toast.LENGTH_SHORT).show();
+        try {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+        } catch (Throwable t) {
+            Log.w(TAG, "踢回桌面失败", t);
+        }
+    }
+
+    /** 是否是需要拦截的敏感页面：系统设置，或应用商店/安全中心（卸载入口）。 */
+    private static boolean isSensitive(String pkg, AccessibilityEvent event) {
+        if (SETTINGS_PKG.equals(pkg)) {
+            return true;
+        }
+        for (String m : MARKET_PKGS) {
+            if (m.equals(pkg)) {
+                return true;
+            }
+        }
+        // 部分 ROM 卸载确认框是系统级弹窗，className 里带 Uninstall/Delete 字样时也算。
+        CharSequence cls = event.getClassName();
+        if (cls != null) {
+            String c = cls.toString();
+            if (c.contains("Uninstall") || c.contains("DeleteApplication")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

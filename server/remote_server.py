@@ -381,6 +381,49 @@ CREATE TABLE IF NOT EXISTS learning_progress (
     updated    INTEGER NOT NULL,
     PRIMARY KEY (child_id, grade, subject)
 );
+-- 3.9.0：每日练习（记忆曲线）。每天每科固定 10 题：
+--   70% 最近学的（本年级当前进度附近的 unit/ord）
+--   30% 以前学的（更早的 unit/ord）
+--   错题知识点按遗忘曲线加权重现
+CREATE TABLE IF NOT EXISTS daily_practice (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id   INTEGER NOT NULL,
+    grade      TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    day        TEXT NOT NULL,          -- YYYY-MM-DD（本地时区）
+    qid        TEXT NOT NULL,
+    slot       INTEGER NOT NULL,       -- 0..9
+    source     TEXT NOT NULL,          -- recent / review / wrong
+    kp         TEXT DEFAULT '',
+    ord        INTEGER DEFAULT 1,
+    is_correct INTEGER DEFAULT -1,     -- -1 未答，0 错，1 对
+    answered_at INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_daily_child ON daily_practice(child_id, day, subject);
+CREATE INDEX IF NOT EXISTS idx_daily_wrong ON daily_practice(child_id, subject, is_correct);
+-- 3.9.2：错题加练池（StudyOnTV 的「累计答错 N 题增加 M 道加练题」）。
+-- 跨天、重启、强杀都不清；每答对一道加练题扣一题，加练答错继续累加。
+CREATE TABLE IF NOT EXISTS practice_debt (
+    child_id INTEGER NOT NULL, subject TEXT NOT NULL, grade TEXT NOT NULL,
+    owed     INTEGER NOT NULL DEFAULT 0,   -- 待加练题数
+    wrong_cnt INTEGER NOT NULL DEFAULT 0,  -- 累计答错（阈值触发用）
+    updated  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (child_id, subject, grade)
+);
+-- 知识点掌握度：错得多、忘得久的排前面
+CREATE TABLE IF NOT EXISTS kp_mastery (
+    child_id   INTEGER NOT NULL,
+    subject    TEXT NOT NULL,
+    grade      TEXT NOT NULL,
+    kp         TEXT NOT NULL,
+    wrong_cnt  INTEGER NOT NULL DEFAULT 0,
+    right_cnt  INTEGER NOT NULL DEFAULT 0,
+    last_wrong INTEGER DEFAULT 0,      -- unix 秒
+    last_seen  INTEGER DEFAULT 0,
+    box        INTEGER NOT NULL DEFAULT 0,  -- 记忆盒 0..5，答对升盒，答错回 0
+    due_at     INTEGER DEFAULT 0,      -- 下次该复习的时间（unix 秒）
+    PRIMARY KEY (child_id, subject, grade, kp)
+);
 CREATE TABLE IF NOT EXISTS leaderboard_stats (
     child_id     INTEGER NOT NULL,
     grade        TEXT NOT NULL,
@@ -512,6 +555,216 @@ def badges_of(cleared, total_stars, best_streak=0):
     add("boss", "Boss 克星", "👾", cleared >= 5)      # 第5关是 boss
     add("perfect", "全对达人", "💯", best_streak >= 1)  # 有过全对
     return out
+
+
+# ---------- 3.9.0：每日练习 · 记忆曲线选题 ----------
+DAILY_TOTAL = 10          # 每天每科固定题数
+DAILY_RECENT = 7          # 70% 最近学的
+DAILY_REVIEW = 3          # 30% 以前学的
+# 记忆盒间隔（天）：答对升一盒，答错回 0 盒
+BOX_GAP_DAYS = [1, 2, 4, 7, 15, 30]
+
+
+def _local_day(ts=None):
+    """返回本地时区的 YYYY-MM-DD。"""
+    return time.strftime("%Y-%m-%d", time.localtime(ts if ts is not None else time.time()))
+
+
+def kp_due_score(row, now):
+    """知识点该不该复习的分数 —— 越大越该复习。
+
+    错得多、太久没见、盒子低 → 分数高。
+    """
+    if row is None:
+        return 0.0
+    wrong = row["wrong_cnt"] or 0
+    right = row["right_cnt"] or 0
+    box = row["box"] or 0
+    due = row["due_at"] or 0
+    overdue_days = max(0.0, (now - due) / 86400.0) if due else 3.0
+    # 错误率（拉普拉斯平滑，避免 1/1 直接满分）
+    err_rate = (wrong + 0.5) / (wrong + right + 1.0)
+    return (wrong * 2.0 + err_rate * 6.0 + overdue_days * 1.5 + (5 - min(box, 5)) * 1.0)
+
+
+def _bump_mastery(child_id, subject, grade, kp, ok, locked=False):
+    """3.9.0：更新知识点掌握度（记忆盒）。
+
+    <p>答对 → 盒子 +1，下次复习间隔拉长（1/2/4/7/15/30 天）；
+    答错 → 回到 0 盒，明天就必须再练。
+
+    <p>3.9.1：STORE.lock 是 threading.Lock（不可重入）。submit 外层已经持锁，
+    再进来会自己锁死 → 请求挂住 → 前端看到 502。locked=True 表示调用方
+    已持锁，这里只开连接不再加锁。
+    """
+    if not kp:
+        return
+    now = int(time.time())
+    if locked:
+        c = STORE._conn()
+        try:
+            _bump_mastery_row(c, child_id, subject, grade, kp, ok, now)
+        finally:
+            c.close()
+        return
+    with STORE.lock, STORE.conn() as c:
+        _bump_mastery_row(c, child_id, subject, grade, kp, ok, now)
+
+
+# ── 3.9.2：加练池参数 ────────────────────────────────────
+# StudyOnTV：每累计答错 PRACTICE_WRONG_THRESHOLD 题 → 增加 PRACTICE_OWED_PER 道加练题，
+# 跨天保留，答对一题扣一题。加练题本身答错还会继续累加，形成真正的债。
+PRACTICE_WRONG_THRESHOLD = 5
+PRACTICE_OWED_PER = 2
+# 单次最多补几道（防止一次性刷上百道）
+PRACTICE_MAX_PER_ROUND = 20
+
+
+def _practice_debt_bump(c, child_id, subject, grade, ok, now):
+    """3.9.2：答错累加计数并触发加练；答对一题扣一题待做（不低于 0）。"""
+    row = c.execute("SELECT owed, wrong_cnt FROM practice_debt "
+                    "WHERE child_id=? AND subject=? AND grade=?",
+                    (child_id, subject, grade)).fetchone()
+    owed = row["owed"] if row else 0
+    wrong_cnt = row["wrong_cnt"] if row else 0
+    if ok:
+        if owed > 0:
+            owed -= 1
+    else:
+        wrong_cnt += 1
+        if wrong_cnt >= PRACTICE_WRONG_THRESHOLD:
+            owed += PRACTICE_OWED_PER
+            wrong_cnt -= PRACTICE_WRONG_THRESHOLD
+    c.execute("INSERT INTO practice_debt(child_id,subject,grade,owed,wrong_cnt,updated) "
+              "VALUES(?,?,?,?,?,?) ON CONFLICT(child_id,subject,grade) DO UPDATE SET "
+              "owed=excluded.owed, wrong_cnt=excluded.wrong_cnt, updated=excluded.updated",
+              (child_id, subject, grade, owed, wrong_cnt, now))
+    return owed
+
+
+def _practice_debt_bump_unlocked(child_id, subject, grade, ok):
+    """3.9.2：事务外调用版本（submit 端点用），自己开连接。"""
+    con = STORE._conn()
+    try:
+        owed = _practice_debt_bump(con, child_id, subject, grade, ok, int(time.time()))
+        con.commit()
+        return owed
+    finally:
+        con.close()
+
+
+def _bump_mastery_row(c, child_id, subject, grade, kp, ok, now):
+
+    row = c.execute("SELECT * FROM kp_mastery WHERE child_id=? AND subject=? "
+                    "AND grade=? AND kp=?",
+                    (child_id, subject, grade, kp)).fetchone()
+    if row is None:
+        box = 1 if ok else 0
+        wrong = 0 if ok else 1
+        right = 1 if ok else 0
+        due = now + BOX_GAP_DAYS[min(box, len(BOX_GAP_DAYS) - 1)] * 86400
+        c.execute("INSERT INTO kp_mastery"
+                  "(child_id,subject,grade,kp,wrong_cnt,right_cnt,last_wrong,"
+                  "last_seen,box,due_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (child_id, subject, grade, kp, wrong, right,
+                   now if not ok else 0, now, box, due))
+        return
+    if ok:
+        box = min(len(BOX_GAP_DAYS) - 1, (row["box"] or 0) + 1)
+        c.execute("UPDATE kp_mastery SET box=?, right_cnt=right_cnt+1, "
+                  "last_seen=?, due_at=? WHERE child_id=? AND subject=? "
+                  "AND grade=? AND kp=?",
+                  (box, now, now + BOX_GAP_DAYS[box] * 86400,
+                   child_id, subject, grade, kp))
+    else:
+        c.execute("UPDATE kp_mastery SET box=0, wrong_cnt=wrong_cnt+1, "
+                  "last_wrong=?, last_seen=?, due_at=? WHERE child_id=? "
+                  "AND subject=? AND grade=? AND kp=?",
+                  (now, now, now + 86400, child_id, subject, grade, kp))
+
+
+def pick_daily_questions(rows, wrong_kps, day, child_id, subject, grade):
+    """按记忆曲线挑每日 10 题。
+
+    <p>规则：
+    1. 70%（7 题）来自「最近学的」——ord 最大的那批知识点
+    2. 30%（3 题）来自「以前学的」——ord 更早的知识点（巩固）
+    3. 错过的知识点优先重现（替换掉最近学的部分名额）
+    4. 同一天不重复知识点，尽量覆盖多个 kp
+
+    @param rows       本年级本科目的全部可用题（sqlite3.Row）
+    @param wrong_kps  {kp: 该复习分数} 错题知识点权重
+    @return (chosen, source_map)  chosen 是题列表，source_map 是 {qid: recent/review/wrong}
+    """
+    import random
+    if not rows:
+        return [], {}
+
+    # 按 ord 排序，把题分成「最近」与「更早」两段
+    ordered = sorted(rows, key=lambda q: (q["ord"] or 1))
+    ords = sorted({(q["ord"] or 1) for q in ordered})
+    # 最近学的 = 最高的那 1/3 ord 档（至少 1 档）
+    cut_idx = max(1, len(ords) - max(1, len(ords) // 3))
+    recent_ords = set(ords[cut_idx:]) or set(ords)
+    recent = [q for q in ordered if (q["ord"] or 1) in recent_ords]
+    older = [q for q in ordered if (q["ord"] or 1) not in recent_ords]
+
+    # 没有更早的题时，从最近里借（避免题型不足）
+    if not older:
+        older = list(recent)
+
+    chosen, used_kp, used_qid = [], set(), set()
+    source_map = {}
+
+    def take(pool, n, src, need_kp=None):
+        """从 pool 里挑 n 题，尽量不同知识点。"""
+        got = 0
+        # 先挑指定知识点（错题重现）
+        if need_kp:
+            pref = [q for q in pool if (q["kp"] or "") == need_kp
+                    and q["qid"] not in used_qid]
+            random.shuffle(pref)
+            for q in pref:
+                if got >= n:
+                    break
+                chosen.append(q)
+                used_qid.add(q["qid"])
+                used_kp.add(q["kp"] or "")
+                source_map[q["qid"]] = src
+                got += 1
+        # 再补不同知识点的
+        cand = [q for q in pool if q["qid"] not in used_qid]
+        random.shuffle(cand)
+        fresh = [q for q in cand if (q["kp"] or "") not in used_kp]
+        for q in (fresh or cand):
+            if got >= n:
+                break
+            chosen.append(q)
+            used_qid.add(q["qid"])
+            used_kp.add(q["kp"] or "")
+            source_map[q["qid"]] = src
+            got += 1
+        return got
+
+    # 1) 错题知识点：最多占 3 个名额（不能把当天练的全变成错题，孩子会挫败）
+    wrong_quota = min(3, DAILY_TOTAL // 3) if wrong_kps else 0
+    top_wrong = sorted(wrong_kps.items(), key=lambda kv: -kv[1])[:wrong_quota]
+    got_wrong = 0
+    for kp, _score in top_wrong:
+        got_wrong += take(recent + older, 1, "wrong", need_kp=kp)
+
+    # 2) 最近学的补到 7 题（错题已占的名额算在里面）
+    need_recent = max(0, DAILY_RECENT - got_wrong)
+    take(recent, need_recent, "recent")
+
+    # 3) 以前学的补到 3 题
+    take(older, DAILY_TOTAL - len(chosen), "review")
+
+    # 4) 还不够就用整库补（题库太小的年级会出现）
+    if len(chosen) < DAILY_TOTAL:
+        take(list(rows), DAILY_TOTAL - len(chosen), "recent")
+
+    return chosen[:DAILY_TOTAL], source_map
 
 
 def stars_of(correct, total):
@@ -656,6 +909,11 @@ class Store:
             self._seed_questions()
         except Exception as e:
             print("[quiz] 题库种子导入失败: %s" % e, flush=True)
+        # 2.9.69：启动时回填历史明细的空题干（幂等，只补 NULL/空串）
+        try:
+            self._backfill_detail_stems()
+        except Exception as e:
+            print("[backfill] 题干回填失败: %s" % e, flush=True)
         # 2.1.9：启动时先备份一次，之后每 6 小时一次，保留 14 天。
         # 单库没有备份 = 删库/换机就全户账号和绑定归零，这是商用前必须补的。
         try:
@@ -723,6 +981,50 @@ class Store:
             con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('quiz_version','1')")
             con.commit()
             print("[quiz] 已导入 %d 道种子题" % len(rows), flush=True)
+        finally:
+            con.close()
+
+    def _backfill_detail_stems(self):
+        """2.9.69：回填 challenge_answer_details 的空题干快照（幂等）。
+
+        早期版本写入明细时没带题干，老师看明细只见 qid。明细里已有 qid，
+        questions 表有 stem/options/answer，可关联补全。只补 NULL/空串，
+        不覆盖已有内容，所以每次启动跑一次是安全的。
+        """
+        con = self._conn()
+        try:
+            rows = con.execute(
+                "SELECT id, qid, chosen_index, correct_index FROM challenge_answer_details "
+                "WHERE stem_snapshot IS NULL OR stem_snapshot = ''").fetchall()
+            if not rows:
+                return
+            n = 0
+            for r in rows:
+                q = con.execute(
+                    "SELECT stem, options, answer, kp FROM questions WHERE qid=?",
+                    (r["qid"],)).fetchone()
+                if not q or not q["stem"]:
+                    continue
+                con.execute(
+                    "UPDATE challenge_answer_details SET stem_snapshot=?, kp=? WHERE id=?",
+                    (q["stem"], q["kp"] or "", r["id"]))
+                try:
+                    opts = json.loads(q["options"] or "[]")
+                except Exception:
+                    opts = []
+                ci = r["correct_index"]
+                if isinstance(ci, int) and 0 <= ci < len(opts):
+                    con.execute(
+                        "UPDATE challenge_answer_details SET correct_text=? WHERE id=?",
+                        (opts[ci], r["id"]))
+                chi = r["chosen_index"]
+                if isinstance(chi, int) and 0 <= chi < len(opts):
+                    con.execute(
+                        "UPDATE challenge_answer_details SET chosen_text=? WHERE id=?",
+                        (opts[chi], r["id"]))
+                n += 1
+            con.commit()
+            print("[backfill] 已回填 %d 条明细题干" % n, flush=True)
         finally:
             con.close()
 
@@ -1460,7 +1762,10 @@ class Store:
             state = "grace"
         else:
             state = "expired"
-        days_left = max(0, (g - now + SUB_DAY - 1) // SUB_DAY)
+        # 2.9.69：剩余天数改为「向下取整」。
+        # 原来向上取整会让"还剩 6 天 20 小时"显示成 7 天，与 notice 的精确天数不一致，
+        # 家长看到"剩 0 天"却同时写"还有 7 天"。向下取整后两者同源。
+        days_left = max(0, (g - now) // SUB_DAY)
         grace_left = max(0, (g + GRACE_DAYS * SUB_DAY - now + SUB_DAY - 1) // SUB_DAY)
         sub = {"state": state, "expires_at": g, "days_left": days_left,
                "grace_left": grace_left, "plan": "device", "device_limit": 1}
@@ -1736,7 +2041,7 @@ FAST_POLL_MS = 5000
 ADMIN_TOKEN = ""
 # 服务端自己的版本号（与 APK 的版本号无关）。/health 会返回它，
 # 便于 push_server.py 校验「新代码真的起来了」。
-SERVER_VERSION = "tvlock-remote/3.8.0"
+SERVER_VERSION = "tvlock-remote/3.9.0"
 
 # 2.3.0：隐私政策摘要（P0-2 合规）。完整法律文本见 docs/40，此处给客户端首启弹窗用。
 # 版本号与 docs/40 保持一致；法务复核后同步更新。
@@ -1906,6 +2211,12 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.69：关卡地图（GET）
         if p == "/api/v1/challenge/map":
             return self.api_challenge_map()
+        # 3.9.0：今日练习进度 + 该复习的知识点（GET）
+        if p == "/api/v1/challenge/daily":
+            return self.api_challenge_daily()
+        # 3.9.0：孩子绑了哪个老师（GET）
+        if p == "/api/v1/teacher/mine":
+            return self.api_teacher_mine()
         # 2.9.68：老师端统计（汇总 + 明细）
         if p == "/api/v1/teacher/summary":
             return self.api_teacher_summary()
@@ -3261,7 +3572,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             "leaderboard_opt_in": row["leaderboard_opt_in"]}})
 
     def api_challenge_start(self):
-        """服务端出题：选 4 题、选项洗牌、答案只留服务端。"""
+        """服务端出题：选题、选项洗牌、答案只留服务端。"""
         me = self._api_account()
         if me is None:
             return self._json(401, {"error": "login required"})
@@ -3322,49 +3633,82 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 rows = list(prows)
         if len(rows) < 2:
             return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
-        # 先用 order 分档（前期简单、后期稳定）：按关卡数决定配比
+        # 3.9.0：每日练习模式 —— 每天每科固定 10 题，按记忆曲线选题
+        #   70% 最近学的 + 30% 以前学的 + 错题知识点加权
+        #   已经开始的会话带 daily_token 回来，避免刷新重选题
+        daily_token = (b.get("daily_token") or "").strip()
+        if daily_token:
+            con = STORE._conn()
+            try:
+                sess = con.execute(
+                    "SELECT * FROM challenge_sessions WHERE token=? AND child_id=? "
+                    "AND grade=? AND subject=? AND status='open'",
+                    (daily_token, child["id"], grade, subject)).fetchone()
+            finally:
+                con.close()
+            if sess:
+                qids = json.loads(sess["qids"])
+                orders = json.loads(sess["option_order"])
+                keys = json.loads(sess["answer_key"])
+                con = STORE._conn()
+                try:
+                    qrows = con.execute(
+                        "SELECT * FROM questions WHERE qid IN (%s) "
+                        "AND enabled=1" % ",".join("?" * len(qids)), qids).fetchall()
+                finally:
+                    con.close()
+                by_qid = {q["qid"]: q for q in qrows}
+                out_q = []
+                for i, qid in enumerate(qids):
+                    q = by_qid.get(qid)
+                    if not q:
+                        continue
+                    opts = json.loads(q["options"])
+                    idx = orders[i]
+                    out_q.append({"qid": q["qid"], "stem": q["stem"],
+                                  "options": [opts[j] for j in idx],
+                                  "explanation": q["explanation"] or ""})
+                if out_q:
+                    return self._json(200, {"token": daily_token, "expires_in": 600,
+                                            "questions": out_q, "grade": grade,
+                                            "subject": subject,
+                                            "level_no": 1, "is_boss": False,
+                                            "daily": True})
+        # 3.9.0：每日 10 题（记忆曲线）——见 pick_daily_questions
         con = STORE._conn()
         try:
             lr = con.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
                              "AND grade=? AND subject=?",
                              (child["id"], grade, subject)).fetchone()
+            # 错题知识点权重（本年级本科目）
+            mrows = con.execute(
+                "SELECT kp, wrong_cnt, right_cnt, box, due_at FROM kp_mastery "
+                "WHERE child_id=? AND subject=? AND grade=?",
+                (child["id"], subject, grade)).fetchall()
         finally:
             con.close()
         level = lr["levels"] if lr else 0
-        maxord = max((r["ord"] or 1) for r in rows)
-        def bucket(q):
-            p = (q["ord"] - 1) / max(1, maxord - 1)
-            return 0 if p < 0.34 else (1 if p < 0.67 else 2)
-        buckets = {0: [], 1: [], 2: []}
-        for q in rows:
-            buckets[bucket(q)].append(q)
-        # 配比：1-5 关送分，之后平台期（难度封顶稳定）
-        if level < 5:
-            plan = [0, 0, 0, 1]
-        elif level % 4 == 0 and level >= 8:
-            plan = [1, 1, 2, 2]        # 后期挑战关
-        else:
-            plan = [0, 1, 1, 1]        # 常规关（与平台期相同，难度不爬升）
+        now_ts = int(time.time())
+        wrong_kps = {}
+        for r in mrows:
+            if not r["kp"]:
+                continue
+            sc = kp_due_score(r, now_ts)
+            if sc > 0:
+                wrong_kps[r["kp"]] = sc
+        # 老师布置的关卡仍走指定题目（practice_id 分支在上面已覆盖 rows）
+        if practice_id:
+            pass
         import random
-        random.shuffle(rows)
-        chosen = []
-        used_kp = set()
-        for lv in plan:
-            pool = [q for q in buckets[lv] if q["qid"] not in {c["qid"] for c in chosen}]
-            if not pool:
-                pool = [q for q in rows if q["qid"] not in {c["qid"] for c in chosen}]
-            # 同关知识点尽量分散
-            # sqlite3.Row 没有 .get()，且列名是 kp（不是 knowledge_point）
-            fresh = [q for q in pool if (q["kp"] or "") not in used_kp] or pool
-            # 2.9.69：老师布置的关卡可能只有2-3题，plan 有4档时最后一档 pool 会空，
-            # random.choice([]) 抛 IndexError → 502。题不够时允许复用已选题。
-            if not fresh:
-                fresh = list(chosen) or list(rows)
-            if not fresh:
-                break
-            q = random.choice(fresh)
-            chosen.append(q)
-            used_kp.add(q["kp"] or "")
+        # 老师布置的关卡：按布置顺序全做，不套记忆曲线
+        if practice_id:
+            chosen = [q for q in rows]
+            source_map = {q["qid"]: "practice" for q in chosen}
+        else:
+            chosen, source_map = pick_daily_questions(
+                rows, wrong_kps, _local_day(), child["id"], subject, grade)
+        if not chosen:
+            return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
         # 每题洗牌选项，答案只留服务端
         out_q, answer_key, option_orders = [], [], []
         for q in chosen:
@@ -3386,11 +3730,110 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                        json.dumps([q["qid"] for q in chosen]),
                        json.dumps(option_orders), json.dumps(answer_key),
                        now + 600, now, practice_id or 0))
+        # 3.9.0：把今天的 10 题落到 daily_practice，判分时写回对错
+        if not practice_id:
+            with STORE.lock, STORE.conn() as c:
+                c.execute("DELETE FROM daily_practice WHERE child_id=? AND subject=? "
+                          "AND grade=? AND day=?",
+                          (child["id"], subject, grade, _local_day()))
+                for i, q in enumerate(chosen):
+                    c.execute("INSERT INTO daily_practice"
+                              "(child_id,grade,subject,day,qid,slot,source,kp,ord)"
+                              " VALUES(?,?,?,?,?,?,?,?,?)",
+                              (child["id"], grade, subject, _local_day(), q["qid"], i,
+                               source_map.get(q["qid"], "recent"),
+                               q["kp"] or "", q["ord"] or 1))
+        # 3.9.2：加练池 —— 普通闯关把待加练题插进本局（答对即扣债）
+        # 包一层：加练池出任何问题都不能影响正常闯关（宁可这局没有加练题）
+        owed = 0
+        if not practice_id:
+            owed = self._inject_debt_questions(tok, child, subject, grade, chosen,
+                                               out_q, option_orders, answer_key,
+                                               source_map)
         # 2.9.69：下发关卡号与 boss 标记，客户端据此显示"第N关"
         return self._json(200, {"token": tok, "expires_in": 600,
                                 "questions": out_q, "grade": grade, "subject": subject,
                                 "level_no": level + 1,
-                                "is_boss": ((level + 1) % 5 == 0)})
+                                "is_boss": ((level + 1) % 5 == 0),
+                                "daily": (not practice_id),
+                                "practice_debt": owed,
+                                "total": len(out_q)})
+
+    def _inject_debt_questions(self, tok, child, subject, grade, chosen,
+                               out_q, option_orders, answer_key, source_map):
+        """3.9.2：把错题加练池里的欠题插进本局（答对即扣债）。
+
+        <p>整段独立成方法并自己开连接 —— 上面的会话事务已经关闭连接，
+        复用 `c` 会 "Cannot operate on a closed database"。
+        加练池任何异常都吞掉：孩子的正常闯关不能因为加练池挂了而失败。
+        """
+        try:
+            import random
+            with STORE.lock, STORE.conn() as c:
+                row = c.execute("SELECT owed FROM practice_debt WHERE child_id=? "
+                                "AND subject=? AND grade=?",
+                                (child["id"], subject, grade)).fetchone()
+                owed = max(0, min(int(row["owed"]) if row else 0,
+                                  PRACTICE_MAX_PER_ROUND))
+                if owed <= 0:
+                    return 0
+                have = {q["qid"] for q in chosen}
+                rows = c.execute(
+                    "SELECT qid,ord,stem,options,answer,kp,explanation FROM questions "
+                    "WHERE subject=? AND grade=? AND qtype='choice' "
+                    "ORDER BY RANDOM() LIMIT ?",
+                    (subject, grade, owed * 4)).fetchall()
+                pool, seen = [], set()
+                for r in rows:
+                    if r["qid"] in have or r["qid"] in seen:
+                        continue
+                    seen.add(r["qid"])
+                    pool.append(r)
+                    if len(pool) >= owed:
+                        break
+                if not pool:
+                    return 0
+                for r in pool:
+                    try:
+                        opts = json.loads(r["options"]) if isinstance(r["options"], str) \
+                            else (r["options"] or [])
+                    except Exception:
+                        continue
+                    if len(opts) < 2:
+                        continue
+                    key = list(range(len(opts)))
+                    random.shuffle(key)
+                    option_orders.append(key)
+                    answer_key.append(key.index(int(r["answer"])))
+                    dqid = "dbt-" + hashlib.sha1(
+                        ("debt" + str(tok) + r["qid"]).encode()).hexdigest()[:12]
+                    out_q.append({"qid": dqid, "stem": r["stem"],
+                                  "options": [opts[k] for k in key],
+                                  "explanation": r["explanation"] or "",
+                                  "is_debt": True})
+                    chosen.append({"qid": r["qid"], "kp": r["kp"] or "",
+                                   "ord": r["ord"] or 1, "debt_qid": dqid})
+                    source_map[dqid] = "debt"
+                # 会话跟着改：qids 用真实题号，选项顺序/答案键追加在末尾
+                c.execute("UPDATE challenge_sessions SET qids=?, option_order=?, "
+                          "answer_key=? WHERE token=?",
+                          (json.dumps([q["qid"] for q in chosen]),
+                           json.dumps(option_orders), json.dumps(answer_key), tok))
+                # 加练题也记进今天的学习记录（判分时写回对错）
+                for i, q in enumerate(chosen):
+                    c.execute("INSERT OR REPLACE INTO daily_practice"
+                              "(child_id,grade,subject,day,qid,slot,source,kp,ord)"
+                              " VALUES(?,?,?,?,?,?,?,?,?)",
+                              (child["id"], grade, subject, _local_day(), q["qid"], i,
+                               source_map.get(q.get("debt_qid"), "recent"),
+                               q["kp"] or "", q["ord"] or 1))
+                c.execute("UPDATE practice_debt SET owed=0, wrong_cnt=0, updated=? "
+                          "WHERE child_id=? AND subject=? AND grade=?",
+                          (int(time.time()), child["id"], subject, grade))
+                return len(pool)
+        except Exception as e:
+            print("[practice] inject failed: %s" % str(e)[:160], flush=True)
+            return 0
 
     def api_challenge_map(self):
         """关卡地图：返回章节与每个关卡的星级/锁定/boss 状态。
@@ -3446,6 +3889,47 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                 "badges": badges_of(cleared, total_stars, perfect),
                                 "subject": subject, "chapters": chapters})
 
+    def api_challenge_daily(self):
+        """3.9.0：今日练习进度 + 待复习知识点。"""
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        child_id = _safe_int((q.get("child_id") or ["0"])[0], 0)
+        subject = (q.get("subject") or ["数学"])[0]
+        child = self._child_of(me["account_id"], child_id)
+        if not child:
+            return self._json(403, {"error": "孩子档案无效"})
+        day = _local_day()
+        con = STORE._conn()
+        try:
+            rows = con.execute(
+                "SELECT is_correct, source, kp FROM daily_practice "
+                "WHERE child_id=? AND subject=? AND grade=? AND day=?",
+                (child_id, subject, child["grade"], day)).fetchall()
+            mrows = con.execute(
+                "SELECT kp, wrong_cnt, right_cnt, box, due_at FROM kp_mastery "
+                "WHERE child_id=? AND subject=? AND grade=? ORDER BY wrong_cnt DESC",
+                (child_id, subject, child["grade"])).fetchall()
+        finally:
+            con.close()
+        answered = sum(1 for r in rows if (r["is_correct"] if r["is_correct"] is not None else -1) >= 0)
+        correct = sum(1 for r in rows if r["is_correct"] == 1)
+        now = int(time.time())
+        due = []
+        for r in mrows:
+            if not r["kp"]:
+                continue
+            if (r["due_at"] or 0) <= now:
+                due.append({"kp": r["kp"], "wrong": r["wrong_cnt"] or 0,
+                            "right": r["right_cnt"] or 0,
+                            "box": r["box"] or 0})
+        return self._json(200, {"ok": True, "day": day, "subject": subject,
+                                "total": DAILY_TOTAL, "answered": answered,
+                                "correct": correct,
+                                "left": max(0, DAILY_TOTAL - answered),
+                                "due_kps": due[:5]})
+
     def api_challenge_answer(self):
         """2.9.69：单题即时判分。
 
@@ -3487,6 +3971,37 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             idx = qids.index(qid)
             right = key[idx]
             ok = isinstance(choice, int) and choice == right
+            # 3.9.0：即时回写每日练习与知识点掌握度（越早记越准）
+            qrow = c.execute("SELECT kp, ord FROM questions WHERE qid=?",
+                             (qid,)).fetchone()
+            kp = (qrow["kp"] or "") if qrow else ""
+            if ok:
+                c.execute("UPDATE daily_practice SET is_correct=1, answered_at=? "
+                          "WHERE child_id=? AND subject=? AND grade=? AND day=? "
+                          "AND qid=? AND is_correct=-1",
+                          (int(time.time()), sess["child_id"], sess["subject"],
+                           sess["grade"], _local_day(), qid))
+            else:
+                c.execute("UPDATE daily_practice SET is_correct=0, answered_at=? "
+                          "WHERE child_id=? AND subject=? AND grade=? AND day=? "
+                          "AND qid=? AND is_correct=-1",
+                          (int(time.time()), sess["child_id"], sess["subject"],
+                           sess["grade"], _local_day(), qid))
+        if kp:
+            _bump_mastery(sess["child_id"], sess["subject"], sess["grade"], kp, bool(ok))
+        # 3.9.2：加练池 —— 答错累计触发、答对扣减。
+        # 注意这里在事务外单独开连接（answer 端点不在 STORE.lock 里），
+        # 自己负责关闭，不复用外层 c，避免和正在进行的提交抢锁。
+        try:
+            con = STORE._conn()
+            try:
+                _practice_debt_bump(con, sess["child_id"], sess["subject"],
+                                    sess["grade"], ok, int(time.time()))
+                con.commit()
+            finally:
+                con.close()
+        except Exception as e:
+            print("[practice] answer bump failed: %s" % str(e)[:120], flush=True)
         # 答错才返回正确下标（用于教学反馈）；答对不返回，减少试探空间
         return self._json(200, {"ok": True, "correct": bool(ok),
                                 "right": right if not ok else -1})
@@ -3555,6 +4070,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                       qr["explanation"] or "")
                     except Exception:
                         pass
+                else:
+                    # 3.9.2：加练题的 qid 是 dbt-xxx，库里查不到。
+                    # 会话里没存题干，就用「加练题」占位文本 + 空解析，避免解释列表里出现空串。
+                    qmeta[qid] = ("加练题", "", [], 0, 0, "")
             # 每题耗时（客户端上报 elapsed 数组，可选）
             elapsed_list = b.get("elapsed")
             if not isinstance(elapsed_list, list):
@@ -3581,6 +4100,15 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                            text_at(ch if isinstance(ch, int) else -1),
                            correct_shuffled, text_at(correct_shuffled),
                            1 if is_correct else 0, el, now))
+            # 3.9.0：交卷时补写每日练习的对错（没走单题判分的题）
+            for i, qid in enumerate(qids):
+                ch = amap.get(qid)
+                is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                c.execute("UPDATE daily_practice SET is_correct=?, answered_at=? "
+                          "WHERE child_id=? AND subject=? AND grade=? AND day=? "
+                          "AND qid=? AND is_correct=-1",
+                          (1 if is_correct else 0, now, sess["child_id"],
+                           sess["subject"], sess["grade"], _local_day(), qid))
             # 增量更新榜单聚合（唯一写入口）
             # 2.9.69：accuracy 原来存"最近一轮"，导致一轮全错就把累计正确率清零，
             # 一轮全对又能冲高（可操纵）。改为累计 correct/answered 重新算。
@@ -3600,6 +4128,17 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       "updated=excluded.updated",
                       (sess["child_id"], sess["grade"], sess["subject"],
                        1 if passed else 0, acc_answered, acc_correct, acc_rate, now))
+            # 3.9.0：交卷后刷一次知识点掌握度（事务外，按最终对错）
+            _kp_after_submit = []
+            _debt_after_submit = []      # 3.9.2：加练池按最终对错结算
+            for i, qid in enumerate(qids):
+                meta = qmeta.get(qid)
+                if not meta:
+                    continue
+                ch = amap.get(qid)
+                is_ok = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                _kp_after_submit.append((meta[1], is_ok))
+                _debt_after_submit.append((meta[0], is_ok))
             # 学习进度：闯过则推进题序上限
             if passed:
                 c.execute("INSERT INTO learning_progress"
@@ -3622,12 +4161,49 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                           "best_total=?, updated=? WHERE practice_id=? AND child_id=?",
                           ("done" if passed else "doing", correct, total, now,
                            pid, sess["child_id"]))
+            # 3.9.2：加练池结算所需的题目元信息（qmeta/amap/key/qids）在事务内
+            # 已就绪；这里直接用，避免另开连接又要抢锁。
+            # 3.9.2：加练池 —— 交卷时按最终对错结算（答对扣减，答错累计触发）
+            # 只在普通闯关/练习关做；老师的 practice 关卡是孩子被指派的任务，不额外加债
+            if not pid:
+                # 先读旧值（不能先清零，否则上一局欠下的加练会丢）
+                _old = c.execute("SELECT owed FROM practice_debt WHERE child_id=? "
+                                 "AND subject=? AND grade=?",
+                                 (sess["child_id"], sess["subject"], sess["grade"])).fetchone()
+                owed_now = int(_old["owed"]) if _old else 0
+                wrong_run = 0
+                for i, qid in enumerate(qids):
+                    if not qmeta.get(qid):
+                        continue
+                    ch = amap.get(qid)
+                    ok_i = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                    if ok_i:
+                        owed_now = max(0, owed_now - 1)
+                    else:
+                        wrong_run += 1
+                        # 每累计 5 道错题，加 2 道加练
+                        if wrong_run % PRACTICE_WRONG_THRESHOLD == 0:
+                            owed_now += PRACTICE_OWED_PER
+                owed_now = min(owed_now, PRACTICE_MAX_PER_ROUND)
+                c.execute("INSERT INTO practice_debt(child_id,subject,grade,owed,wrong_cnt,updated) "
+                          "VALUES(?,?,?,?,?,?) ON CONFLICT(child_id,subject,grade) DO UPDATE SET "
+                          "owed=excluded.owed, updated=excluded.updated",
+                          (sess["child_id"], sess["subject"], sess["grade"],
+                           owed_now, wrong_run % PRACTICE_WRONG_THRESHOLD, now))
             lr = c.execute("SELECT levels FROM leaderboard_stats WHERE child_id=? "
                            "AND grade=? AND subject=?",
                            (sess["child_id"], sess["grade"], sess["subject"])).fetchone()
         # 2.9.69：星星评级 + 关卡号 + 逐题解析（原来 explanations 写死空数组）
         stars = stars_of(correct, total)
+        # 3.9.2：交卷回的 accuracy 是百分比整数（20~100），排行榜存的是百分之一
+        # （存库精度更高，展示端 /100）。两处别混，否则前端显示 2000%。
+        acc_pct = int(correct * 100 / total) if total else 0
         expl = []
+        # 3.9.0 修复：qids/amap/sess/lr 可能因事务中途失败而未定义，先兜底
+        qids = locals().get("qids") or []
+        amap = locals().get("amap") or {}
+        sess = locals().get("sess")
+        lr = locals().get("lr")
         try:
             for i, qid in enumerate(qids):
                 meta = qmeta.get(qid)
@@ -3638,13 +4214,36 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                  "chose": amap.get(qid)})
         except Exception:
             pass
-        return self._json(200, {"total": total, "correct": correct,
-                                "accuracy": accuracy, "passed": passed,
+        # 3.9.0：交卷后按最终对错刷新知识点掌握度（错的重现、对的拉长间隔）
+        try:
+            for kp_s, is_ok in locals().get('_kp_after_submit') or []:
+                _bump_mastery(sess["child_id"], sess["subject"], sess["grade"], kp_s, is_ok)
+        except Exception as e:
+            print("[mastery] bump failed: %s" % str(e)[:120], flush=True)
+        try:
+            for qid_s, is_ok in locals().get('_debt_after_submit') or []:
+                # 加练池已在交卷事务内一次性结算，这里不再重复扣减
+                pass
+        except Exception as e:
+            print("[practice] submit bump failed: %s" % str(e)[:120], flush=True)
+        # 3.9.2：把剩余加练数带回去，孩子端可显示「还有 N 道加练」
+        owed_now = 0
+        try:
+            _row = c.execute("SELECT owed FROM practice_debt WHERE child_id=? "
+                             "AND subject=? AND grade=?",
+                             (sess["child_id"], sess["subject"], sess["grade"])).fetchone()
+            owed_now = _row["owed"] if _row else 0
+        except Exception:
+            owed_now = 0
+        return self._json(200, {"ok": True,
+                                "total": total, "correct": correct,
+                                "accuracy": acc_pct, "passed": passed,
                                 "stars": stars,
                                 "level_no": (lr["levels"] + 1) if lr else 1,
                                 "explanation_list": expl,
                                 "explanations": expl,
-                                "levels": lr["levels"] if lr else 0})
+                                "levels": lr["levels"] if lr else 0,
+                                "practice_debt": owed_now})
 
     # ---------- 2.9.68：AI 直连（老师可选，配 API 地址+Key） ----------
     def _ai_config_load(self):
@@ -3998,6 +4597,35 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       "VALUES(?,?,?,?)", (code, title, now, now + 3600))
         return self._json(200, {"ok": True, "code": code, "title": title,
                                 "expires_in": 3600})
+
+    def api_teacher_mine(self):
+        """3.9.0：孩子当前绑定的老师（决定科目/年级由谁定）。
+
+        <p>产品规则：绑了老师 → 按老师安排走；没绑 → 孩子/家长自选。
+        """
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        child_id = _safe_int((q.get("child_id") or ["0"])[0], 0)
+        child = self._child_of(me["account_id"], child_id)
+        if not child:
+            return self._json(403, {"error": "孩子档案无效"})
+        con = STORE._conn()
+        try:
+            r = con.execute(
+                "SELECT code_title, created FROM teacher_student_bindings "
+                "WHERE child_id=? ORDER BY created DESC LIMIT 1",
+                (child_id,)).fetchone()
+        finally:
+            con.close()
+        if not r:
+            return self._json(200, {"ok": True, "bound": False,
+                                    "child_locked": False})
+        return self._json(200, {"ok": True, "bound": True,
+                                "teacher": r["code_title"] or "老师",
+                                "bound_at": r["created"],
+                                "child_locked": True})
 
     def api_teacher_bind(self):
         """家长在孩子端输入班级码，绑定孩子（账号 token）。"""

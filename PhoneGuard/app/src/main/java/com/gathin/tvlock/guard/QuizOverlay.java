@@ -380,6 +380,123 @@ public final class QuizOverlay {
      *
      * @param overrideNeed &gt; 0 时用它（游戏时长结算出的欠题数），否则用家长设的常规题量
      */
+    /** 3.9.4：时段锁定的浮层（不复用答题浮层，避免与答题状态互相污染）。 */
+    private static View lockView;
+
+    /**
+     * 3.9.4：时段控制 —— 超出允许时段时全屏挡住，只说明「什么时候能用」。
+     *
+     * <p>刻意不提供「答题解锁」：时段是硬规则（睡觉时间就是睡觉时间），
+     * 答几道题就放行会把规矩变成交易。
+     *
+     * @param nextAt 下一个允许时段的开始时刻（毫秒），0 表示今天没有了
+     * @return true = 已挡上
+     */
+    public static boolean showScheduleLock(Context ctx, long nextAt) {
+        final Context app = ctx.getApplicationContext();
+        if (lockView != null) {
+            return true;
+        }
+        try {
+            WindowManager w = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
+            if (w == null) {
+                lastError = "拿不到 WindowManager（系统异常）";
+                return false;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 23
+                    && !android.provider.Settings.canDrawOverlays(app)) {
+                lastError = "没有悬浮窗权限：设置 → 应用 → 答题锁 → 显示在其他应用上层";
+                return false;
+            }
+            LinearLayout box = new LinearLayout(app);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(android.view.Gravity.CENTER);
+            box.setBackgroundColor(Ui.BG);
+            box.setPadding(Ui.dp(app, 28), Ui.dp(app, 28), Ui.dp(app, 28), Ui.dp(app, 28));
+
+            TextView ic = new TextView(app);
+            ic.setText("🌙");
+            ic.setTextSize(72);
+            ic.setGravity(android.view.Gravity.CENTER);
+            box.addView(ic);
+
+            TextView title = new TextView(app);
+            title.setText("现在是休息时间");
+            title.setTextSize(26);
+            title.setTextColor(Ui.INK);
+            title.setGravity(android.view.Gravity.CENTER);
+            title.setPadding(0, Ui.dp(app, 14), 0, Ui.dp(app, 8));
+            box.addView(title);
+
+            TextView sub = new TextView(app);
+            String when;
+            if (nextAt <= 0L) {
+                when = "今天不可以用了，早点休息";
+            } else {
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                cal.setTimeInMillis(nextAt);
+                when = String.format(java.util.Locale.CHINA, "%d:%02d 之后可以用",
+                        cal.get(java.util.Calendar.HOUR_OF_DAY),
+                        cal.get(java.util.Calendar.MINUTE));
+            }
+            sub.setText(when);
+            sub.setTextSize(17);
+            sub.setTextColor(Ui.SUB);
+            sub.setGravity(android.view.Gravity.CENTER);
+            box.addView(sub);
+
+            TextView tip = new TextView(app);
+            tip.setText("这个时间由家长设置，先去做点别的事吧。");
+            tip.setTextSize(14);
+            tip.setTextColor(Ui.SUB);
+            tip.setGravity(android.view.Gravity.CENTER);
+            tip.setPadding(0, Ui.dp(app, 18), 0, 0);
+            box.addView(tip);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    android.os.Build.VERSION.SDK_INT >= 26
+                            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    android.graphics.PixelFormat.OPAQUE);
+            lp.gravity = android.view.Gravity.CENTER;
+            try {
+                lp.screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            } catch (Throwable ignored) {
+            }
+            w.addView(box, lp);
+            lockView = box;
+            lastError = "";
+            return true;
+        } catch (Throwable t) {
+            String n = t.getClass().getSimpleName();
+            lastError = n.contains("BadToken")
+                    ? "悬浮窗权限被系统回收（设置 → 显示在其他应用上层，重新打开）"
+                    : ("时段锁定页创建失败：" + n);
+            lockView = null;
+            return false;
+        }
+    }
+
+    /** 3.9.4：时段恢复后撤掉锁定浮层。 */
+    public static void hideScheduleLock() {
+        if (lockView == null) {
+            return;
+        }
+        try {
+            WindowManager w = wm;
+            if (w != null) {
+                w.removeViewImmediate(lockView);
+            }
+        } catch (Throwable ignored) {
+        }
+        lockView = null;
+    }
+
     public static boolean show(Context ctx, int overrideNeed) {
         if (root != null) {
             // 2.9.61：**早退也必须复位进度**。
@@ -661,12 +778,16 @@ public final class QuizOverlay {
         bypass.setTextColor(Ui.PRIMARY_DK);
         bypass.setGravity(Gravity.CENTER);
         bypass.setPadding(0, Ui.dp(app, 12), 0, Ui.dp(app, 4));
+        // 2.9.69：防误触保留，但**不再静默**。
+        // 原来显示不足 2 秒时点击什么都不做，家长只会以为按钮坏了。
+        // 现在给出明确提示，说明按钮可用、需要等一下。
         bypass.setOnClickListener(v -> {
-            // 2.9.43：**防误触**。真机调用栈证实家长免答题被误触发
-            // （QuizOverlay.lambda$buildLandscapeUi$3），答题页刚显示就消失。
-            // 显示后 2 秒内的点击一律忽略 —— 刚弹出时的触摸/穿透不算家长操作。
-            if (System.currentTimeMillis() - shownAtMs < 2000L) {
+            long elapsed = System.currentTimeMillis() - shownAtMs;
+            if (elapsed < 2000L) {
                 logDiag("家长免答题：显示不足 2 秒，忽略误触");
+                Toast.makeText(app,
+                        "按钮已就绪，请稍等 " + ((2000L - elapsed + 999L) / 1000L) + " 秒后再点",
+                        Toast.LENGTH_SHORT).show();
                 return;
             }
             PinGate.verify(app, () -> {
@@ -675,7 +796,10 @@ public final class QuizOverlay {
                 hide();
                 GuardState.backToPreviousApp(app);
                 Toast.makeText(app, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
-            }, () -> { });
+            }, () -> {
+                // 家长输错口令时也要有反馈，否则同样像"没反应"
+                Toast.makeText(app, "口令不对，请重试", Toast.LENGTH_SHORT).show();
+            });
         });
         right.addView(bypass, matchWrap());
         box.addView(right);
@@ -1016,6 +1140,8 @@ public final class QuizOverlay {
         }
         finishing = true;
         GuardState.addHistory(app, correct, need);
+        // 3.9.2：挣时长模式下按星级往余额里加时间（与答题页同口径）
+        GuardState.noteStarsEarned(app, starsForRound(app, correct, need));
         GuardState.completeRound(app);
         GuardState.resumeMediaIfPaused(app);      // 2.9.8：答完后恢复播放
         Toast.makeText(app, "答对啦，可以继续使用", Toast.LENGTH_SHORT).show();
@@ -1023,6 +1149,20 @@ public final class QuizOverlay {
         // 2.9.5：双层保障下，overlay 这层答完要把下面那层 Activity 也收掉，
         // 否则孩子看到两个答题界面叠着。
         QuizActivity.dismissIfOpen();
+    }
+
+    /** 3.9.2：挣时长按星级给时间，与 QuizActivity.earnedStars 同口径。 */
+    private static int starsForRound(android.content.Context ctx, int ok, int total) {
+        if (total <= 0 || ok <= 0) {
+            return 0;
+        }
+        if (ok >= total) {
+            return 3;
+        }
+        if (ok * 2 >= total) {
+            return 2;
+        }
+        return 1;
     }
 
     public static void hide() {

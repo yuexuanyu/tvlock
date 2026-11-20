@@ -76,6 +76,14 @@ public class ChallengeMapActivity extends Activity {
         loadMap();
     }
 
+    // 2.9.70：从闯关页回到地图时自动刷新。
+    // 原来只在 onCreate 拉一次，闯关后星星/解锁状态不更新，孩子会以为白做了。
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadMap();
+    }
+
     private void loadMap() {
         if (!ConfigSync.loggedIn(this)) {
             Toast.makeText(this, "请家长先登录账号", Toast.LENGTH_LONG).show();
@@ -160,14 +168,18 @@ public class ChallengeMapActivity extends Activity {
                 return;
             }
             for (int i = 0; i < chapters.length(); i++) {
+            final int chapterIdx = i + 1;
                 JSONObject ch = chapters.optJSONObject(i);
                 if (ch == null) {
                     continue;
                 }
+                // 2.9.69：章节皮肤 —— 每个章节自己的主题色，让地图像"解锁新区域"
                 TextView name = new TextView(this);
-                name.setText("📚 " + ch.optString("name", "章节"));
+                name.setText("📚 " + ch.optString("name", "章节")
+                        + (chapterHasProgress(ch) ? "  ✨" : ""));
                 name.setTextSize(17);
-                name.setTextColor(KidsUi.INK);
+                name.setTextColor(ChapterTheme.colorOfChapterNo(
+                        chapterIdx * 5 + 1));
                 name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 name.setPadding(0, KidsUi.dp(this, 12), 0, KidsUi.dp(this, 6));
                 root.addView(name);
@@ -215,8 +227,9 @@ public class ChallengeMapActivity extends Activity {
             bg = KidsUi.CTA_TOP;
             txtColor = 0xFFFFFFFF;
         } else if (current) {
-            bg = KidsUi.STAR;
-            txtColor = KidsUi.INK;
+            // 2.9.69：当前关用章节主题色，配合"解锁"的感觉
+            bg = ChapterTheme.colorOfChapterNo(((no - 1) / 5) * 5 + 1);
+            txtColor = 0xFFFFFFFF;
         } else {
             bg = KidsUi.OK_BG;
             txtColor = KidsUi.OK_TXT;
@@ -251,6 +264,21 @@ public class ChallengeMapActivity extends Activity {
             });
         }
         return col;
+    }
+
+    /** 该章节是否有已通关关卡（用于显示 ✨）。 */
+    private boolean chapterHasProgress(JSONObject ch) {
+        JSONArray lvs = ch == null ? null : ch.optJSONArray("levels");
+        if (lvs == null) {
+            return false;
+        }
+        for (int i = 0; i < lvs.length(); i++) {
+            JSONObject lv = lvs.optJSONObject(i);
+            if (lv != null && lv.optInt("stars", 0) > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String repeatStar(int n) {

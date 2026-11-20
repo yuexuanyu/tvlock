@@ -66,6 +66,10 @@ public class MainActivity extends Activity {
     private TextView logView;
     private final StringBuilder log = new StringBuilder();
 
+    // 2.9.69 老师看板：把状态视图提升为字段，供 renderSummary 使用
+    private TextView boardStat;
+    private LinearLayout boardList;
+
     // ── 2.2.6 新增的界面状态 ──
     private ScrollView logScroll;          // 日志自身的滚动容器（不再滚动整页）
     private LinearLayout logBody;          // 日志正文容器，折叠时 GONE
@@ -192,6 +196,7 @@ public class MainActivity extends Activity {
         buildPublishCard(root);     // ③ 发布（核心，影响面最大）
         buildSettingsCard(root);    // 连接设置（填一次就不管 → 折叠 + 沉底）
         buildLogCard(root);         // 运行日志（按需看 → 折叠，出错自动展开）
+        buildTeacherBoard(root);
         buildFooter(root);
 
         setContentView(scroll);
@@ -516,6 +521,115 @@ public class MainActivity extends Activity {
     }
 
     /** 页脚：版本号 + 检查更新（低频，文字按钮，不抢视觉）。 */
+    // ────────────────────────── 2.9.69 老师看板 ──────────────────────────
+
+    /**
+     * 老师看板：让老师/运维在手机上直接看班级与答题汇总。
+     * 数据来自服务端 teacher/* 接口，与电视端后台页同源。
+     */
+    private void buildTeacherBoard(LinearLayout root) {
+        LinearLayout card = ConsoleUi.card(this);
+        card.addView(ConsoleUi.cardTitle(this, "老师看板（班级与答题汇总）"));
+        card.addView(ConsoleUi.note(this, "点「加载」看当前班级每个孩子闯关数与正确率", 2));
+
+        boardStat = ConsoleUi.note(this, "尚未加载", 0);
+        card.addView(boardStat);
+
+        boardList = new LinearLayout(this);
+        boardList.setOrientation(LinearLayout.VERTICAL);
+        card.addView(boardList);
+
+        Button load = ConsoleUi.primary(this, "加载班级数据", v ->
+                loadTeacherBoard());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ConsoleUi.dp(this, 46));
+        lp.topMargin = ConsoleUi.dp(this, 8);
+        card.addView(load, lp);
+
+        root.addView(card);
+    }
+
+    private void loadTeacherBoard() {
+        if (boardStat == null) {
+            return;
+        }
+        if (!requireToken()) {
+            boardStat.setText("请先填写服务器地址与管理口令");
+            return;
+        }
+        boardStat.setText("加载中…");
+        boardList.removeAllViews();
+        runGuarded("teacher/summary", () -> {
+            try {
+                final String body = request("/api/v1/teacher/summary",
+                        "GET", null, null, 15000);
+                runOnUiThread(() -> renderSummary(body));
+            } catch (Throwable t) {
+                final String msg = t.getClass().getSimpleName()
+                        + (t.getMessage() == null ? "" : ": " + t.getMessage());
+                runOnUiThread(() -> boardStat.setText("加载失败（" + msg + "）"));
+            }
+        });
+    }
+
+    /** 渲染老师看板返回的数据。 */
+    private void renderSummary(final String body) {
+        runOnUiThread(() -> {
+            try {
+                JSONObject o = new JSONObject(body);
+                JSONArray students = o.optJSONArray("students");
+                if (students == null) {
+                    boardStat.setText("暂无班级数据（先生成班级码）");
+                    return;
+                }
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("共 ").append(students.length()).append(" 个孩子\n");
+                    double sumAcc = 0;
+                    int sumLv = 0;
+                    for (int i = 0; i < students.length(); i++) {
+                        JSONObject st = students.optJSONObject(i);
+                        if (st == null) {
+                            continue;
+                        }
+                        int lv = st.optInt("levels", 0);
+                        int acc = st.optInt("accuracy", 0);
+                        sumLv += lv;
+                        sumAcc += acc;
+                        String name = st.optString("nickname", "—");
+                        String subject = st.optString("subject", "");
+                        String line = (i + 1) + ". " + name + "（" + subject + "）"
+                                + "  闯关 " + lv + " 关  正确率 "
+                                + (acc / 100.0) + "%";
+                        row(boardList, line, i < students.length() - 1);
+                        sb.append(line).append("\n");
+                    }
+                    if (students.length() > 0) {
+                        sb.append("\n平均闯关 ")
+                                .append(String.format(Locale.US, "%.1f", sumLv / (double) students.length()))
+                                .append(" 关");
+                    }
+                    boardStat.setText(sb.toString());
+                } catch (Exception e) {
+                    boardStat.setText("解析失败：" + e.getClass().getSimpleName());
+                }
+            });
+    }
+
+    private void row(LinearLayout parent, String text, boolean last) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(ConsoleUi.T_CAP);
+        t.setTextColor(ConsoleUi.INK);
+        t.setPadding(ConsoleUi.dp(this, 6), ConsoleUi.dp(this, 8),
+                ConsoleUi.dp(this, 6), last ? ConsoleUi.dp(this, 10) : ConsoleUi.dp(this, 8));
+        if (!last) {
+            t.setBackground(ConsoleUi.roundStroke(this, ConsoleUi.CARD,
+                    ConsoleUi.LINE, 1, 8));
+        }
+        parent.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
     private void buildFooter(LinearLayout root) {
         LinearLayout row = ConsoleUi.row(this, ConsoleUi.S2);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);

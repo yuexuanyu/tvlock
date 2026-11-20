@@ -61,8 +61,8 @@ public class ParentSettingsActivity extends Activity {
     private static final String STOCK_HOME = "com.mitv.tvhome";
 
     // ---- g35 P1-6R：规则页「恢复默认阈值」 ----
-    /** 出厂默认值，与 GateState 的字段默认值 / deploy.sh 写回的值保持同一套数字。 */
-    private static final int DEFAULT_WATCH_MINUTES = 10;
+    /** 出厂默认值，与 GateState 的字段默认值 / deploy.sh 写回的值保持同一套数字（现场正式默认 45/10）。 */
+    private static final int DEFAULT_WATCH_MINUTES = 45;
     private static final int DEFAULT_QUESTIONS_PER_ROUND = 5;
     /** 待确认态的有效窗口：5 秒内再点一次才执行。 */
     private static final long RESET_CONFIRM_MS = 5_000L;
@@ -78,6 +78,18 @@ public class ParentSettingsActivity extends Activity {
     /** 已输入位的 ● 回显（密码框观感，不透露任何规则）。 */
     private TextView pinEcho;
     private final List<TextView> pinViews = new ArrayList<>();
+    /**
+     * 2.5.4：「确认」键。口令<b>只有</b>按下它才会被判定/提交。
+     *
+     * <p>为什么单独一个字段：{@link #requestFocusWithRetry} 三级都失败时要有个能退的控件，
+     * 旧版传 null，焦点就落在屏幕第一个可聚焦控件 = 「1」号格（又一次误触的入口）。
+     */
+    private TextView pinConfirm;
+    /**
+     * 2.5.4：即时提示行（红字）。输入/删除/确认的反馈只 setText 这一行，
+     * <b>不整屏重画</b>——重画会把家长刚挪好的焦点抢回「1」号格。
+     */
+    private TextView pinErrorLine;
     /** 诊断区全文，供"写入日志"按钮用。 */
     private String diagText = "";
 
@@ -283,6 +295,8 @@ public class ParentSettingsActivity extends Activity {
         pinBuf.setLength(0);
         pinEcho = null;
         pinViews.clear();
+        pinConfirm = null;
+        pinErrorLine = null;
         lockLine = null; // 旧的那一行跟着 removeAllViews 一起没了，引用必须同步清掉
         root.removeAllViews();
         head("家长设置　请输入口令");
@@ -308,19 +322,24 @@ public class ParentSettingsActivity extends Activity {
         pinEcho.setGravity(Gravity.CENTER);
         pinEcho.setMinHeight(dp(44));
         root.addView(pinEcho);
-        // g34：输错必须有声音。旧版这里什么都不显示，家长以为电视没反应。
-        if (pinError != null && !pinError.isEmpty()) {
-            noteColored(pinError, WARN);
-        }
+        // g34：输错必须有反馈。2.5.4 起这一行是**常驻**控件（pinErrorLine），
+        // 输入/删除/确认只 setText 它，不整屏重画——整屏重画会把焦点抢回「1」号格。
+        pinErrorLine = new TextView(this);
+        pinErrorLine.setTextColor(WARN);
+        pinErrorLine.setTextSize(20);
+        pinErrorLine.setGravity(Gravity.CENTER);
+        pinErrorLine.setMinHeight(dp(28));
+        pinErrorLine.setText(pinError == null ? "" : pinError);
+        root.addView(pinErrorLine);
         // 2.1.2：屏上一律不给任何口令线索。用户原话：「第一是有了提示」「输错密码还会提示
         //   密码说明 这个不能看到 家长自己知道就行」。以前这里会印「现在 11 点（取个位）」
         //   和「尚未设置固定口令，当前使用日期口令」，等于把算法递到孩子面前。
         //   规则只写在装机交付说明里给家长，不进电视屏。
         //
-        // 但**操作方式必须讲清楚**：只认 1 位数字、点下即提交、只有 1 次机会。
-        // 否则家长以为要「录入」一串密码，连点几个数字 —— 第一次点错就被锁死，
-        // 之后怎么输都进不去（用户实测「我录入后也进不去」的真正原因）。
-        noteColored("按数字键输入口令，输满即自动确认（没有确定键）；只有 1 次机会。", WARN);
+        // 但**操作方式必须讲清楚**：方向键只挪焦点，数字键只累积，按「确认」才提交。
+        // 2.5.4 之前这里写的是「输满即自动确认（没有确定键）」——方向键误触落在哪一格
+        // 就等于替家长提交了那一位，PIN_FAIL_CAP=1 一错就锁 watchMinutes 分钟（真机 146 分钟）。
+        noteColored("先用方向键选中数字，按「确认」提交；移动焦点不会提交。只有 1 次机会。", WARN);
         note("输错会锁定 " + gate.pinLockMinutes() + " 分钟，期间不能再试。");
         // 2.4.0：口令改为「时间动态口令」，两端都不再保存固定口令，
         // 所以不再有「在手机端重置」这条路 —— 写清真实兜底，别给家长假希望。
@@ -330,6 +349,8 @@ public class ParentSettingsActivity extends Activity {
         // 遥控器上就是四次多按的风险。1-9 按 3×3 排，0 单独占第四行中间
         // （日期口令可能是 0，不能为了凑九格把它丢掉）。
         String[][] rows = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}};
+        // 2.5.4：九个数字格先按顺序收集，最后统一连显式焦点邻居表（见 pinSlot(i) 与 PinPad.grid()）。
+        TextView[] digits = new TextView[10];
         for (String[] row : rows) {
             LinearLayout line = row();
             for (String k : row) {
@@ -341,9 +362,11 @@ public class ParentSettingsActivity extends Activity {
                 t.setLayoutParams(kp);
                 t.setGravity(Gravity.CENTER);
                 final int digit = Integer.parseInt(k);
-                t.setOnClickListener(v -> appendPin(digit));
+                // 2.5.4 修「误触即锁」：数字格按下只**追加一位**，不再直接校验提交。
+                t.setOnClickListener(v -> typePin(digit));
                 line.addView(t);
                 pinViews.add(t);
+                digits[PinPad.indexOf(k)] = t;
             }
             root.addView(line);
         }
@@ -358,9 +381,10 @@ public class ParentSettingsActivity extends Activity {
                 zp.rightMargin = dp(5);
                 zero.setLayoutParams(zp);
                 zero.setGravity(Gravity.CENTER);
-                zero.setOnClickListener(v -> appendPin(0));
+                zero.setOnClickListener(v -> typePin(0));
                 zeroLine.addView(zero);
                 pinViews.add(zero);
+                digits[PinPad.indexOf("0")] = zero;
             } else {
                 View gap = new View(this);
                 LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
@@ -373,6 +397,55 @@ public class ParentSettingsActivity extends Activity {
             }
         }
         root.addView(zeroLine);
+        // 2.5.4：确认 / 删除行。这是「误触即锁」的修复核心——把「提交」从数字格上摘下来，
+        // 单独做成一个必须真的选中并按下 CENTER 才会执行的控件。
+        // 以前屏上写着「输满即自动确认（没有确定键）」，方向键误触落在哪一格就等于替家长
+        // 提交了那一位，PIN_FAIL_CAP=1 一错就锁 watchMinutes 分钟。现在数字只累积，确认才判定。
+        TextView del = btn("删除");
+        TextView ok = btn("确认");
+        ok.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout actions = row();
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dlp.leftMargin = dp(5);
+        dlp.rightMargin = dp(5);
+        del.setLayoutParams(dlp);
+        del.setGravity(Gravity.CENTER);
+        del.setOnClickListener(v -> backspacePin());
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        olp.leftMargin = dp(5);
+        olp.rightMargin = dp(5);
+        ok.setLayoutParams(olp);
+        ok.setGravity(Gravity.CENTER);
+        ok.setOnClickListener(v -> submitPin());
+        // 两个控件等分整行，中间夹一个不可聚焦的空位，遥控器左右移动才不别扭
+        actions.addView(del);
+        View actionGap = new View(this);
+        actionGap.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionGap.setFocusable(false);
+        actions.addView(actionGap);
+        actions.addView(ok);
+        root.addView(actions);
+        pinConfirm = ok;
+        // 2.5.4：显式焦点邻居表（旧版一个都没设，方向键靠平台几何搜索猜邻居）。
+        // 有了它，「方向键 = 只挪焦点」是确定行为：DPAD 走焦点系统，不会触发任何 onClick。
+        PinPad.Neighbors nb = PinPad.grid();
+        for (int i = 0; i < 10; i++) {
+            TextView t = digits[i];
+            if (t == null) {
+                continue;
+            }
+            if (nb.left(i) >= 0) t.setNextFocusLeftId(digits[nb.left(i)].getId());
+            if (nb.right(i) >= 0) t.setNextFocusRightId(digits[nb.right(i)].getId());
+            if (nb.up(i) >= 0) t.setNextFocusUpId(digits[nb.up(i)].getId());
+            if (nb.down(i) >= 0) t.setNextFocusDownId(digits[nb.down(i)].getId());
+        }
+        // 0 往下进确认行；确认/删除往上回 0
+        digits[9].setNextFocusDownId(del.getId());
+        del.setNextFocusUpId(digits[9].getId());
+        ok.setNextFocusUpId(digits[9].getId());
         // g34：锁定行自己持引用（lockLine），节拍器只 setText 这一行，不整屏重画。
         if (gate.pinLocked()) {
             lockLine = new TextView(this);
@@ -393,7 +466,7 @@ public class ParentSettingsActivity extends Activity {
         root.setFocusable(false);
         // g35：单次 post 只是「赌布局已完成」。改成 0/120/400ms 三级梯子：首选「1」号格（九宫格左上），
         // 失败退 focusFirst()，三级都失败才落 PS focus giveup（见 requestFocusWithRetry）。
-        requestFocusWithRetry("pin", () -> pinViews.isEmpty() ? null : pinViews.get(0), null);
+        requestFocusWithRetry("pin", () -> pinViews.isEmpty() ? null : pinViews.get(0), pinConfirm);
         // g34：这一段只负责「起 / 停」每秒节拍，不再靠 renderPin() 来刷数字。
         // 锁定期进来时若已有一条链在跑（pinTickOn == true），就不再挂第二条。
         if (gate.pinLocked()) {
@@ -427,34 +500,89 @@ public class ParentSettingsActivity extends Activity {
     }
 
     /**
-     * 2.4.0：按一位数字。
+     * 2.5.4：<b>只追加一位，绝不提交</b>。
      *
-     * <p>交互从「按一位立即判定」升级为「按位累积、按前缀判定」——因为新口令
-     * （时+分之和倒过来）可能是 1 位（如 00:09 → 9）也可能是 2 位（如 07:42 → 94）：
-     * <ul>
-     *   <li>输入串已经完整命中某个候选 → 通过；</li>
-     *   <li>仍能作为某候选的前缀 → 继续等下一位（屏上 ● 回显位数）；</li>
-     *   <li>不再可能是任何候选的前缀 → 立刻判错并锁定（PIN_FAIL_CAP=1）。</li>
-     * </ul>
-     * 这样既不会因为「第一位恰好对」就放行，也不会给「多试几位」的机会。
+     * <p>这是「误触即锁」的修复口径。旧版 {@code appendPin()} 每按一位就直接拿去
+     * {@code pinExact/pinPrefix} 判定，判错就 {@code notePinFail()}；而数字格是可聚焦的
+     * clickable、又没有显式焦点邻居表，遥控器 CENTER 落在哪个格子上就等于替家长提交了那一位。
+     * {@code PIN_FAIL_CAP=1} 之下，一次误触就锁 {@code watchMinutes} 分钟（真机复现 146 分钟）。
+     *
+     * <p>现在这里<b>不碰</b> {@code gate}：锁没锁、对不对都留给 {@link #submitPin()}。
+     * 锁定期间也不重画整屏（重画会把家长刚挪好的焦点抢回「1」号格）。
      */
-    private void appendPin(int digit) {
+    private void typePin(int digit) {
         if (gate.pinLocked()) {
-            // g34：锁定期间按数字也必须"响一声"。旧版这里直接 return，家长按十次
-            // 屏幕上一点动静都没有，和"电视坏了"完全无法区分——那才是真正的投诉来源。
+            // g34：锁定期间按键也要"响一声"，否则和"电视坏了"分不出来；
+            // 但只改这一行文案，不整屏重画（见上面焦点被抢的说明）。
             pinError = "已锁定，请等下面倒计时结束再试（只有 1 次机会）";
-            renderPin();
+            refreshPinErrorLine("已锁定，请等下面倒计时结束再试（只有 1 次机会）");
             return;
         }
         pinPick = digit;
+        // 2 位封顶：口令最长就是「时+分之和倒过来」两位，再多按一位说明家长按多了，
+        // 旧版的「超了就从空开始」会悄悄吞掉正确的第一位；这里改成「满了就不再收」。
         if (pinBuf.length() >= 2) {
-            pinBuf.setLength(0);
+            pinError = "最多 2 位，按「删除」改；要提交请按「确认」";
+            refreshPinErrorLine(pinError);
+            return;
         }
         pinBuf.append((char) ('0' + digit));
-        String typed = pinBuf.toString();
+        pinError = "";
         if (pinEcho != null) {
             pinEcho.setText(dots(pinBuf.length()));
         }
+        refreshPinErrorLine("");
+    }
+
+    /** 2.5.4：删掉最后一位（删光了就是「清空」）。同样不提交。 */
+    private void backspacePin() {
+        if (pinBuf.length() > 0) {
+            pinBuf.setLength(pinBuf.length() - 1);
+        }
+        pinError = "";
+        if (pinEcho != null) {
+            pinEcho.setText(dots(pinBuf.length()));
+        }
+        refreshPinErrorLine("");
+    }
+
+    /**
+     * 2.5.4：轻量刷新提示行，<b>不整屏重画</b>。
+     *
+     * <p>为什么不能直接 {@code renderPin()}：重画会 {@code removeAllViews()} 重建十个新控件，
+     * 焦点靠 {@link #requestFocusWithRetry} 的梯子重新抢，失败时 {@link #focusFirst()} 会把焦点
+     * 甩到屏幕第一个可聚焦控件——正是「1」号格。家长刚用方向键挪到「确认」，一句提示就把他
+     * 送回「1」，下一次 CENTER 就是又一次误触。
+     */
+    private void refreshPinErrorLine(String text) {
+        if (pinErrorLine != null) {
+            pinErrorLine.setText(text == null ? "" : text);
+        }
+    }
+
+    /**
+     * 2.5.4：<b>唯一</b>的口令判定入口 —— 只有「确认」键会走到这里。
+     *
+     * <p>旧版 {@code appendPin()} 的判定逻辑原样搬过来（口径不变）：
+     * <ul>
+     *   <li>输入串完整命中某个候选 → 通过；</li>
+     *   <li>仍能作为某候选的前缀 → 提示「还要一位」，继续等下一位；</li>
+     *   <li>不再可能是任何候选的前缀 → 判错并 {@code notePinFail()}（PIN_FAIL_CAP=1 → 锁定）。</li>
+     * </ul>
+     * 差别只在「什么时候执行」：现在是家长主动按确认，而不是每按一位就赌一次。
+     */
+    private void submitPin() {
+        if (gate.pinLocked()) {
+            pinError = "已锁定，请等下面倒计时结束再试（只有 1 次机会）";
+            refreshPinErrorLine(pinError);
+            return;
+        }
+        if (pinBuf.length() == 0) {
+            pinError = "请先按数字键输入口令，再按「确认」";
+            refreshPinErrorLine(pinError);
+            return;
+        }
+        String typed = pinBuf.toString();
         boolean exact;
         boolean prefix;
         try {
@@ -462,7 +590,7 @@ public class ParentSettingsActivity extends Activity {
             prefix = gate.pinPrefix(typed);
         } catch (RuntimeException e) {
             AppCrash.record(this, "口令校验", e);
-            noteColored("口令校验出错：" + e.getClass().getSimpleName(), WARN);
+            refreshPinErrorLine("口令校验出错：" + e.getClass().getSimpleName());
             return;
         }
         if (exact) {
@@ -474,6 +602,7 @@ public class ParentSettingsActivity extends Activity {
             ui.removeCallbacksAndMessages(null);
             pinTickOn = false;
             lockLine = null;
+            pinErrorLine = null;
             try {
                 renderDash();
             } catch (Throwable t) {
@@ -483,12 +612,16 @@ public class ParentSettingsActivity extends Activity {
             return;
         }
         if (prefix) {
-            // 还要第 2 位：清红字，保留 ● 回显，停在这一屏
-            pinError = "";
+            // 还要第 2 位：清红字，保留 ● 回显，停在这一屏（不重画，焦点不动）
+            pinError = "还要再输入一位，然后按「确认」";
+            refreshPinErrorLine(pinError);
             return;
         }
         gate.notePinFail();
         pinBuf.setLength(0);
+        if (pinEcho != null) {
+            pinEcho.setText(dots(0));
+        }
         // 2.1.2：PIN_FAIL_CAP=1，第一次错就会锁定，且锁定时长是 watchMinutes 分钟
         if (gate.pinLocked()) {
             pinError = "口令不对，已锁定 " + gate.pinLockMinutes() + " 分钟（只有 1 次机会）";
@@ -1533,7 +1666,7 @@ public class ParentSettingsActivity extends Activity {
                 + " overlay_after=" + overlayAfter
                 + " today_minutes=" + gate.todayMinutes());
         try {
-            // 就地重画：家长必须当场看见「今天已看 0 分钟」和两个旋钮变成 10 / 5，
+            // 就地重画：家长必须当场看见「今天已看 0 分钟」和两个旋钮变成 45 / 5，
             // 不能让他退出去再进来才发现没变。重画会把 resetArmUntilMs 清 0，二次确认态一并复原。
             renderRules();
         } catch (Throwable t) {
@@ -2095,14 +2228,57 @@ public class ParentSettingsActivity extends Activity {
                 }
                 return true;
             }
-            // 遥控器数字键直接输入，不用方向键挪格子（老人机遥控器方向键很费劲）
-            if (!unlocked && event.getKeyCode() >= KeyEvent.KEYCODE_0
-                    && event.getKeyCode() <= KeyEvent.KEYCODE_9) {
-                appendPin(event.getKeyCode() - KeyEvent.KEYCODE_0);
-                return true;
+            // 遥控器数字键直接输入，不用方向键挪格子（老人机遥控器方向键很费劲）。
+            // 2.5.4：数字键只**追加一位**，不再像旧版那样直接 appendPin()→判定→可能锁定。
+            // 提交一律走「确认」键（或确认格上的 CENTER），这样误按数字键不会一按即锁。
+            if (!unlocked) {
+                int d = PinPad.digitOf(event.getKeyCode(),
+                        KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0);
+                if (d >= 0) {
+                    typePin(d);
+                    return true;
+                }
+                // 数字键盘的 ENTER 也当作「确认」——有些遥控器/键盘只有它。
+                if (event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    submitPin();
+                    return true;
+                }
+                if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                    backspacePin();
+                    return true;
+                }
+            }
+        } else if (event.getAction() == KeyEvent.ACTION_DOWN && !unlocked) {
+            // 2.5.4「误触即锁」的最后一道闸：CENTER/ENTER 只有在焦点**真的停在「确认」键上**时
+            // 才交回给系统（由它的 OnClickListener 执行 submitPin）。焦点落在数字格时直接吞掉、
+            // 退化成「追加这一位」——数字格上的 CENTER 是「选中这个数字」，绝不是「提交口令」。
+            //
+            // 为什么 ACTION_DOWN 也要拦：旧版数字格是 clickable 的普通 View，
+            // 系统在 KEY_UP 时 performClick()，但只要按住不放/连点、或上游有 View 自己消费了
+            // DOWN，UP 就可能不再经过我们的判定。DOWN 先拦一道，UP 时焦点仍在确认键才会放行。
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                // DOWN 只「拦」不「交」：焦点不在确认键上就吞掉，绝不在按下瞬间提交。
+                // 按下判提交会踩遥控器长按/自动重复（系统会连发 ACTION_DOWN），
+                // 在 PIN_FAIL_CAP=1 下连发一次就多记一次错。
+                if (!isConfirmFocused()) {
+                    return true;   // 吞掉：不提交、不记账、不锁
+                }
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * 2.5.4：焦点是不是停在「确认」键上。
+     *
+     * <p>这是 {@link #dispatchKeyEvent} 判断「这一下 CENTER 算不算提交」的唯一依据。
+     * 用 {@code pinConfirm.isFocused()} 而不是自己记账：焦点可能被系统、页面重画、
+     * 无障碍服务改掉，只有 View 自己最清楚。
+     */
+    private boolean isConfirmFocused() {
+        return pinConfirm != null && pinConfirm.isFocused();
     }
 
     // ---- g35：练习题科目选择 ----

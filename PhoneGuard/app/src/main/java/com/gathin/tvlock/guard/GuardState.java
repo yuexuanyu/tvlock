@@ -28,6 +28,19 @@ public final class GuardState {
     private static final String K_ENABLED = "enabled";
     private static final String K_MINUTES = "watch_minutes";
     private static final String K_QUESTIONS = "questions_per_round";
+    /** 3.9.2：挣时长模式开关。true = 答对赚时长（StudyOnTV 模式）。 */
+    private static final String K_EARN_MODE = "earn_mode";
+    /** 3.9.2：挣到的时间余额（毫秒）。只在 earn_mode 下有意义。 */
+    private static final String K_BALANCE_MS = "balance_ms";
+    /** 3.9.2：今日「挣时长」模式下今日实际消耗（分钟，统计用）。 */
+    private static final String K_EARN_TODAY_MS = "earn_today_ms";
+    /** 3.9.2：每日赚时长上限（分钟），0 = 不设上限。 */
+    private static final String K_EARN_CAP_MIN = "earn_cap_min";
+    private static final String K_EARN_USED_MS = "earn_used_ms";
+    /** 3.9.6：答错立即重练（同组内重来同一题，选项重排）。默认开。 */
+    private static final String K_RETRY_ON_WRONG = "retry_on_wrong";
+    /** 3.9.7：锁定时禁止改系统设置（防孩子关权限/卸载）。默认开。 */
+    private static final String K_BLOCK_SETTINGS = "block_settings_when_locked";
     private static final String K_REST_EVERY = "rest_every_minutes";
     private static final String K_REST_MINUTES = "rest_minutes";
     private static final String K_USED_MS = "used_ms";
@@ -83,9 +96,9 @@ public final class GuardState {
         prefs(ctx).edit().putBoolean(K_ENABLED, on).apply();
     }
 
-    // ── 规则（默认值与电视端一致）────────────────────────
+    // ── 规则（默认值与电视端一致，现场正式默认 45/10）────────
     public static int watchMinutes(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 15));
+        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 45));
     }
 
     public static void setWatchMinutes(Context ctx, int m) {
@@ -267,7 +280,7 @@ public final class GuardState {
     }
 
     public static int restEveryMinutes(Context ctx) {
-        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 45));
+        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 30));
     }
 
     public static void setRestEveryMinutes(Context ctx, int m) {
@@ -795,6 +808,9 @@ public final class GuardState {
                     .putLong(K_USED_MS, 0L)
                     .putLong(K_REST_MS, 0L)
                     .putInt(K_TODAY_QA, 0)
+                    // 3.9.2：挣时长模式按天重置今日消耗与当日赚得记录
+                    .putLong(K_EARN_TODAY_MS, 0L)
+                    .putLong(K_EARN_USED_MS, 0L)
                     // 2.9.32：跨天清掉休息会话，避免隔夜残留进度被恢复
                     .putBoolean(K_REST_SESSION_ON, false)
                     .putLong(K_REST_SESSION_MS, 0L)
@@ -823,18 +839,206 @@ public final class GuardState {
         return prefs(ctx).getInt(K_TODAY_QA, 0);
     }
 
-    /** 计时：同时累加「本轮」「今日」「距离下次休息」。 */
+    // ── 3.9.2：挣时长模式（对比 StudyOnTV 的核心差距） ────────────
+    // 旧模型：固定 45 分钟 = watch_minutes，用一点少一点，做完题没奖励 → 孩子没有
+    // 「为了多玩一会而做题」的动力。
+    // 新模型：balance_ms 是可消费的余额，答对一题按星级加分钟，用完为止。
+    // 两种模式靠 earn_mode 开关并存，老用户默认 false（行为不变）。
+
+    /** 是否开启挣时长模式。 */
+    public static boolean earnMode(Context ctx) {
+        return prefs(ctx).getBoolean(K_EARN_MODE, false);
+    }
+
+    /** 开启/关闭挣时长。关闭时余额归零，回到固定额度模型。 */
+    public static void setEarnMode(Context ctx, boolean on) {
+        SharedPreferences.Editor e = prefs(ctx).edit().putBoolean(K_EARN_MODE, on);
+        if (!on) {
+            e.putLong(K_BALANCE_MS, 0L);
+        }
+        e.apply();
+    }
+
+    /** 每日赚得时长上限（分钟）。0 = 不设上限。 */
+    public static int earnCapMin(Context ctx) {
+        return Math.max(0, prefs(ctx).getInt(K_EARN_CAP_MIN, 120));
+    }
+
+    public static void setEarnCapMin(Context ctx, int minutes) {
+        prefs(ctx).edit().putInt(K_EARN_CAP_MIN, Math.max(0, minutes)).apply();
+    }
+
+    // ── 3.9.6：答错立即重练 ──────────────────────────────
+    /** 答错后是否立刻重来同一题（换个选项顺序）直到答对。默认开。 */
+    public static boolean retryOnWrong(Context ctx) {
+        return prefs(ctx).getBoolean(K_RETRY_ON_WRONG, true);
+    }
+
+    public static void setRetryOnWrong(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_RETRY_ON_WRONG, on).apply();
+    }
+
+    // ── 3.9.7：锁定时禁止改系统设置 ──────────────────────
+    /** 锁定态下是否禁止孩子进入系统设置改权限/卸载。默认开。 */
+    public static boolean blockSettingsWhenLocked(Context ctx) {
+        return prefs(ctx).getBoolean(K_BLOCK_SETTINGS, true);
+    }
+
+    public static void setBlockSettingsWhenLocked(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_BLOCK_SETTINGS, on).apply();
+    }
+
+    /**
+     * 3.9.7：当前是否处于「锁定态」——需要在无障碍服务里拦截系统设置页。
+     *
+     * <p>命中任一即为锁定：
+     * <ol>
+     *   <li>时段控制把当前时段锁住（硬规则，答多少题都不解锁）；</li>
+     *   <li>额度耗尽（quotaLeftMs ≤ 0，挣时长模式下余额为 0）；</li>
+     *   <li>答题页或休息页浮层正在显示（孩子正被要求答题/休息）。</li>
+     * </ol>
+     * 只在这些时刻才拦，平时不碰家长/孩子的正常设置操作。
+     */
+    public static boolean isLockedNow(Context ctx) {
+        if (!enabled(ctx) || ConsentSync.needsConsent(ctx)) {
+            return false;
+        }
+        if (scheduleLockedNow(ctx)) {
+            return true;
+        }
+        if (quotaLeftMs(ctx) <= 0L) {
+            return true;
+        }
+        if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
+            return true;
+        }
+        return false;
+    }
+
+    /** 挣到但还没花掉的时间余额。 */
+    public static long balanceMs(Context ctx) {
+        rollDay(ctx);
+        return Math.max(0L, prefs(ctx).getLong(K_BALANCE_MS, 0L));
+    }
+
+    /** 3.9.2：挣时长模式下今日「已消耗」的毫秒（统计用，不影响余额）。 */
+
+    public static long addEarnTodayUsedMs(Context ctx, long delta) {
+        if (delta <= 0) {
+            return earnTodayUsedMs(ctx);
+        }
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        long v = p.getLong(K_EARN_USED_MS, 0L) + delta;
+        p.edit().putLong(K_EARN_USED_MS, v).apply();
+        return v;
+    }
+
+    public static long earnTodayUsedMs(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getLong(K_EARN_USED_MS, 0L);
+    }
+
+    public static long earnTodayMs(Context ctx) {
+        rollDay(ctx);
+        return prefs(ctx).getLong(K_EARN_TODAY_MS, 0L);
+    }
+
+    /** 今日还能赚多少毫秒。cap=0 表示不限。 */
+    public static long earnRemainingTodayMs(Context ctx) {
+        int cap = earnCapMin(ctx);
+        if (cap <= 0) {
+            return Long.MAX_VALUE;
+        }
+        long capMs = cap * 60_000L;
+        return Math.max(0L, capMs - earnTodayMs(ctx));
+    }
+
+    /**
+     * 答对一题，往余额里加时间。
+     *
+     * @param minutes 要加的分钟数（0 或负数不加）
+     * @return 实际入账的毫秒数（受每日上限截断）
+     */
+    public static long earnMinutes(Context ctx, long minutes) {
+        if (minutes <= 0) {
+            return 0L;
+        }
+        long deltaMs = minutes * 60_000L;
+        long room = earnRemainingTodayMs(ctx);
+        if (room <= 0L) {
+            return 0L;
+        }
+        deltaMs = Math.min(deltaMs, room);
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        p.edit()
+                .putLong(K_BALANCE_MS, p.getLong(K_BALANCE_MS, 0L) + deltaMs)
+                .putLong(K_EARN_TODAY_MS, p.getLong(K_EARN_TODAY_MS, 0L) + deltaMs)
+                .apply();
+        return deltaMs;
+    }
+
+    /**
+     * 3.9.2：挣时长模式下，切到受控应用且亮屏时从余额里扣时间。
+     *
+     * <p><b>StudyOnTV 的关键口径：答题、家长验证、桌面、锁屏、熄屏都不扣。</b>
+     * 孩子答 10 道题的 5 分钟不该算在他玩的时间头上 —— 那是负激励。
+     * 所以本方法只应由 {@code GuardService} 在"确证切到受控应用"时调用；
+     * {@code addUsedMs}（旧路径）在挣时长模式下不应再被调用。
+     *
+     * @return 实际扣掉的毫秒数（余额不足时扣到 0）
+     */
+    public static long spendFromBalance(Context ctx, long delta) {
+        if (!earnMode(ctx) || delta <= 0) {
+            return 0L;
+        }
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        long left = p.getLong(K_BALANCE_MS, 0L);
+        long used = Math.min(left, delta);
+        if (used > 0) {
+            p.edit().putLong(K_BALANCE_MS, left - used).apply();
+        }
+        return used;
+    }
+
+    /**
+     * 计时：同时累加「本轮」「今日」「距离下次休息」。
+     *
+     * <p><b>3.9.2 起按 earn_mode 分流：</b>
+     * 开启挣时长时，亮屏时间记进 {@code K_EARN_USED_MS}（统计/休息计数用），
+     * <b>不动余额</b>；余额只在 {@link #spendFromBalance} 里被 GuardService
+     * 在"确证切到受控应用"时扣。这样孩子答题的 5 分钟不会白玩掉他挣的时间。
+     * 固定时长模式行为完全不变。
+     */
     public static void addUsedMs(Context ctx, long delta) {
         if (delta <= 0) {
             return;
         }
         rollDay(ctx);
         SharedPreferences p = prefs(ctx);
-        p.edit()
+        SharedPreferences.Editor e = p.edit()
                 .putLong(K_USED_MS, p.getLong(K_USED_MS, 0L) + delta)
                 .putLong(K_TODAY_MS, p.getLong(K_TODAY_MS, 0L) + delta)
-                .putLong(K_REST_MS, p.getLong(K_REST_MS, 0L) + delta)
-                .apply();
+                .putLong(K_REST_MS, p.getLong(K_REST_MS, 0L) + delta);
+        if (earnMode(ctx)) {
+            e.putLong(K_EARN_USED_MS, p.getLong(K_EARN_USED_MS, 0L) + delta);
+        }
+        e.apply();
+    }
+
+    /**
+     * 剩余可用毫秒。
+     * 挣时长模式 = balance（可能为 0，此时该锁）；
+     * 固定模式 = watch_minutes - used_ms（旧行为，不变）。
+     */
+    public static long quotaLeftMs(Context ctx) {
+        if (earnMode(ctx)) {
+            return balanceMs(ctx);
+        }
+        long total = watchMinutes(ctx) * 60_000L;
+        return Math.max(0L, total - usedMs(ctx));
     }
 
     /**
@@ -861,6 +1065,9 @@ public final class GuardState {
      * <b>永远到不了</b>，休息功能等于死代码（真机 09:57 实测：答完一轮，
      * 「下次休息」始终从 45 分钟重新数起）。休息数的是「连续用眼时长」，
      * 只应在真的休息过之后归零（{@link #resetRest}），与答题轮次无关。
+     *
+     * <p><b>3.9.2：挣时长模式</b>下这里额外按「答对题数 × 每题星级分钟数」
+     * 往余额里加时间。{@code stars} 是 0-3 星；星级分钟数可在设置里改。
      */
     public static void completeRound(Context ctx) {
         rollDay(ctx);
@@ -869,6 +1076,124 @@ public final class GuardState {
                 .putLong(K_USED_MS, 0L)
                 .putInt(K_TODAY_QA, p.getInt(K_TODAY_QA, 0) + 1)
                 .apply();
+        if (earnMode(ctx)) {
+            // 3.9.3：按星级分别计价（1/2/3 星各自的单价，支持小数）
+            if (earnedStars > 0) {
+                int stars = (int) Math.min(3L, earnedStars);
+                settleStarReward(ctx, 0, 0, stars);
+                earnedStars = 0;
+            }
+        }
+    }
+
+    /** 3.9.2：最近一次答对累计的星级，由服务端结算时喂进来。 */
+    private static long earnedStars = 0L;
+
+    /**
+     * 3.9.3：星级差异化奖励 —— 1 星 / 2 星 / 3 星分别值多少分钟。
+     *
+     * <p>为什么按星级分价：同样是「答对」，3 星那局孩子是又快又准，
+     * 1 星那局是磕磕绊绊。给一样的时长等于告诉孩子「凑够就行」，
+     * 按星级给价才把「认真做对」和「蒙对」分开（借鉴 StudyOnTV）。
+     *
+     * <p>用十分之一分钟为单位的整数存（{@code *_tenth}），避免 SharedPreferences
+     * 没有 double 还得自己序列化；{@link #earnStarTenths(int)} 直接给整数，
+     * 界面显示时除以 10。
+     */
+    private static final String[] STAR_KEYS = {
+            "earn_star1_tenth", "earn_star2_tenth", "earn_star3_tenth"};
+
+    /** 默认 1 星 = 1 分钟、2 星 = 3 分钟、3 星 = 5 分钟（越准越值钱）。 */
+    private static final int[] STAR_DEFAULT_TENTHS = {10, 30, 50};
+
+    private static int starIdx(int stars) {
+        return Math.min(3, Math.max(1, stars));      // 1..3
+    }
+
+    public static int earnStarTenths(Context ctx, int stars) {
+        int i = starIdx(stars) - 1;
+        return Math.max(0, prefs(ctx).getInt(STAR_KEYS[i], STAR_DEFAULT_TENTHS[i]));
+    }
+
+    public static void setEarnStarTenths(Context ctx, int stars, int tenths) {
+        int i = starIdx(stars) - 1;
+        prefs(ctx).edit().putInt(STAR_KEYS[i], Math.max(0, tenths)).apply();
+    }
+
+    /** 兼容旧设置：把「每分钟/星」当作 1 星单价写进去。 */
+    public static int earnPerStarMinutes(Context ctx) {
+        return Math.max(0, prefs(ctx).getInt("earn_star_min", 1));
+    }
+
+    public static void setEarnPerStarMinutes(Context ctx, int minutes) {
+        prefs(ctx).edit().putInt("earn_star_min", Math.max(0, minutes)).apply();
+    }
+
+    /** 3.9.2：结算时把本局拿到的星级喂进来，下次 completeRound 生效。 */
+    public static void noteStarsEarned(Context ctx, int stars) {
+        if (!earnMode(ctx) || stars <= 0) {
+            return;
+        }
+        earnedStars += stars;
+    }
+
+    /** 3.9.3：兼容老调用 —— 单局拿到的星级整颗入账。 */
+    public static long settleStars(Context ctx, int stars) {
+        if (stars <= 0) {
+            return 0L;
+        }
+        int s3 = stars >= 3 ? 1 : 0;
+        int s2 = stars == 2 ? 1 : 0;
+        int s1 = stars == 1 ? 1 : 0;
+        return settleStarReward(ctx, s1, s2, s3);
+    }
+
+    /**
+     * 3.9.3：星级差异化结算 —— 把本局 1/2/3 星各几颗换成分钟。
+     *
+     * <p>与老逻辑的区别：老逻辑「每颗星 × 同一个单价」，一局 3 星和一局 1 星
+     * 单价相同；这里按每局星级分别计价，且用十分之一分钟保证小数可用
+     * （家长可以设 0.5 分钟/星）。
+     *
+     * @return 本次入账的毫秒数（可能被每日上限截断）
+     */
+    public static long settleStarReward(Context ctx, int oneStar, int twoStar, int threeStar) {
+        if (!earnMode(ctx)) {
+            return 0L;
+        }
+        long tenths = 0;
+        tenths += (long) Math.max(0, oneStar) * earnStarTenths(ctx, 1);
+        tenths += (long) Math.max(0, twoStar) * earnStarTenths(ctx, 2);
+        tenths += (long) Math.max(0, threeStar) * earnStarTenths(ctx, 3);
+        if (tenths <= 0) {
+            return 0L;
+        }
+        long ms = tenths * 6000L;        // 0.1 分钟 = 6 秒 = 6000ms
+        return earnMs(ctx, ms);
+    }
+
+    /** 3.9.3：按毫秒入账（{@link #earnMinutes} 只收整分钟，这里要小数）。 */
+    public static long earnMs(Context ctx, long ms) {
+        if (ms <= 0) {
+            return 0L;
+        }
+        long cap = earnCapMin(ctx);
+        rollDay(ctx);
+        long today = earnTodayMs(ctx);
+        long allow = ms;
+        if (cap > 0) {
+            long remain = cap * 60_000L - today;
+            if (remain <= 0L) {
+                return 0L;
+            }
+            allow = Math.min(allow, remain);
+        }
+        SharedPreferences p = prefs(ctx);
+        p.edit()
+                .putLong(K_BALANCE_MS, balanceMs(ctx) + allow)
+                .putLong(K_EARN_TODAY_MS, today + allow)
+                .apply();
+        return allow;
     }
 
     public static void resetRest(Context ctx) {
@@ -1250,5 +1575,363 @@ public final class GuardState {
         }
         addGameDebt(ctx, mins);
         return mins;
+    }
+
+    // ── 3.9.4：时段控制（借鉴 StudyOnTV 的七×四十八格子） ────────────
+    //
+    // 把一星期切成 7 × 48 个 30 分钟格子。家长点格子决定「这个时段允许用手机」。
+    // 两种语义，跟 StudyOnTV 一致：
+    //   MODE_LOCK_OUT  ：允许时段内可正常用；允许时段外锁定（不许用）
+    //   MODE_FREE_OUT  ：允许时段内答题解锁；允许时段外自由看（不锁）
+    // 默认关闭（scheduleOn = false），不开就等于行为不变。
+
+    /** 格子总数：7 天 × 48 个半小时。 */
+    public static final int SLOT_COUNT = 7 * 48;
+    /** 允许时段内可正常用，时段外锁定。 */
+    public static final int MODE_LOCK_OUT = 0;
+    /** 允许时段内答题解锁，时段外自由看。 */
+    public static final int MODE_FREE_OUT = 1;
+
+    private static final String K_SCHEDULE_ON = "schedule_on";
+    private static final String K_SCHEDULE_MODE = "schedule_mode";
+    private static final String K_SCHEDULE_SLOTS = "schedule_slots";
+    /** 节假日/调休日按「周末时间」走（StudyOnTV 的做法）。 */
+    private static final String K_SCHEDULE_HOLIDAY = "schedule_holiday_weekend";
+    /** 法定节假日日期表（家长可编辑，逗号分隔 yyyy-MM-dd）。 */
+    private static final String K_SCHEDULE_HOLIDAY_DAYS = "schedule_holiday_days";
+    /** 调休上班日（虽然是周六日但要上学，按工作日走）。 */
+    private static final String K_SCHEDULE_WORKDAYS = "schedule_workdays";
+
+    public static boolean scheduleOn(Context ctx) {
+        return prefs(ctx).getBoolean(K_SCHEDULE_ON, false);
+    }
+
+    public static void setScheduleOn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_SCHEDULE_ON, on).apply();
+    }
+
+    public static int scheduleMode(Context ctx) {
+        return prefs(ctx).getInt(K_SCHEDULE_MODE, MODE_LOCK_OUT);
+    }
+
+    public static void setScheduleMode(Context ctx, int mode) {
+        prefs(ctx).edit().putInt(K_SCHEDULE_MODE,
+                mode == MODE_FREE_OUT ? MODE_FREE_OUT : MODE_LOCK_OUT).apply();
+    }
+
+    /** 读格子：返回 336 个字符的串（'1' 允许 / '0' 不允许），长度不足自动补齐。 */
+    private static String slotsRaw(Context ctx) {
+        String raw = prefs(ctx).getString(K_SCHEDULE_SLOTS, "");
+        if (raw == null || raw.length() != SLOT_COUNT) {
+            StringBuilder sb = new StringBuilder(SLOT_COUNT);
+            for (int i = 0; i < SLOT_COUNT; i++) {
+                sb.append('1');      // 默认全允许（家长没动过就不该挡孩子）
+            }
+            return sb.toString();
+        }
+        return raw;
+    }
+
+    public static boolean slotAllowed(Context ctx, int day, int slot) {
+        if (day < 0 || day > 6 || slot < 0 || slot > 47) {
+            return true;
+        }
+        return slotsRaw(ctx).charAt(day * 48 + slot) == '1';
+    }
+
+    public static void setSlot(Context ctx, int day, int slot, boolean allowed) {
+        if (day < 0 || day > 6 || slot < 0 || slot > 47) {
+            return;
+        }
+        char[] arr = slotsRaw(ctx).toCharArray();
+        arr[day * 48 + slot] = allowed ? '1' : '0';
+        prefs(ctx).edit().putString(K_SCHEDULE_SLOTS, new String(arr)).apply();
+    }
+
+    /** 整行（一天）一起设，界面上「整行点一下」用。 */
+    public static void setDaySlots(Context ctx, int day, boolean allowed) {
+        if (day < 0 || day > 6) {
+            return;
+        }
+        char[] arr = slotsRaw(ctx).toCharArray();
+        for (int i = 0; i < 48; i++) {
+            arr[day * 48 + i] = allowed ? '1' : '0';
+        }
+        prefs(ctx).edit().putString(K_SCHEDULE_SLOTS, new String(arr)).apply();
+    }
+
+    /** 常用模板：睡觉时间（22:00-06:30）全禁 —— 家长最常用的一键。 */
+    public static void applySleepTemplate(Context ctx) {
+        char[] arr = slotsRaw(ctx).toCharArray();
+        for (int d = 0; d < 7; d++) {
+            for (int i = 0; i < 48; i++) {
+                // 22:00 = 第 44 格；06:30 = 第 13 格
+                boolean night = i >= 44 || i < 13;
+                arr[d * 48 + i] = night ? '0' : '1';
+            }
+        }
+        prefs(ctx).edit().putString(K_SCHEDULE_SLOTS, new String(arr)).apply();
+    }
+
+    /** 常用模板：上学日（周一~周五 07:00-21:30），周末放开。 */
+    public static void applySchoolTemplate(Context ctx) {
+        char[] arr = slotsRaw(ctx).toCharArray();
+        for (int d = 0; d < 7; d++) {
+            for (int i = 0; i < 48; i++) {
+                boolean weekday = d <= 4;
+                // 07:00 = 第 14 格；21:30 = 第 43 格（含）
+                boolean win = i >= 14 && i <= 43;
+                arr[d * 48 + i] = (!weekday || win) ? '1' : '0';
+            }
+        }
+        prefs(ctx).edit().putString(K_SCHEDULE_SLOTS, new String(arr)).apply();
+    }
+
+    // ---------- 节假日识别 ----------
+    //
+    // 为什么需要：只按星期几分工作日/周末，一到寒假、国庆就全错 ——
+    // 放假第一天孩子还在按上学日 07:00-21:30 被限制，或者反过来
+    // 调休的周六（要上学）被当成周末放开。所以额外记两张表：
+    //   节假日表：这些日期按周末规则
+    //   调休日表：这些日期按工作日规则（优先于节假日表）
+    // 表是本地手填的（不自动联网：孩子手机不该为了这个去请求网络），
+    // 家长模式下可以粘贴一段日期，或者用「按今年填好」一键生成。
+
+    /** 节假日是否按周末时间（默认开）。 */
+    public static boolean holidayAsWeekend(Context ctx) {
+        return prefs(ctx).getBoolean(K_SCHEDULE_HOLIDAY, true);
+    }
+
+    public static void setHolidayAsWeekend(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_SCHEDULE_HOLIDAY, on).apply();
+    }
+
+    public static String holidayDaysRaw(Context ctx) {
+        String v = prefs(ctx).getString(K_SCHEDULE_HOLIDAY_DAYS, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setHolidayDaysRaw(Context ctx, String csv) {
+        prefs(ctx).edit().putString(K_SCHEDULE_HOLIDAY_DAYS, normDayList(csv)).apply();
+    }
+
+    public static String workdaysRaw(Context ctx) {
+        String v = prefs(ctx).getString(K_SCHEDULE_WORKDAYS, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setWorkdaysRaw(Context ctx, String csv) {
+        prefs(ctx).edit().putString(K_SCHEDULE_WORKDAYS, normDayList(csv)).apply();
+    }
+
+    /** 把用户粘贴的乱七八糟的日期整理成 `yyyy-MM-dd,yyyy-MM-dd`。 */
+    private static String normDayList(String csv) {
+        if (csv == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String part : csv.split("[,，;；\\s]+")) {
+            String d = normalizeDay(part);
+            if (d == null) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(d);
+        }
+        return sb.toString();
+    }
+
+    /** `2026-1-5`、`2026/01/05`、`20260105` 都认；不合法返回 null。 */
+    private static String normalizeDay(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        if (t.isEmpty()) {
+            return null;
+        }
+        int y, m, d;
+        try {
+            if (t.indexOf('-') > 0 || t.indexOf('/') > 0) {
+                String[] p = t.split("[-/]");
+                if (p.length != 3) {
+                    return null;
+                }
+                y = Integer.parseInt(p[0].trim());
+                m = Integer.parseInt(p[1].trim());
+                d = Integer.parseInt(p[2].trim());
+            } else if (t.length() == 8) {
+                y = Integer.parseInt(t.substring(0, 4));
+                m = Integer.parseInt(t.substring(4, 6));
+                d = Integer.parseInt(t.substring(6, 8));
+            } else {
+                return null;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) {
+            return null;
+        }
+        return String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d);
+    }
+
+    private static String todayKey() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now());
+        return String.format(java.util.Locale.US, "%04d-%02d-%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
+    /** 今天是不是调休上班日（周六日但要上学）。 */
+    public static boolean isMakeupWorkday(Context ctx) {
+        String t = todayKey();
+        for (String d : workdaysRaw(ctx).split(",")) {
+            if (d.equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 今天是不是节假日（法定假日/寒暑假等，按家长填的表）。 */
+    public static boolean isHolidayToday(Context ctx) {
+        if (isMakeupWorkday(ctx)) {
+            return false;      // 调休优先
+        }
+        String t = todayKey();
+        for (String d : holidayDaysRaw(ctx).split(",")) {
+            if (d.equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 今天在时段控制里按哪一天走。
+     *
+     * <p>正常返回真实星期几（0=周日）；如果今天被标成节假日且「节假日按周末」开着，
+     * 返回 6（周六）—— 用周六那一行；调休上班日且今天是周末则返回 1（周一）。
+     */
+    public static int scheduleDayIndex(Context ctx) {
+        int raw = dayOfWeekNow();
+        if (!holidayAsWeekend(ctx)) {
+            return raw;
+        }
+        if (isMakeupWorkday(ctx) && (raw == 0 || raw == 6)) {
+            return 1;          // 调休：借周一的规则
+        }
+        if (isHolidayToday(ctx) && raw != 0 && raw != 6) {
+            return 6;          // 假日：借周六的规则
+        }
+        return raw;
+    }
+
+    /**
+     * 一键把某年的法定节假日 + 调休日填进表。
+     *
+     * <p>写死的是国务院公布的安排；没有联网所以不会自动更新，
+     * 新的一年需要家长手动补（或改这里）。只做「少见的例外」，
+     * 寒暑假请家长自己加日期区间。
+     */
+    public static void fillHolidayTable(Context ctx, int year) {
+        String holidays;
+        String workdays;
+        if (year == 2025) {
+            holidays = "2025-01-01,2025-01-28,2025-01-29,2025-01-30,2025-01-31,"
+                    + "2025-02-01,2025-02-02,2025-02-03,2025-02-04,"
+                    + "2025-04-04,2025-04-05,2025-04-06,"
+                    + "2025-05-01,2025-05-02,2025-05-03,2025-05-04,2025-05-05,"
+                    + "2025-05-31,2025-06-01,2025-06-02,"
+                    + "2025-10-01,2025-10-02,2025-10-03,2025-10-04,"
+                    + "2025-10-05,2025-10-06,2025-10-07,2025-10-08";
+            workdays = "2025-01-26,2025-02-08,2025-04-27,2025-09-28,2025-10-11";
+        } else if (year == 2026) {
+            holidays = "2026-01-01,2026-01-02,2026-01-03,"
+                    + "2026-02-16,2026-02-17,2026-02-18,2026-02-19,2026-02-20,"
+                    + "2026-02-21,2026-02-22,"
+                    + "2026-04-04,2026-04-05,2026-04-06,"
+                    + "2026-05-01,2026-05-02,2026-05-03,2026-05-04,2026-05-05,"
+                    + "2026-06-19,2026-06-20,2026-06-21,"
+                    + "2026-09-25,2026-09-26,2026-09-27,"
+                    + "2026-10-01,2026-10-02,2026-10-03,2026-10-04,"
+                    + "2026-10-05,2026-10-06,2026-10-07";
+            workdays = "2026-02-14,2026-02-28,2026-04-26,2026-10-10";
+        } else {
+            holidays = "";
+            workdays = "";
+        }
+        prefs(ctx).edit()
+                .putString(K_SCHEDULE_HOLIDAY_DAYS, holidays)
+                .putString(K_SCHEDULE_WORKDAYS, workdays)
+                .apply();
+    }
+
+    /** 现在是星期几（0=周日，与 java Calendar 一致）。 */
+    private static int dayOfWeekNow() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now());
+        return cal.get(java.util.Calendar.DAY_OF_WEEK) - 1;
+    }
+
+    private static int slotOfNow() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now());
+        return cal.get(java.util.Calendar.HOUR_OF_DAY) * 2
+                + (cal.get(java.util.Calendar.MINUTE) >= 30 ? 1 : 0);
+    }
+
+    /** 当前这个半小时格子允不允许用。 */
+    public static boolean allowedNow(Context ctx) {
+        // 3.9.5：用 scheduleDayIndex 而不是 dayOfWeekNow ——
+        // 节假日/调休日要借周末/工作日的规则（StudyOnTV 同款）。
+        return slotAllowed(ctx, scheduleDayIndex(ctx), slotOfNow());
+    }
+
+    /**
+     * 时段控制是否应该「现在锁住」。
+     *
+     * <p>只有 {@link #MODE_LOCK_OUT} 会在时段外锁定；
+     * {@link #MODE_FREE_OUT} 时段外是自由的，不锁。
+     */
+    public static boolean scheduleLockedNow(Context ctx) {
+        if (!scheduleOn(ctx)) {
+            return false;
+        }
+        if (scheduleMode(ctx) == MODE_FREE_OUT) {
+            return false;
+        }
+        return !allowedNow(ctx);
+    }
+
+    /** 下一个允许时段的开始时刻（毫秒），给界面提示「X 点后才能用」；找不到返回 0。 */
+    public static long nextAllowedAt(Context ctx) {
+        if (!scheduleOn(ctx)) {
+            return 0L;
+        }
+        int d0 = scheduleDayIndex(ctx);
+        int s0 = slotOfNow();
+        for (int step = 1; step <= SLOT_COUNT; step++) {
+            int idx = (d0 * 48 + s0 + step) % SLOT_COUNT;
+            int d = idx / 48;
+            int sl = idx % 48;
+            if (slotAllowed(ctx, d, sl)) {
+                int daysAhead = step / SLOT_COUNT;
+                long base = now() + (long) daysAhead * 24L * 3600L * 1000L;
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                cal.setTimeInMillis(base);
+                cal.set(java.util.Calendar.HOUR_OF_DAY, sl / 2);
+                cal.set(java.util.Calendar.MINUTE, (sl % 2) * 30);
+                cal.set(java.util.Calendar.SECOND, 0);
+                cal.set(java.util.Calendar.MILLISECOND, 0);
+                return cal.getTimeInMillis();
+            }
+        }
+        return 0L;
     }
 }

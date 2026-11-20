@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,6 +44,12 @@ public class KidsHomeActivity extends Activity {
     private static final String[] SUBJECTS = {"数学", "语文", "英语"};
 
     private LinearLayout root;
+    // 2.9.70：悬浮底栏 + 老师关卡分组
+    private ScrollView sv;
+    private LinearLayout dockBar;
+    private TextView pendingTitle;
+    private TextView doneTitle;
+    private LinearLayout doneBox;
     private LinearLayout practiceBox;
     private int childId;
     private String nickname;
@@ -51,6 +58,13 @@ public class KidsHomeActivity extends Activity {
     private String subject = "数学";
     /** 已闯关数 / 星数（从服务端拉取，用于英雄区数据条）。 */
     private int levelsNow = 0;
+    /** 3.9.0：今日练习进度（记忆曲线每天每科 10 题）。 */
+    private int dailyLeft = 0;
+    private int dailyDone = 0;
+    private TextView todayLine;
+    /** 3.9.0：绑了老师 → 科目/年级由老师定，孩子不能自己改。 */
+    private boolean boundToTeacher = false;
+    private String teacherName = "";
     private int starsNow = 0;
     /** 工具模式：今日打卡状态。 */
     private final boolean[] todayFlags = new boolean[4];
@@ -70,7 +84,11 @@ public class KidsHomeActivity extends Activity {
         } catch (Throwable ignored) {
         }
         setTitle("闯关打卡");
-        ScrollView sv = new ScrollView(this);
+        // 2.9.70：外层 FrameLayout —— 上层的 ScrollView 装滚动内容，
+        // 底部悬浮条单独挂在 FrameLayout 上（gravity=BOTTOM），不随内容滚动。
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Ui.BG);
+        sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -78,7 +96,9 @@ public class KidsHomeActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(sv);
+        frame.addView(sv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
 
         loadProfile();
         buildUi();
@@ -347,7 +367,7 @@ public class KidsHomeActivity extends Activity {
 
         // ② 悬浮数据条（压在英雄区下沿）
         LinearLayout stat = KidsUi.statStrip(this, new String[][]{
-                {String.valueOf(levelsNow), "🏰 已闯关"},
+                {dailyLeft > 0 ? String.valueOf(dailyLeft) : "✓", "📚 今日还差"},
                 {String.valueOf(starsNow), "⭐ 星级"},
                 {starsNow >= 5 ? "达人" : "新手", "🏅 称号"}
         });
@@ -360,7 +380,7 @@ public class KidsHomeActivity extends Activity {
 
         // ③ 科目卡（彩色卡片，不是按钮）
         TextView sh = new TextView(this);
-        sh.setText("选择科目");
+        sh.setText(boundToTeacher ? ("📚 " + teacherName + " 安排的科目") : "选择科目");
         sh.setTextSize(17);
         sh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         sh.setTextColor(KidsUi.INK);
@@ -374,11 +394,20 @@ public class KidsHomeActivity extends Activity {
             final String s2 = SUBJECTS[i];
             View card = KidsUi.subjectCard(this, i, SUB_EMOJI[i], s2,
                     s2.equals(subject), 96, v -> {
+                        if (boundToTeacher) {
+                            // 3.9.0：绑了老师，科目由老师安排，不让孩子自己改
+                            Toast.makeText(this, "科目由 " + teacherName + " 安排哦",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
                         subject = s2;
                         saveProfile();
                         refreshProgress();
                         rebuildSubjectRow();
                     });
+            if (boundToTeacher) {
+                card.setAlpha(0.55f);      // 视觉上明示「不能自己改」
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, KidsUi.dp(this, 96), 1f);
             lp.rightMargin = KidsUi.dp(this, 8);
@@ -404,7 +433,8 @@ public class KidsHomeActivity extends Activity {
         clp.topMargin = KidsUi.dp(this, 18);
         root.addView(start, clp);
 
-        // ⑤ 老师布置的关卡
+        // ⑤ 老师布置的关卡 —— 2.9.70 拆成「待完成 / 已完成」两组
+        // 原来所有关卡混在一列里，孩子要自己找哪些还没做；分开后先看到该做的。
         TextView ph = new TextView(this);
         ph.setText("📌 老师布置的关卡");
         ph.setTextSize(17);
@@ -412,30 +442,97 @@ public class KidsHomeActivity extends Activity {
         ph.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         ph.setPadding(0, KidsUi.dp(this, 20), 0, KidsUi.dp(this, 6));
         root.addView(ph);
+        // 待完成区（带小标题）
+        pendingTitle = sectionLabel(this, "🔜 待完成", KidsUi.INK);
+        root.addView(pendingTitle);
         practiceBox = new LinearLayout(this);
         practiceBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(practiceBox);
+        // 已完成区（小标题 + 列表）
+        doneTitle = sectionLabel(this, "✅ 已完成", KidsUi.MUTED);
+        doneTitle.setVisibility(android.view.View.GONE);
+        root.addView(doneTitle);
+        doneBox = new LinearLayout(this);
+        doneBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(doneBox);
 
-        // ⑥ 底部入口（小胶囊，不抢 CTA 的视觉）
-        // 3 个入口横排一行（跟工具模式一致，避免埋到屏幕外）
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setPadding(0, KidsUi.dp(this, 16), 0, Ui.dp(this, 16));
+        // ⑥ 底部入口：档案 / 我的老师 / 家长 —— 2.9.70 改为真正悬浮在屏幕底部
+        buildFloatingDock();
+    }
+
+    /** 2.9.70：老师关卡空态提示。 */
+    private void addPracticeHint(android.content.Context ctx, LinearLayout box, String text) {
+        TextView none = new TextView(ctx);
+        none.setText(text);
+        none.setTextSize(13);
+        none.setTextColor(Ui.SUB);
+        none.setPadding(0, KidsUi.dp(this, 6), 0, KidsUi.dp(this, 6));
+        box.addView(none);
+    }
+
+    /** 2.9.70：小节标题（如「🔜 待完成」）。 */
+    private TextView sectionLabel(android.content.Context ctx, String text, int color) {
+        TextView t = new TextView(ctx);
+        t.setText(text);
+        t.setTextSize(15);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextColor(color);
+        t.setPadding(0, KidsUi.dp(this, 12), 0, KidsUi.dp(this, 6));
+        return t;
+    }
+
+    /**
+     * 2.9.70：底部悬浮入口。
+     *
+     * <p>用户原话："档案、我的家长这几个选项应该悬浮在下面，不应排在老师布置的关卡下面"。
+     * 原来三个按钮排在页面最底部，关卡一多就被推到屏幕外，孩子要翻很久才能找到。
+     * 现在用 ScrollView 内 padding + 底部一个独立的固定条：Scroll 的内容区留出
+     * dock 的高度，dock 本身用 layout_gravity=BOTTOM 贴在屏幕底边。
+     */
+    private void buildFloatingDock() {
+        // 让内容区底部留出 dock 的高度，避免最后一项被悬浮条盖住
+        if (root != null) {
+            root.setPadding(root.getPaddingLeft(), root.getPaddingTop(),
+                    root.getPaddingRight(), KidsUi.dp(this, 96));
+        }
+        dockBar = new LinearLayout(this);
+        dockBar.setOrientation(LinearLayout.HORIZONTAL);
+        dockBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        dockBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
+                Ui.dp(this, 12), Ui.dp(this, 10));
+        dockBar.setBackground(Ui.round(KidsUi.PANEL_BG, 0, this));
+        // 一条上边阴影线，区分悬浮条与内容
+        dockBar.setElevation(Ui.dp(this, 6));
+
         Button gb1 = KidsUi.softPill(this, "👤 档案", 48, v -> showProfileDialog());
-        Button gb2 = KidsUi.softPill(this, "🏫 我的老师", 48, v -> showBindTeacherDialog());
-        Button gb3 = KidsUi.softPill(this, "🔒 家长", 48, v ->
+        Button gb2 = KidsUi.softPill(this, "🏫 我的老师", 48,
+                v -> showBindTeacherDialog());
+        Button gb3 = KidsUi.softPill(this, "🏆 排行榜", 48, v ->
+                startActivity(new Intent(this, KidsRankActivity.class)));
+        Button gb4 = KidsUi.softPill(this, "🔒 家长", 48, v ->
                 startActivity(new Intent(this, MainActivity.class)));
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+        dockBar.addView(gb1, dockParams(0));
+        dockBar.addView(gb2, dockParams(1));
+        dockBar.addView(gb3, dockParams(2));
+        dockBar.addView(gb4, dockParams(3));
+
+        if (sv != null) {
+            // 2.9.70：buildUi 会被反复调用（切科目/切年级都会重建），
+            // 悬浮条必须幂等 —— 先摘下来，最后再挂回去，否则叠一堆。
+            if (dockBar != null && dockBar.getParent() != null) {
+                ((ViewGroup) dockBar.getParent()).removeView(dockBar);
+            }
+            sv.addView(dockBar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private LinearLayout.LayoutParams dockParams(int index) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, KidsUi.dp(this, 48), 1f);
-        glp.rightMargin = Ui.dp(this, 6);
-        gb1.setLayoutParams(glp);
-        gb2.setLayoutParams(glp);
-        gb3.setLayoutParams(new LinearLayout.LayoutParams(
-                0, KidsUi.dp(this, 48), 1f));
-        dock.addView(gb1);
-        dock.addView(gb2);
-        dock.addView(gb3);
-        root.addView(dock);
+        lp.rightMargin = index < 3 ? Ui.dp(this, 6) : 0;
+        return lp;
     }
 
     /** 只刷新科目卡选中态，不重建整页（避免滚动位置丢失、老师关卡闪没）。 */
@@ -682,36 +779,38 @@ public class KidsHomeActivity extends Activity {
             runOnUiThread(() -> {
                 // 2.9.69：工具模式没有 practiceBox（老师布置区块），异步回调可能
                 // 在工具模式下回来 —— 必须判空，否则 NPE 闪退。
-                if (practiceBox == null) {
+                if (practiceBox == null || doneBox == null) {
                     return;
                 }
                 practiceBox.removeAllViews();
+                doneBox.removeAllViews();
+                if (doneTitle != null) {
+                    doneTitle.setVisibility(android.view.View.GONE);
+                }
+                if (pendingTitle != null) {
+                    pendingTitle.setVisibility(android.view.View.VISIBLE);
+                }
                 if (data.isEmpty()) {
-                    TextView none = new TextView(this);
-                    none.setText("（还没有老师布置的关卡）");
-                    none.setTextSize(13);
-                    none.setTextColor(Ui.SUB);
-                    practiceBox.addView(none);
+                    addPracticeHint(this, practiceBox, "还没有老师布置的关卡");
                     return;
                 }
                 try {
                     org.json.JSONObject o = new org.json.JSONObject(data);
                     org.json.JSONArray arr = o.optJSONArray("practices");
                     if (arr == null || arr.length() == 0) {
-                        TextView none = new TextView(this);
-                        none.setText("（还没有老师布置的关卡）");
-                        none.setTextSize(13);
-                        none.setTextColor(Ui.SUB);
-                        practiceBox.addView(none);
+                        addPracticeHint(this, practiceBox, "还没有老师布置的关卡");
                         return;
                     }
+                    int pending = 0, done = 0;
                     for (int i = 0; i < arr.length(); i++) {
                         final org.json.JSONObject it = arr.optJSONObject(i);
                         if (it == null) continue;
                         final int pid = it.optInt("id", 0);
-                        String label = "📌 " + it.optString("title", "老师布置")
-                                + " · " + it.optString("subject", "")
-                                + "（" + ("done".equals(it.optString("status", "pending")) ? "已完成" : "待完成") + "）";
+                        final String st = it.optString("status", "pending");
+                        boolean isDone = "done".equals(st);
+                        String label = (isDone ? "✅ " : "📌 ")
+                                + it.optString("title", "老师布置")
+                                + " · " + it.optString("subject", "");
                         Button b = Ui.ghost(this, label, v -> {
                             Intent it2 = new Intent(this, ChallengeGameActivity.class);
                             it2.putExtra("child_id", childId);
@@ -720,14 +819,23 @@ public class KidsHomeActivity extends Activity {
                             it2.putExtra("practice_id", pid);
                             startActivity(it2);
                         });
-                        practiceBox.addView(b);
+                        if (isDone) {
+                            done++;
+                            doneBox.addView(b);
+                        } else {
+                            pending++;
+                            practiceBox.addView(b);
+                        }
+                    }
+                    if (pending == 0) {
+                        addPracticeHint(this, practiceBox, "都做完啦，可以去闯关啦 🎉");
+                    }
+                    // 2.9.70：有已完成项才显示「已完成」小节
+                    if (done > 0 && doneTitle != null) {
+                        doneTitle.setVisibility(android.view.View.VISIBLE);
                     }
                 } catch (Exception e) {
-                    TextView none = new TextView(this);
-                    none.setText("（关卡加载失败）");
-                    none.setTextSize(13);
-                    none.setTextColor(Ui.SUB);
-                    practiceBox.addView(none);
+                    addPracticeHint(this, practiceBox, "（关卡加载失败）");
                 }
             });
         }, "kid-practices").start();
@@ -778,6 +886,25 @@ public class KidsHomeActivity extends Activity {
                 starsNow = totalStars;
             } catch (Throwable ignored) {
             }
+            // 3.9.0：有没有绑老师（决定科目谁说了算）
+            try {
+                String tResp = ConfigSync.challengeGet(this,
+                        "/api/v1/teacher/mine?child_id=" + childId);
+                JSONObject t = new JSONObject(tResp);
+                boundToTeacher = t.optBoolean("bound", false);
+                teacherName = t.optString("teacher", "老师");
+            } catch (Throwable ignored) {
+            }
+            // 3.9.0：今天还差几题（记忆曲线）
+            try {
+                String dResp = ConfigSync.challengeGet(this,
+                        "/api/v1/challenge/daily?child_id=" + childId
+                                + "&subject=" + java.net.URLEncoder.encode(subject, "UTF-8"));
+                JSONObject d = new JSONObject(dResp);
+                dailyLeft = d.optInt("left", 0);
+                dailyDone = d.optInt("answered", 0);
+            } catch (Throwable ignored) {
+            }
             final String t = txt;
             final boolean gotLevels = txt.startsWith("已闯 ");
             final String numStr = gotLevels && txt.indexOf(" 关") > 3
@@ -786,8 +913,8 @@ public class KidsHomeActivity extends Activity {
             // 旧代码在这里调用 progressView.setText() 会 NPE（progressView 从未初始化）。
             // 改为把已闯关数写回字段并只做一次轻量刷新，不重建整页。
             runOnUiThread(() -> {
-                if (isToolMode()) {
-                    buildUi();          // 让地图星数反映到界面
+                if (isToolMode() || gotLevels) {
+                    buildUi();          // 让今日进度/星数反映到界面
                 }
                 if (gotLevels && !numStr.isEmpty()) {
                     try {

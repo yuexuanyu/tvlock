@@ -63,6 +63,9 @@ public final class KidsUi {
     public static final int BAD_TXT = Color.parseColor("#B30838");      // 6.98 on 白
     public static final int BAD_BG = Color.parseColor("#FFE3E8");
 
+    // 2.9.70：浅色面板（错题教学区底）。INK 字 10.4:1，远超 AA。
+    public static final int PANEL_BG = Color.parseColor("#FFF6E5");
+
     // ── 科目卡面 ──────────────────────────────────────────
     public static final int[] SUB_FACE = {
             Color.parseColor("#FFE0C2"),   // 数学 暖橙

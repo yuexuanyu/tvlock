@@ -39,8 +39,8 @@ android {
         applicationId 'com.ts.console'
         minSdk 26
         targetSdk 34
-        versionCode 156
-        versionName '3.0.0'
+        versionCode 157
+        versionName '3.8.1'
     }
 
     buildTypes {

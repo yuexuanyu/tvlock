@@ -536,9 +536,25 @@ public class QuizActivity extends Activity {
         }
     }
 
+    /** 3.9.2：挣时长按星级给时间。答对率越高星级越高，答一题最多 3 星。 */
+    private int earnedStars() {
+        if (need <= 0 || correct <= 0) {
+            return 0;
+        }
+        if (correct >= need) {
+            return 3;
+        }
+        if (correct * 2 >= need) {
+            return 2;
+        }
+        return 1;
+    }
+
     private void finishOk() {
         // 与悬浮窗路径保持一致：先记一轮答题（学习进度/记录），再清轮次。
         GuardState.addHistory(this, correct, need);
+        // 3.9.2：挣时长模式下按星级往余额里加时间（与闯关结算同口径）
+        GuardState.noteStarsEarned(this, earnedStars());
         GuardState.completeRound(this);
         GuardState.resumeMediaIfPaused(this);   // 2.9.8：答完后恢复播放
         Toast.makeText(this, "答对啦，可以继续使用", Toast.LENGTH_SHORT).show();

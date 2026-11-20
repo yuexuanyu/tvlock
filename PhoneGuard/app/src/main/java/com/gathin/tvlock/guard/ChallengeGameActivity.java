@@ -9,6 +9,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.gathin.tvlock.guard.GuardState;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -39,8 +40,11 @@ public class ChallengeGameActivity extends Activity {
      * 2.9.69：护心。与"4题对3题才过关"规则严格对齐 ——
      * 错 1 题仍可能过关（留 1 心），错 2 题必挂（心用完），不欺骗孩子。
      */
-    private int heartsLeft = 1;
+    private int heartsLeft = HEARTS_MAX;
     private TextView heartsView;
+    /** 3.9.0：每日练习（记忆曲线 10 题）——不设过关失败，只记今天练完没。 */
+    private boolean dailyMode;
+    private static final int HEARTS_MAX = 3;
     private String token;
     private JSONArray questions;
     private int current;
@@ -55,11 +59,29 @@ public class ChallengeGameActivity extends Activity {
     private boolean finished;
     /** 本题是否已作答（防重复点击/改答案）。 */
     private boolean answeredThis;
+    /**
+     * 3.9.6：答错重练时把选项换个顺序再问一遍。
+     * dealOrder[d] = 展示位置 d 对应的「服务端洗牌后选项」原始下标。
+     * 判分/交卷一律用原始下标（服务端 answer_key 认的就是它），
+     * 只有显示顺序变 —— 这样服务端一个字都不用改。
+     */
+    private int[] dealOrder;
+    /** 答错后正在等待重练（点提示文字可提前触发）。 */
+    private boolean retryPending;
+    private final android.os.Handler retryHandler = new android.os.Handler(getMainLooper());
+    /** 同一题连续答错次数，最多重练 3 次就放行，避免死循环挫败。 */
+    private int retryCount;
     private int[] elapsed;
     private TextView qText;
     private TextView progressText;
     private LinearLayout optBox;
     private Button nextBtn;
+    // 2.9.70：错题教学面板 + 自动前进提示
+    private LinearLayout teachPanel;
+    private TextView teachWrong;
+    private TextView teachRight;
+    private TextView teachHow;
+    private TextView progressHint;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -156,23 +178,73 @@ public class ChallengeGameActivity extends Activity {
         optBox.setOrientation(LinearLayout.VERTICAL);
         oCol.addView(optBox);
 
-        // 2.9.69：选项和「下一题」必须视觉隔离 —— 原来紧贴在一起，
-        // 孩子还没选就误点下一题。这里加一个明显的间隔 + 只读提示。
-        TextView spacer = new TextView(this);
-        spacer.setText("选一个答案，再点下面的按钮");
-        spacer.setTextSize(13);
-        spacer.setTextColor(KidsUi.MUTED);
-        spacer.setGravity(android.view.Gravity.CENTER);
-        spacer.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 8));
-        oCol.addView(spacer);
+        // 2.9.70：错题教学面板 —— 答错时在这里说清三件事：错在哪、正确答案是什么、
+        // 怎么做的（解析）。平时隐藏，选完答案且判错才出现。
+        teachPanel = new LinearLayout(this);
+        teachPanel.setOrientation(LinearLayout.VERTICAL);
+        teachPanel.setVisibility(android.view.View.GONE);
+        teachPanel.setPadding(Ui.dp(this, 14), Ui.dp(this, 12),
+                Ui.dp(this, 14), Ui.dp(this, 12));
+        teachPanel.setBackground(Ui.round(KidsUi.PANEL_BG, 14, this));
+        oCol.addView(teachPanel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        nextBtn = Ui.primary(this, "下一题 →", v -> next());
+        teachWrong = new TextView(this);
+        teachWrong.setTextSize(15);
+        teachWrong.setTextColor(KidsUi.BAD_TXT);
+        teachWrong.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        teachPanel.addView(teachWrong);
+
+        teachRight = new TextView(this);
+        teachRight.setTextSize(15);
+        teachRight.setTextColor(KidsUi.OK_TXT);
+        teachRight.setPadding(0, Ui.dp(this, 6), 0, 0);
+        teachPanel.addView(teachRight);
+
+        teachHow = new TextView(this);
+        teachHow.setTextSize(14);
+        teachHow.setTextColor(KidsUi.INK);
+        teachHow.setLineSpacing(Ui.dp(this, 3), 1f);
+        teachHow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        teachPanel.addView(teachHow);
+
+        // 2.9.70：进度提示（选完自动进入下一题，不再需要手动点按钮）
+        progressHint = new TextView(this);
+        progressHint.setTextSize(13);
+        progressHint.setTextColor(KidsUi.MUTED);
+        progressHint.setGravity(android.view.Gravity.CENTER);
+        progressHint.setText("选好就自动进入下一题");
+        progressHint.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 4));
+        oCol.addView(progressHint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 「下一题」按钮保留但默认隐藏：仅在网络判分失败时兜底使用
+        // 2.9.70：点这个按钮只走兜底路径（网络失败时），正常流程不显示
+        nextBtn = Ui.primary(this, "下一题 →", v -> {
+            new android.os.Handler(getMainLooper()).postDelayed(
+                    this::advanceAfterAnswer, 350L);
+        });
         nextBtn.setEnabled(false);
+        nextBtn.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56));
         nlp.topMargin = Ui.dp(this, 10);
         nlp.bottomMargin = Ui.dp(this, 8);
         oCol.addView(nextBtn, nlp);
+
+        // 点选项区下方的提示文字也能提前翻页（大目标，孩子好点）
+        if (progressHint != null) {
+            progressHint.setOnClickListener(v -> {
+                if (retryPending) {
+                    // 重练等待中：点提示立刻重来这道题（而不是跳过）
+                    retryPending = false;
+                    retryHandler.removeCallbacksAndMessages(null);
+                    showQuestion(false);
+                } else if (answeredThis) {
+                    advanceAfterAnswer();
+                }
+            });
+        }
 
         startChallenge();
     }
@@ -206,6 +278,8 @@ public class ChallengeGameActivity extends Activity {
                 questions = o.optJSONArray("questions");
                 levelNo = o.optInt("level_no", 1);
                 isBoss = o.optBoolean("is_boss", false);
+                // 3.9.0：每日练习（记忆曲线）——不闯关，只练今天的 10 题
+                dailyMode = o.optBoolean("daily", false);
                 if (token.isEmpty() || questions == null || questions.length() == 0) {
                     final String err = o.optString("error", "出题失败");
                     runOnUiThread(() -> {
@@ -233,6 +307,11 @@ public class ChallengeGameActivity extends Activity {
     }
 
     private void showQuestion() {
+        showQuestion(true);
+    }
+
+    /** freshDeal=true = 新题（重建顺序）；false = 重练同一题（沿用重排后的顺序）。 */
+    private void showQuestion(boolean freshDeal) {
         if (finished) {
             return;                  // 已出结果，不再重绘/重复提交
         }
@@ -247,11 +326,29 @@ public class ChallengeGameActivity extends Activity {
             return;
         }
         questionShownAt = System.currentTimeMillis();
+        if (freshDeal) {
+            retryHandler.removeCallbacksAndMessages(null);
+            retryPending = false;
+            retryCount = 0;
+        }
+        // 2.9.70：切题时收起上一题的教学面板、还原进度文案
+        hideTeachPanel();
+        if (progressHint != null) {
+            progressHint.setText(retryPending ? "再想一想，重来一次这道题"
+                    : "选好就自动进入下一题");
+        }
+        answeredThis = false;
         // 2.9.69：闯关感 —— 关卡标题、宝石进度、连击
         if (levelTitle != null) {
-            levelTitle.setText((isBoss ? "👾 BOSS 关 · 第 " + levelNo + " 关"
-                    : "🎮 第 " + levelNo + " 关") + "  ·  " + subject);
-            levelTitle.setTextColor(isBoss ? KidsUi.CTA_TOP : KidsUi.INK);
+            if (dailyMode) {
+                // 3.9.0：每日练习不是闯关，标题用「今天的练习」
+                levelTitle.setText("🌱 今天练一练  ·  " + subject);
+                levelTitle.setTextColor(KidsUi.OK_TXT);
+            } else {
+                levelTitle.setText((isBoss ? "👾 BOSS 关 · 第 " + levelNo + " 关"
+                        : "🎮 第 " + levelNo + " 关") + "  ·  " + subject);
+                levelTitle.setTextColor(isBoss ? KidsUi.CTA_TOP : KidsUi.INK);
+            }
         }
         if (gemView != null && optBox != null) {
             // 用新的宝石进度替换旧的
@@ -266,32 +363,47 @@ public class ChallengeGameActivity extends Activity {
             }
         }
         answeredThis = false;
-        if (current == 0) {
-            heartsLeft = 1;          // 每关 1 颗护心
+        if (current == 0 && freshDeal) {
+            heartsLeft = HEARTS_MAX;   // 3.9.0：每日练习 10 题，给 3 颗护心
             updateHearts();
         }
-        progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
+        if (dailyMode) {
+            progressText.setText("今天第 " + (current + 1) + " / " + questions.length() + " 题");
+        } else {
+            progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
+        }
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
         JSONArray opts = q.optJSONArray("options");
         if (opts == null) {
             return;
         }
-        for (int i = 0; i < opts.length(); i++) {
-            final int idx = i;
-            Button b = Ui.primary(this, opts.optString(i), v -> {
+        final int optN = opts.length();
+        if (freshDeal || dealOrder == null || dealOrder.length != optN) {
+            dealOrder = new int[optN];
+            for (int i = 0; i < optN; i++) {
+                dealOrder[i] = i;
+            }
+        }
+        for (int disp = 0; disp < optN; disp++) {
+            final int idx = dealOrder[disp];   // 展示位置 → 原始下标
+            Button b = Ui.primary(this, opts.optString(idx), v -> {
                 if (answeredThis) {
                     return;              // 本题已作答，忽略重复点击
                 }
                 answeredThis = true;
-                choices[current] = idx;
+                // 3.9.6：重练等待期内孩子提前作答了 —— 撤销旧的定时回调，
+                // 否则 3.5 秒后它还会把孩子硬拉回这道题。
+                retryPending = false;
+                retryHandler.removeCallbacksAndMessages(null);
+                choices[current] = idx;  // 交卷用原始下标，服务端才判得对
                 nextBtn.setEnabled(true);
                 nextBtn.setAlpha(1f);
                 // 2.9.69：锁定所有选项（本题已作答，不能再改）
                 for (int j = 0; j < optBox.getChildCount(); j++) {
                     optBox.getChildAt(j).setEnabled(false);
                     optBox.getChildAt(j).setBackground(
-                            Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                            Ui.round(dealOrder[j] == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
                 }
                 // **单题即时判分**：答对弹跳、答错抖动+标绿正确项
                 judgeAnswer(current, idx, v);
@@ -325,6 +437,112 @@ public class ChallengeGameActivity extends Activity {
         }
     }
 
+    /**
+     * 2.9.70：错题教学面板。
+     *
+     * <p>用户原话："做错题要及时展示：为什么错了？这道题应该是什么？怎么做？"
+     * 三行分别对应 teachWrong（错在哪）/ teachRight（正确答案）/ teachHow（解析）。
+     *
+     * <p>正确答案文本不来自服务端下发的 answer_key（防刷题），而是用客户端已有的
+     * 选项文本 + answer 接口返回的 right 下标拼出，所以不需要改服务端。
+     */
+    private void showTeachPanel(int index, int choice, int rightIdx) {
+        if (teachPanel == null) {
+            return;
+        }
+        org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
+        if (q == null) {
+            return;
+        }
+        String chosenText = "";
+        String rightText = "";
+        org.json.JSONArray opts = q.optJSONArray("options");
+        if (opts != null) {
+            if (choice >= 0 && choice < opts.length()) {
+                chosenText = opts.optString(choice);
+            }
+            if (rightIdx >= 0 && rightIdx < opts.length()) {
+                rightText = opts.optString(rightIdx);
+            }
+        }
+        // ① 为什么错：孩子选了什么、正确答案是什么
+        teachWrong.setText("你选了「" + (chosenText.isEmpty() ? "—" : chosenText)
+                + "」，正确答案是「" + (rightText.isEmpty() ? "见下" : rightText) + "」");
+        // ② 这道题应该是什么：题干 + 正确答案
+        teachRight.setText("✅ 正确答案：" + (rightText.isEmpty() ? "看解析" : rightText));
+        // ③ 怎么做：解析（题库 explanation 字段，服务端 start 时已下发）
+        String expl = q.optString("explanation", "").trim();
+        teachHow.setText(expl.isEmpty() ? "📖 这道题记住：" + (rightText.isEmpty() ? "上面那个答案" : rightText)
+                : "📖 怎么想：" + expl);
+        teachPanel.setVisibility(android.view.View.VISIBLE);
+        KidsUi.pop(teachPanel);
+    }
+
+    private void hideTeachPanel() {
+        if (teachPanel != null) {
+            teachPanel.setVisibility(android.view.View.GONE);
+        }
+    }
+
+    /**
+     * 3.9.6：把当前题的选项顺序打乱，用于答错后的重练。
+     * 只改 dealOrder（展示映射），题干/选项文本/正确答案下标全不动 ——
+     * 服务端 answer_key 和交卷判分都认原始下标，所以完全不用改服务端。
+     * 保证至少有一个位置变化，避免"换个顺序"却和原来一样。
+     */
+    private void reshuffleCurrent() {
+        if (dealOrder == null || dealOrder.length < 2) {
+            return;
+        }
+        int[] old = dealOrder.clone();
+        for (int attempt = 0; attempt < 8; attempt++) {
+            java.util.Random rnd = new java.util.Random();
+            for (int i = dealOrder.length - 1; i > 0; i--) {
+                int j = rnd.nextInt(i + 1);
+                int t = dealOrder[i];
+                dealOrder[i] = dealOrder[j];
+                dealOrder[j] = t;
+            }
+            boolean changed = false;
+            for (int i = 0; i < old.length; i++) {
+                if (old[i] != dealOrder[i]) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
+                break;
+            }
+        }
+        choices[current] = -1;   // 清掉上次选错的记录，重练算一次新作答
+    }
+
+    /**
+     * 2.9.70：选完答案后自动进入下一题（或最后一题交卷），不用孩子再点一次。
+     *
+     * <p>判分是网络请求，回到主线程时再延迟 1.6 秒 —— 留出时间让孩子看清
+     * 对错和解析，然后自动翻页。孩子想提前走可以点屏幕（tapToAdvance）。
+     */
+    private void postAutoNext() {
+        if (progressHint != null) {
+            progressHint.setText(current == questions.length() - 1 ? "正在交卷…" : "马上进入下一题…");
+        }
+        final android.os.Handler h = new android.os.Handler(getMainLooper());
+        h.removeCallbacksAndMessages(null);
+        h.postDelayed(this::advanceAfterAnswer, 1600L);
+    }
+
+    private void advanceAfterAnswer() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (current >= questions.length() - 1) {
+            submit();
+            return;
+        }
+        next();
+    }
+
     private void judgeAnswer(int index, int choice, android.view.View clicked) {
         org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
         if (q == null || token == null || token.isEmpty()) {
@@ -345,6 +563,24 @@ public class ChallengeGameActivity extends Activity {
                 ok = o.optBoolean("correct", false);
                 right = o.optInt("right", -1);
             } catch (Throwable ignored) {
+                // 2.9.70：判分失败不能静默 —— 否则题目卡住不动，孩子以为坏了。
+                // 不知道对错时不能自动翻页，改用「下一题」按钮兜底。
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    retryPending = false;
+                    retryHandler.removeCallbacksAndMessages(null);
+                    hideTeachPanel();
+                    if (nextBtn != null) {
+                        nextBtn.setVisibility(android.view.View.VISIBLE);
+                        nextBtn.setEnabled(true);
+                    }
+                    if (progressHint != null) {
+                        progressHint.setText("网络不太稳，点下面的「下一题」继续");
+                    }
+                });
+                return;
             }
             final boolean okf = ok;
             final int r = right;
@@ -355,22 +591,46 @@ public class ChallengeGameActivity extends Activity {
                 if (okf) {
                     KidsUi.pop(clicked);
                     combo++;
+                    hideTeachPanel();
                     Toast.makeText(this, "答对了！", Toast.LENGTH_SHORT).show();
+                    // 2.9.70：答对直接走，不用额外点按钮
+                    postAutoNext();
                 } else {
                     KidsUi.shake(clicked);
                     combo = 0;
                     // 扣一颗护心
                     heartsLeft = Math.max(0, heartsLeft - 1);
                     updateHearts();
-                    if (r >= 0 && optBox != null && r < optBox.getChildCount()) {
-                        optBox.getChildAt(r).setBackground(
-                                Ui.round(KidsUi.OK_TXT, 12, this));
+                    // 答错时把绿色标给正确项，并展开教学面板
+                    if (r >= 0 && optBox != null) {
+                        for (int disp = 0; disp < optBox.getChildCount(); disp++) {
+                            if (dealOrder != null && disp < dealOrder.length
+                                    && dealOrder[disp] == r) {
+                                optBox.getChildAt(disp).setBackground(
+                                        Ui.round(KidsUi.OK_TXT, 12, this));
+                                break;
+                            }
+                        }
                     }
-                    Toast.makeText(this, "再想想～", Toast.LENGTH_SHORT).show();
-                }
-                if (heartsLeft <= 0 && nextBtn != null) {
-                    // 心用完：本题后直接结算，避免孩子白做
-                    nextBtn.setText("结算 →");
+                    showTeachPanel(index, choice, r);
+                    // 3.9.6：答错立即重练 —— 同组内换个选项顺序再问一遍，
+                    // 直到答对才往前走。教学面板已经把正确答案说清楚了，
+                    // 孩子看完立刻重做，记得住；选项重排避免死记位置。
+                    retryCount++;
+                    if (GuardState.retryOnWrong(this) && retryCount <= 3) {
+                        retryPending = true;
+                        reshuffleCurrent();
+                        retryHandler.removeCallbacksAndMessages(null);
+                        retryHandler.postDelayed(() -> {
+                            if (retryPending && !isFinishing() && !isDestroyed()) {
+                                retryPending = false;
+                                showQuestion(false);
+                            }
+                        }, 3500L);   // 留出时间读完教学面板再重来
+                    } else {
+                        // 3.9.0：关掉重练时沿用旧节奏，每日练习不因护心用完而中止
+                        postAutoNext();
+                    }
                 }
                 if (comboView != null) {
                     if (combo >= 2) {
@@ -389,6 +649,11 @@ public class ChallengeGameActivity extends Activity {
         if (choices[current] < 0) {
             Toast.makeText(this, "选一个答案吧", Toast.LENGTH_SHORT).show();
             return;
+        }
+        // 2.9.70：兜底按钮用过一次就收起来，回到自动翻页的常态
+        if (nextBtn != null) {
+            nextBtn.setVisibility(android.view.View.GONE);
+            nextBtn.setEnabled(false);
         }
         // 2.9.69：记录本题耗时（毫秒），否则老师端"答题耗时"全是0
         if (elapsed != null && current < elapsed.length) {
@@ -412,10 +677,17 @@ public class ChallengeGameActivity extends Activity {
         box.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText(passed ? "🎉 过关！" : "差一点，再来一次！");
+        if (dailyMode) {
+            // 3.9.0：每日练习不判过关，只鼓励「今天练完了」
+            title.setText(correct >= total ? "🏆 全对，太棒了！"
+                    : (correct * 2 >= total ? "🎉 今天练完啦！" : "💪 练完了，明天再来！"));
+            title.setTextColor(correct * 2 >= total ? KidsUi.OK_TXT : KidsUi.CTA_TOP);
+        } else {
+            title.setText(passed ? "🎉 过关！" : "差一点，再来一次！");
+            title.setTextColor(passed ? KidsUi.OK_TXT : KidsUi.BAD_TXT);
+        }
         title.setTextSize(26);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(passed ? KidsUi.OK_TXT : KidsUi.BAD_TXT);
         title.setGravity(android.view.Gravity.CENTER);
         box.addView(title);
 
@@ -427,8 +699,14 @@ public class ChallengeGameActivity extends Activity {
         box.addView(starView, slp);
 
         TextView detail = new TextView(this);
-        detail.setText("答对 " + correct + " / " + total
-                + "\n累计闯过 " + levels + " 关");
+        if (dailyMode) {
+            detail.setText("今天答对 " + correct + " / " + total + " 题"
+                    + (correct >= total ? "\n全部搞定，明天继续 🌟"
+                       : "\n做错的题明天会再来找你"));
+        } else {
+            detail.setText("答对 " + correct + " / " + total
+                    + "\n累计闯过 " + levels + " 关");
+        }
         detail.setTextSize(15);
         detail.setTextColor(KidsUi.MUTED);
         detail.setGravity(android.view.Gravity.CENTER);
@@ -534,6 +812,10 @@ public class ChallengeGameActivity extends Activity {
                 runOnUiThread(() -> {
                     finished = true;
                     submitting.set(false);
+                    // 3.9.3：挣时长模式下按星级差异化奖励（1/2/3 星各值多少分钟）
+                    // 直接结算这一局，不再走 noteStarsEarned 的整星累计，
+                    // 否则「3 星」和「1 星」拿到一样的时长
+                    GuardState.settleStars(this, stars);
                     showResult(passed, correct, total, levels, stars, expl);
                 });
             } catch (Exception e) {

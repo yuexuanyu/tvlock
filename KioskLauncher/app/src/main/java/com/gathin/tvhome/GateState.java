@@ -51,9 +51,9 @@ public final class GateState {
     private final WatchClock restClock = new WatchClock();
 
     /** 闸门配置，每次 tick 前刷新一次（读文件很便宜，15 秒一次）。
-     *  默认值就是家里在用的值：10 分钟答 5 道，30 分钟休息 10 分钟。
+     *  默认值就是家里在用的值：45 分钟答 5 道，休息 10 分钟（现场正式默认 45/10）。
      *  这样即使没人用 ADB 下发配置，电视的行为也是对的。 */
-    private int watchMinutes = 10;
+    private int watchMinutes = 45;
     /** 2.2.12：每天最多看多少分钟（0 = 不限）。与 watchMinutes 是两本账：一个管节奏，一个管总量。 */
     private int dailyLimitMinutes = 0;
     private int questionsPerRound = 5;

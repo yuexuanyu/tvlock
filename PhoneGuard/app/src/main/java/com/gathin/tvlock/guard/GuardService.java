@@ -497,13 +497,42 @@ public class GuardService extends Service {
 
         // 2.9.68：闯关是学习不是"看视频"，不累计观看时长；
         // 但 lastTickAt 已在上面推进，退出闯关后不会被一次性补算进来。
+        // 3.9.2：挣时长模式下，亮屏时间在答题时**不扣**（StudyOnTV 的核心正反馈），
+        // 只有真的切到受控应用才从余额里花。
         if (!caughtUp && !inChallenge) {
-            GuardState.addUsedMs(this, delta);
+            if (GuardState.earnMode(this)) {
+                GuardState.addEarnTodayUsedMs(this, delta);
+            } else {
+                GuardState.addUsedMs(this, delta);
+            }
         }
 
         // 到点弹题（3 秒防抖，避免连续弹）
         // 2.9.68：闯关中不弹答题锁（改成跳过整段），但休息分支在下面照常执行。
-        if (GuardState.leftMs(this) <= 0L && !inChallenge) {
+        // 3.9.2：挣时长模式下弹题判据用 quotaLeftMs（余额可能为 0，此时该锁），
+        // 固定模式等价于原来的 leftMs。
+        // 3.9.4：时段控制 —— MODE_LOCK_OUT 在「不允许的时段」直接锁，不看额度。
+        // 这一条是硬规则，优先级高于答题：家长设了 22:00 之后不许用，
+        // 那就是不许用，答多少题都不该解锁（否则熬夜答题反而成了奖励）。
+        boolean scheduleLock = GuardState.scheduleLockedNow(this);
+        if (!scheduleLock) {
+            // 3.9.4：时段恢复后把锁定浮层撤掉（否则会一直挡着）
+            QuizOverlay.hideScheduleLock();
+        }
+        if (scheduleLock && !inChallenge
+                && now - GuardState.lastQuizMs(this) > 3000L) {
+            long nextAt = GuardState.nextAllowedAt(this);
+            GuardState.markQuiz(this);
+            boolean ovOk = Settings.canDrawOverlays(this)
+                    && QuizOverlay.showScheduleLock(this, nextAt);
+            if (!ovOk) {
+                notifyQuizFullScreen();
+            }
+            GuardState.setQuizFailReason(this, ovOk ? "时段控制：超出允许时段"
+                    : "时段控制：无悬浮窗权限，仅答题页");
+            return;
+        }
+        if (GuardState.quotaLeftMs(this) <= 0L && !inChallenge) {
             if (now - GuardState.lastQuizMs(this) > 3000L) {
                 GuardState.markQuiz(this);
                 if (inGame) {
@@ -863,11 +892,15 @@ public class GuardService extends Service {
      * 哪个先到就报哪个，其余信息收进展开态。
      */
     private String notiText() {
-        long left = GuardState.leftMs(this);
-        long restLeft = GuardState.restLeftMs(this);
+        // 3.9.2：挣时长模式下报的是「赚到的余额」，不是固定额度剩余
+        long left = GuardState.quotaLeftMs(this);
+        if (GuardState.earnMode(this) && left <= 0L) {
+            return "答题闯关赚时间 · 答对加时长";
+        }
         if (left <= 0L) {
             return "该答题了 · 答对 " + GuardState.questionsPerRound(this) + " 道";
         }
+        long restLeft = GuardState.restLeftMs(this);
         // 两者都有时，报「更近的那个」
         boolean quizFirst = restLeft < 0L || left <= restLeft;
         if (quizFirst) {
@@ -878,15 +911,19 @@ public class GuardService extends Service {
 
     /** 展开后的详情（下拉通知栏才看到），三行说清全部状态。 */
     private String notiDetail() {
-        long used = GuardState.usedMs(this) / 60_000L;
+        // 3.9.2：挣时长模式下「今天已用」读的是 earn_used_ms，不是旧 used_ms
+        long used = GuardState.earnMode(this)
+                ? GuardState.earnTodayUsedMs(this) / 60_000L
+                : GuardState.usedMs(this) / 60_000L;
         StringBuilder sb = new StringBuilder();
         sb.append("今天已用 ").append(used).append(" 分钟");
         long restLeft = GuardState.restLeftMs(this);
         if (restLeft >= 0L) {
             sb.append("\n休息眼睛：").append(restLeft <= 0L ? "该休息了" : mmss(restLeft) + "后");
         }
-        long left = GuardState.leftMs(this);
-        sb.append("\n答题：").append(left <= 0L ? "待答" : mmss(left) + "后");
+        long left = GuardState.quotaLeftMs(this);
+        sb.append("\n").append(GuardState.earnMode(this) ? "赚取余额：" : "答题：")
+                .append(left <= 0L ? "待答" : mmss(left) + "后");
         return sb.toString();
     }
 

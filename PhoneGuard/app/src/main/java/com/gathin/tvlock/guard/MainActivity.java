@@ -1544,20 +1544,179 @@ public class MainActivity extends Activity {
             card.addView(title);
 
             TextView info = new TextView(this);
-            info.setText("今天 " + (today == null ? 0 : today.optInt("watched_minutes"))
-                    + " 分钟 · 答题 " + (today == null ? 0 : today.optInt("answered")) + " 道"
-                    + "　规则：看满 " + (gate == null ? "-" : gate.optString("watch_minutes"))
-                    + " 分钟答 " + (gate == null ? "-" : gate.optString("questions_per_round")) + " 道");
+            // 3.9.2：挣时长模式下文案与规则说明都跟着变，避免家长以为没生效
+            boolean earn = GuardState.earnMode(this);
+            long leftMin = GuardState.quotaLeftMs(this) / 60000;
+            String infoText;
+            if (earn) {
+                infoText = "今天已用 " + (today == null ? 0 : today.optInt("watched_minutes"))
+                        + " 分钟 · 答题 " + (today == null ? 0 : today.optInt("answered")) + " 道"
+                        + "　赚到的余额 " + leftMin + " 分钟"
+                        + "　奖励：" + fmtStarRewardText(this);
+            } else {
+                infoText = "今天 " + (today == null ? 0 : today.optInt("watched_minutes"))
+                        + " 分钟 · 答题 " + (today == null ? 0 : today.optInt("answered")) + " 道"
+                        + "　规则：看满 " + (gate == null ? "-" : gate.optString("watch_minutes"))
+                        + " 分钟答 " + (gate == null ? "-" : gate.optString("questions_per_round")) + " 道";
+            }
+            info.setText(infoText);
             info.setTextSize(13);
             info.setTextColor(Ui.SUB);
             info.setPadding(0, dp(4), 0, dp(8));
             card.addView(info);
 
+            // ── 3.9.2：赞时长模式开关 ────────────────────────
+            // StudyOnTV 的核心正反馈：答对赚时间，而不是"做完题还是只有 45 分钟"。
+            // 默认关（老用户行为不变），开后余额独立计算，答题时间不扣。
+            {
+                Switch earnSw = new Switch(this);
+                earnSw.setText("赞时长模式（答对赚时间）");
+                earnSw.setTextSize(14);
+                earnSw.setChecked(GuardState.earnMode(this));
+                earnSw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setEarnMode(this, on);
+                    if (!on) {
+                        Toast.makeText(this, "已切回固定时长模式", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "已开启：答对题目往余额里加时间，每日上限 "
+                                + GuardState.earnCapMin(this) + " 分钟", Toast.LENGTH_LONG).show();
+                    }
+                    refresh();
+                });
+                earnSw.setPadding(0, dp(6), 0, dp(2));
+                card.addView(earnSw);
+
+                TextView earnHint = new TextView(this);
+                earnHint.setText("开启后：答题闯关不扣时间，答对按星级加时间"
+                        + "（默认 1 星 1 分钟 / 2 星 3 分钟 / 3 星 5 分钟），"
+                        + "余额用完才锁定。每日赚得上限可设 0 = 不限。");
+                earnHint.setTextSize(12);
+                earnHint.setTextColor(Ui.SUB);
+                earnHint.setPadding(0, 0, 0, dp(8));
+                card.addView(earnHint);
+
+                LinearLayout capRow = new LinearLayout(this);
+                capRow.setOrientation(LinearLayout.HORIZONTAL);
+                capRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView capLabel = new TextView(this);
+                capLabel.setText("每日赚得上限（分钟，0=不限）");
+                capLabel.setTextSize(13);
+                capLabel.setTextColor(Ui.INK);
+                capLabel.setPadding(0, dp(4), dp(10), dp(4));
+                capRow.addView(capLabel);
+                EditText capEdit = new EditText(this);
+                capEdit.setText(String.valueOf(GuardState.earnCapMin(this)));
+                capEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                capEdit.setTextSize(13);
+                capEdit.setSingleLine(true);
+                capEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
+                capRow.addView(capEdit);
+                capRow.addView(smallBtn("保存上限", () -> {
+                    int v = 0;
+                    try {
+                        v = Integer.parseInt(capEdit.getText().toString().trim());
+                    } catch (Exception e) {
+                        v = 0;
+                    }
+                    GuardState.setEarnCapMin(this, v);
+                    Toast.makeText(this, "上限已设为 " + (v <= 0 ? "不限" : v + " 分钟"),
+                            Toast.LENGTH_SHORT).show();
+                }));
+                card.addView(capRow);
+
+                // 3.9.3：星级差异化奖励 —— 1/2/3 星各值多少分钟（支持一位小数）
+                TextView starHint = new TextView(this);
+                starHint.setText("答得越准给得越多：3 星那局又快又准，1 星是磕磕绊绊蒙对的。");
+                starHint.setTextSize(12);
+                starHint.setTextColor(Ui.INK);
+                starHint.setPadding(0, dp(6), 0, dp(2));
+                card.addView(starHint);
+
+                EditText[] starEdits = new EditText[3];
+                String[] starNames = {"1 星", "2 星", "3 星"};
+                for (int si = 1; si <= 3; si++) {
+                    LinearLayout starRow = new LinearLayout(this);
+                    starRow.setOrientation(LinearLayout.HORIZONTAL);
+                    starRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    TextView starLabel = new TextView(this);
+                    starLabel.setText(starNames[si - 1] + " 值多少分钟");
+                    starLabel.setTextSize(13);
+                    starLabel.setTextColor(Ui.INK);
+                    starLabel.setPadding(0, dp(4), dp(10), dp(4));
+                    starRow.addView(starLabel);
+                    EditText starEdit = new EditText(this);
+                    int tenths = GuardState.earnStarTenths(this, si);
+                    starEdit.setText(String.format(java.util.Locale.US, "%.1f", tenths / 10.0));
+                    starEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                            | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                    starEdit.setTextSize(13);
+                    starEdit.setSingleLine(true);
+                    starEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    starRow.addView(starEdit);
+                    starEdits[si - 1] = starEdit;
+                    card.addView(starRow);
+                }
+                card.addView(smallBtn("保存星级奖励", () -> {
+                    for (int si = 1; si <= 3; si++) {
+                        double v = 0;
+                        try {
+                            v = Double.parseDouble(
+                                    starEdits[si - 1].getText().toString().trim());
+                        } catch (Exception e) {
+                            continue;
+                        }
+                        int tenths = (int) Math.round(Math.max(0, v) * 10);
+                        GuardState.setEarnStarTenths(this, si, tenths);
+                    }
+                    Toast.makeText(this,
+                            "已保存：" + fmtStarRewardText(this), Toast.LENGTH_SHORT).show();
+                }));
+
+                // 3.9.6：答错立即重练（StudyOnTV 借鉴项）——答错不直接翻页，
+                // 换个选项顺序把同一题再问一遍，直到答对（最多 3 次）。
+                {
+                    Switch retrySw = new Switch(this);
+                    retrySw.setText("答错立即重练（同题换个顺序再做）");
+                    retrySw.setTextSize(14);
+                    retrySw.setChecked(GuardState.retryOnWrong(this));
+                    retrySw.setOnCheckedChangeListener((b, on) -> {
+                        GuardState.setRetryOnWrong(this, on);
+                        Toast.makeText(this, on ? "已开启：答错会换个选项顺序重来，直到答对"
+                                : "已关闭：答错按原节奏直接进入下一题", Toast.LENGTH_SHORT).show();
+                    });
+                    retrySw.setPadding(0, dp(6), 0, dp(8));
+                    card.addView(retrySw);
+                }
+
+                // 3.9.7：锁定时禁止改系统设置（StudyOnTV 借鉴项）——
+                // 锁定态下孩子溜进设置关权限/卸载时，无障碍服务自动踢回桌面。
+                {
+                    Switch blockSw = new Switch(this);
+                    blockSw.setText("锁定时禁止改系统设置（防关权限/卸载）");
+                    blockSw.setTextSize(14);
+                    blockSw.setChecked(GuardState.blockSettingsWhenLocked(this));
+                    blockSw.setOnCheckedChangeListener((b, on) -> {
+                        GuardState.setBlockSettingsWhenLocked(this, on);
+                        Toast.makeText(this, on ? "已开启：锁定时间进设置会自动退出"
+                                        : "已关闭：锁定时间也能进系统设置",
+                                Toast.LENGTH_SHORT).show();
+                    });
+                    blockSw.setPadding(0, dp(6), 0, dp(8));
+                    card.addView(blockSw);
+                }
+
+                addScheduleCard(card);
+            }
+
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.addView(smallBtn("免打扰 1h", () -> sendCmdAsync(id, "pause", 60)));
-            row.addView(smallBtn("放行", () -> sendCmdAsync(id, "release", 0)));
-            row.addView(smallBtn("强制休息", () -> sendCmdAsync(id, "force_rest", 15)));
+            // 2.9.69：文案说清"1 小时内不弹题"，并在发命令后给反馈
+            row.addView(smallBtn("暂停 1 小时", () ->
+                    sendCmdAsync(id, "pause", 60, "已暂停 1 小时，期间不弹题")));
+            row.addView(smallBtn("放行", () ->
+                    sendCmdAsync(id, "release", 0, "已放行，孩子可以继续使用")));
+            row.addView(smallBtn("强制休息", () ->
+                    sendCmdAsync(id, "force_rest", 15, "已下发强制休息 15 分钟")));
             card.addView(row);
             deviceBox.addView(card);
         }
@@ -1582,6 +1741,231 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 3.9.4：时段控制设置 —— 一星期 × 48 格的网格。
+     *
+     * <p>交互取舍：336 个格子逐个点太累，所以每格只有 12dp 宽（一行 48 格刚好铺满），
+     * 顶部给整行开关（点「一 / 二 …」列头整列切换），再加两个最常用模板
+     * （睡觉时间、上学日）一键铺好，家长基本只用点模板。
+     */
+    private void addScheduleCard(LinearLayout card) {
+        card.addView(Ui.title(this, "时段控制"));
+        TextView hint = new TextView(this);
+        hint.setText("画出「可以用手机」的时间。灰格 = 不许用，点了就锁屏提醒休息。"
+                + "不做任何设置 = 全天可用。");
+        hint.setTextSize(12);
+        hint.setTextColor(Ui.SUB);
+        hint.setPadding(0, 0, 0, dp(8));
+        card.addView(hint);
+
+        Switch sw = new Switch(this);
+        sw.setText("启用时段控制");
+        sw.setTextSize(14);
+        sw.setChecked(GuardState.scheduleOn(this));
+        card.addView(sw);
+
+        // 模式选择（两种语义，与 StudyOnTV 一致）
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
+        rg.setOrientation(android.widget.RadioGroup.VERTICAL);
+        android.widget.RadioButton rbLock = new android.widget.RadioButton(this);
+        rbLock.setText("允许时段外：锁定，不许用（睡觉/上课时间用这个）");
+        rbLock.setTextSize(13);
+        rbLock.setId(1001);
+        android.widget.RadioButton rbFree = new android.widget.RadioButton(this);
+        rbFree.setText("允许时段外：自由看，不锁");
+        rbFree.setTextSize(13);
+        rbFree.setId(1002);
+        rg.addView(rbLock);
+        rg.addView(rbFree);
+        rg.check(GuardState.scheduleMode(this) == GuardState.MODE_FREE_OUT ? 1002 : 1001);
+        card.addView(rg);
+
+        // 网格
+        final int cellW = dp(12);
+        final int cellH = dp(16);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        grid.setPadding(0, dp(10), 0, dp(6));
+
+        // 左侧行标签
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        String[] dayNames = {"日", "一", "二", "三", "四", "五", "六"};
+        for (int d = 0; d < 7; d++) {
+            TextView t = new TextView(this);
+            t.setText(dayNames[d]);
+            t.setTextSize(11);
+            t.setTextColor(Ui.INK);
+            t.setHeight(cellH);
+            t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            labels.addView(t);
+        }
+        grid.addView(labels);
+
+        final View[][] cells = new View[7][48];
+        for (int d = 0; d < 7; d++) {
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            for (int sl = 0; sl < 48; sl++) {
+                View v = new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cellW, cellH);
+                lp.setMargins(1, 1, 1, 1);
+                v.setLayoutParams(lp);
+                v.setBackgroundColor(GuardState.slotAllowed(this, d, sl)
+                        ? Ui.SOFT : Ui.SOFT_LINE);
+                final int fd = d;
+                final int fs = sl;
+                v.setOnClickListener(x -> {
+                    boolean nowOn = GuardState.slotAllowed(this, fd, fs);
+                    GuardState.setSlot(this, fd, fs, !nowOn);
+                    v.setBackgroundColor(!nowOn ? Ui.SOFT : Ui.SOFT_LINE);
+                });
+                cells[d][sl] = v;
+                col.addView(v);
+            }
+            grid.addView(col);
+        }
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(grid);
+        card.addView(hs);
+
+        // 模板 + 整行开关
+        final Runnable refreshGrid = () -> {
+            for (int d = 0; d < 7; d++) {
+                for (int sl = 0; sl < 48; sl++) {
+                    cells[d][sl].setBackgroundColor(GuardState.slotAllowed(this, d, sl)
+                            ? Ui.SOFT : Ui.SOFT_LINE);
+                }
+            }
+        };
+        LinearLayout tplRow = new LinearLayout(this);
+        tplRow.setOrientation(LinearLayout.HORIZONTAL);
+        tplRow.setPadding(0, dp(8), 0, dp(4));
+        tplRow.addView(smallBtn("睡觉时间 22-6:30", () -> {
+            GuardState.applySleepTemplate(this);
+            refreshGrid.run();
+            Toast.makeText(this, "已设为 22:00–06:30 不可用", Toast.LENGTH_SHORT).show();
+        }));
+        tplRow.addView(smallBtn("上学日 7-21:30", () -> {
+            GuardState.applySchoolTemplate(this);
+            refreshGrid.run();
+            Toast.makeText(this, "上学日 07:00–21:30 可用，周末放开", Toast.LENGTH_SHORT).show();
+        }));
+        card.addView(tplRow);
+
+        LinearLayout dayRow = new LinearLayout(this);
+        dayRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int d = 0; d < 7; d++) {
+            final int fd = d;
+            Button b = Ui.chip(this, dayNames[d], false, null);
+            b.setTextSize(12);
+            b.setOnClickListener(x -> {
+                // 整列切换：当前列哪怕有一格允许就全禁，全禁则全放开
+                boolean anyOn = false;
+                for (int sl = 0; sl < 48; sl++) {
+                    if (GuardState.slotAllowed(this, fd, sl)) {
+                        anyOn = true;
+                        break;
+                    }
+                }
+                GuardState.setDaySlots(this, fd, !anyOn);
+                refreshGrid.run();
+                Toast.makeText(this, "周" + dayNames[fd] + (anyOn ? " 整天禁用" : " 全天放开"),
+                        Toast.LENGTH_SHORT).show();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            lp.setMargins(1, 0, 1, 0);
+            b.setLayoutParams(lp);
+            dayRow.addView(b);
+        }
+        card.addView(dayRow);
+
+        // ---------- 节假日 ----------
+        LinearLayout holiBox = new LinearLayout(this);
+        holiBox.setOrientation(LinearLayout.VERTICAL);
+        holiBox.setPadding(0, dp(10), 0, 0);
+
+        TextView holiTitle = new TextView(this);
+        holiTitle.setText("节假日与调休");
+        holiTitle.setTextSize(15);
+        holiTitle.setTextColor(Ui.INK);
+        holiBox.addView(holiTitle);
+
+        TextView holiHint = new TextView(this);
+        holiHint.setText("放假的日子按周末规则走，调休上班的周六按上学日走。"
+                + "不用联网，下面是本地表，可以自己加（寒暑假记得填上）。");
+        holiHint.setTextSize(12);
+        holiHint.setTextColor(Ui.SUB);
+        holiHint.setPadding(0, dp(2), 0, dp(6));
+        holiBox.addView(holiHint);
+
+        Switch swHoliday = new Switch(this);
+        swHoliday.setText("节假日按周末规则");
+        swHoliday.setTextSize(14);
+        swHoliday.setChecked(GuardState.holidayAsWeekend(this));
+        holiBox.addView(swHoliday);
+
+        EditText holiEdit = new EditText(this);
+        holiEdit.setTextSize(12);
+        holiEdit.setHint("放假日期，如 2026-10-01,2026-10-02");
+        holiEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        holiEdit.setMinLines(2);
+        holiEdit.setMaxLines(4);
+        holiEdit.setText(GuardState.holidayDaysRaw(this));
+        holiBox.addView(holiEdit);
+
+        EditText workEdit = new EditText(this);
+        workEdit.setTextSize(12);
+        workEdit.setHint("调休上班日，如 2026-10-10");
+        workEdit.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        workEdit.setText(GuardState.workdaysRaw(this));
+        holiBox.addView(workEdit);
+
+        TextView holiStatus = new TextView(this);
+        holiStatus.setTextSize(12);
+        holiStatus.setTextColor(Ui.GOOD_TXT);
+        holiStatus.setPadding(0, dp(4), 0, dp(2));
+        holiStatus.setText("今天：" + (GuardState.isMakeupWorkday(this) ? "调休上班日（按上学日）"
+                : GuardState.isHolidayToday(this) ? "节假日（按周末）" : "普通日子"));
+        holiBox.addView(holiStatus);
+
+        LinearLayout holiRow = new LinearLayout(this);
+        holiRow.setOrientation(LinearLayout.HORIZONTAL);
+        int thisYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        holiRow.addView(smallBtn("按 " + thisYear + " 年填好", () -> {
+            GuardState.fillHolidayTable(this, thisYear);
+            holiEdit.setText(GuardState.holidayDaysRaw(this));
+            workEdit.setText(GuardState.workdaysRaw(this));
+            Toast.makeText(this, "已填入 " + thisYear + " 年节假日（" 
+                    + GuardState.holidayDaysRaw(this).split(",").length + " 天）",
+                    Toast.LENGTH_SHORT).show();
+        }));
+        holiRow.addView(smallBtn("保存节假日", () -> {
+            GuardState.setHolidayAsWeekend(this, swHoliday.isChecked());
+            GuardState.setHolidayDaysRaw(this, holiEdit.getText().toString());
+            GuardState.setWorkdaysRaw(this, workEdit.getText().toString());
+            holiEdit.setText(GuardState.holidayDaysRaw(this));
+            workEdit.setText(GuardState.workdaysRaw(this));
+            holiStatus.setText("今天：" + (GuardState.isMakeupWorkday(this) ? "调休上班日（按上学日）"
+                    : GuardState.isHolidayToday(this) ? "节假日（按周末）" : "普通日子"));
+            Toast.makeText(this, "节假日表已保存", Toast.LENGTH_SHORT).show();
+        }));
+        holiBox.addView(holiRow);
+        card.addView(holiBox);
+
+        card.addView(smallBtn("保存时段设置", () -> {
+            GuardState.setScheduleOn(this, sw.isChecked());
+            GuardState.setScheduleMode(this, rg.getCheckedRadioButtonId() == 1002
+                    ? GuardState.MODE_FREE_OUT : GuardState.MODE_LOCK_OUT);
+            String msg = sw.isChecked()
+                    ? "时段控制已开启（" + (rg.getCheckedRadioButtonId() == 1002
+                    ? "时段外自由看" : "时段外锁定") + "）"
+                    : "时段控制已关闭，全天可用";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        }));
+    }
+
     private Button smallBtn(String text, Runnable onClick) {
         Button b = Ui.chip(this, text, false, null);
         b.setOnClickListener(v -> onClick.run());
@@ -1591,7 +1975,12 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void sendCmdAsync(String device, String op, int minutes) {
+    /**
+     * 2.9.69：带自定义成功提示的版本。
+     * 原来的成功提示写死"已下发，设备最多 30 秒内执行"，
+     * 对"暂停 1 小时"这类操作没有说明效果，家长不知道是否生效。
+     */
+    private void sendCmdAsync(String device, String op, int minutes, String doneMsg) {
         new Thread(() -> {
             org.json.JSONObject args = new org.json.JSONObject();
             try {
@@ -1602,7 +1991,7 @@ public class MainActivity extends Activity {
             }
             final String err = RemoteSync.sendCmd(this, device, op, args);
             runOnUiThread(() -> {
-                Toast.makeText(this, err == null ? "已下发，设备最多 30 秒内执行"
+                Toast.makeText(this, err == null ? doneMsg
                         : ("失败：" + err), Toast.LENGTH_LONG).show();
                 refreshDevices();
             });
@@ -2265,5 +2654,25 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** 3.9.3：把三档星级单价说成一句人话，保存后给家长确认。 */
+    private static String fmtStarRewardText(android.content.Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        for (int si = 1; si <= 3; si++) {
+            int tenths = com.gathin.tvlock.guard.GuardState.earnStarTenths(ctx, si);
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append(si).append("星 ").append(fmtTenths(tenths)).append("分钟");
+        }
+        return sb.toString();
+    }
+
+    private static String fmtTenths(int tenths) {
+        if (tenths % 10 == 0) {
+            return String.valueOf(tenths / 10);
+        }
+        return String.format(java.util.Locale.US, "%.1f", tenths / 10.0);
     }
 }

@@ -31,3 +31,4 @@ keys-rotated/
 # 依赖与构建缓存（严禁入库）
 node_modules/
 **/node_modules/
+教学资料/

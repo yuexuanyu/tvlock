@@ -297,7 +297,7 @@ must_tv "开启无障碍总开关" "settings put secure accessibility_enabled 1"
 echo "[5/8] 通知监听保活（深待机被杀后自愈）"
 tv "cmd notification allow_listener ${PKG}/com.gathin.tvhome.GuardRevival" || true
 
-echo "[6/8] 阈值复位为 10 分钟 / 5 道题，并清零测试期累计时长"
+echo "[6/8] 阈值复位为 45 分钟观看 / 5 道题，并清零测试期累计时长"
 # 接收端 GateCommandReceiver（g32 起）强制 token：adminToken 或家长固定 PIN，二选一即可，
 # 二者都存 app 私有 SharedPreferences，adb shell 读不到。所以不带凭据时广播必然被拒——
 # 这里不再用 || true 吞掉失败，而是明确报出来，避免现场把「装完立刻弹题」误判成「修复没生效」。
@@ -311,7 +311,7 @@ if [ -n "${ADMIN}" ]; then
   TOKEN_ARGS=(--es token "${ADMIN}")
   if BCAST_OUT="$(tv am broadcast -a com.ts.launcher.action.GATE_CONFIG \
         -n "${PKG}/com.gathin.tvhome.GateCommandReceiver" \
-        --ei watch_minutes 10 --ei questions_per_round 5 \
+        --ei watch_minutes 45 --ei questions_per_round 5 \
         --ez reset_now true "${TOKEN_ARGS[@]}" 2>&1)"; then
     BCAST_RC=0
   else
