@@ -2,8 +2,10 @@ package com.gathin.tvlock.guard;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -49,6 +51,8 @@ public class ChallengeGameActivity extends Activity {
     private JSONArray questions;
     private int current;
     private int[] choices;
+    /** 3.9.11：书写题文本答案（与 choices 并行；选择题为 null）。 */
+    private String[] writeAnswers;
     /** 2.9.68：每题展示时刻，用于统计答题耗时（老师端明细）。 */
     private long questionShownAt;
     /** 2.9.69：交卷防重入，弱网连点只发一次 POST。 */
@@ -84,6 +88,12 @@ public class ChallengeGameActivity extends Activity {
     private TextView teachRight;
     private TextView teachHow;
     private TextView progressHint;
+    // 3.9.11 书写题：语文默写手写画板 + 英语拼写打字框（每次 showQuestion 重建）
+    private HandwritingView writePad;
+    private EditText writeInput;
+    /** 当前题是否书写题（决定 showQuestion/judge/submit 走文本分支）。 */
+    private boolean writeMode;
+    private String writeQtype = "choice";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -272,6 +282,9 @@ public class ChallengeGameActivity extends Activity {
                 req.put("child_id", childId);
                 req.put("subject", subject);
                 req.put("grade", grade);
+                // 3.9.12：声明支持书写题，服务端才把 write_cn/write_en 纳入本题池；
+                // 老客户端不传此标记，只会拿到纯选择题（服务端按此门控）。
+                req.put("supports_write", true);
                 if (practiceId > 0) req.put("practice_id", practiceId);
                 String resp = ConfigSync.challengePost(this,
                         "/api/v1/challenge/start", req.toString());
@@ -291,9 +304,11 @@ public class ChallengeGameActivity extends Activity {
                     return;
                 }
                 choices = new int[questions.length()];
+                writeAnswers = new String[questions.length()];
                 elapsed = new int[questions.length()];
                 for (int i = 0; i < choices.length; i++) {
                     choices[i] = -1;
+                    writeAnswers[i] = null;
                     elapsed[i] = 0;
                 }
                 current = 0;
@@ -328,6 +343,10 @@ public class ChallengeGameActivity extends Activity {
             return;
         }
         questionShownAt = System.currentTimeMillis();
+        // 3.9.11：重练/切题都清掉本题旧文本答案，画板与输入框会重建
+        if (writeAnswers != null && current < writeAnswers.length) {
+            writeAnswers[current] = null;
+        }
         if (freshDeal) {
             retryHandler.removeCallbacksAndMessages(null);
             retryPending = false;
@@ -376,6 +395,23 @@ public class ChallengeGameActivity extends Activity {
         }
         qText.setText(q.optString("stem", ""));
         optBox.removeAllViews();
+        writePad = null;
+        writeInput = null;
+        nextBtn.setEnabled(false);
+        nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
+        nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
+        // 3.9.11：书写题走打字框/手写画板，不下发选项、答案只在服务端
+        String qt = q.optString("qtype", "choice");
+        writeQtype = qt;
+        writeMode = "write_cn".equals(qt) || "write_en".equals(qt);
+        if (writeMode) {
+            renderWriteQuestion(q, qt);
+            if (progressHint != null) {
+                progressHint.setText("write_en".equals(qt)
+                        ? "拼出单词后点「提交答案」" : "写好后点「识别并提交」");
+            }
+            return;
+        }
         JSONArray opts = q.optJSONArray("options");
         if (opts == null) {
             return;
@@ -416,9 +452,90 @@ public class ChallengeGameActivity extends Activity {
             lp.bottomMargin = Ui.dp(this, 10);
             optBox.addView(b, lp);
         }
-        nextBtn.setEnabled(false);
-        nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
-        nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
+    }
+
+    /**
+     * 3.9.11：书写题 UI。write_en 用单行打字框（英文单词，无输入法泄题问题）；
+     * write_cn 用自绘手写画板 + ML Kit 离线 OCR（拼音打字会从候选词泄题，必须手写）。
+     * 两个提交按钮都把文本交给 judgeWriteAnswer，与选择题同一套即时判分/教学面板。
+     */
+    private void renderWriteQuestion(org.json.JSONObject q, String qt) {
+        boolean isEn = "write_en".equals(qt);
+        if (isEn) {
+            writeInput = Ui.edit(this, "拼出这个英文单词…", null,
+                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            writeInput.setSingleLine(true);
+            optBox.addView(writeInput);
+            Button submit = Ui.primary(this, "提交答案 ✓", v -> {
+                if (answeredThis) return;
+                String text = writeInput.getText() == null ? "" : writeInput.getText().toString().trim();
+                if (text.isEmpty()) {
+                    Toast.makeText(this, "先拼出单词再提交", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                answeredThis = true;
+                retryPending = false;
+                retryHandler.removeCallbacksAndMessages(null);
+                writeAnswers[current] = text;
+                writeInput.setEnabled(false);
+                judgeWriteAnswer(current, text, v);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56));
+            lp.topMargin = Ui.dp(this, 12);
+            optBox.addView(submit, lp);
+        } else {
+            TextView tip = new TextView(this);
+            tip.setText("✍️ 在下面格子里写出这几个字（手写）");
+            tip.setTextSize(14);
+            tip.setTextColor(KidsUi.MUTED);
+            tip.setPadding(0, 0, 0, Ui.dp(this, 6));
+            optBox.addView(tip);
+            writePad = new HandwritingView(this);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 200));
+            pp.bottomMargin = Ui.dp(this, 8);
+            optBox.addView(writePad, pp);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            Button clear = Ui.primary(this, "重写", v -> {
+                if (writePad != null) writePad.clear();
+            });
+            Button submit = Ui.primary(this, "识别并提交 ✓", v -> {
+                if (answeredThis) return;
+                if (writePad == null || !writePad.hasInk()) {
+                    Toast.makeText(this, "先写出字再提交", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(this, "正在识别…", Toast.LENGTH_SHORT).show();
+                writePad.setEnabled(false);
+                HandwritingOcr.recognize(writePad.toBitmap(), text -> runOnUiThread(() -> {
+                    String cleaned = text == null ? "" : text.replaceAll("\\s+", "");
+                    if (cleaned.isEmpty()) {
+                        Toast.makeText(this, "没认出字，写清楚点再试一次", Toast.LENGTH_LONG).show();
+                        if (writePad != null) {
+                            writePad.clear();
+                            writePad.setEnabled(true);
+                        }
+                        return;
+                    }
+                    answeredThis = true;
+                    retryPending = false;
+                    retryHandler.removeCallbacksAndMessages(null);
+                    writeAnswers[current] = cleaned;
+                    judgeWriteAnswer(current, cleaned, v);
+                }));
+            });
+            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
+            half.rightMargin = Ui.dp(this, 6);
+            clear.setLayoutParams(half);
+            LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
+            half2.leftMargin = Ui.dp(this, 6);
+            submit.setLayoutParams(half2);
+            row.addView(clear);
+            row.addView(submit);
+            optBox.addView(row);
+        }
     }
 
     /**
@@ -545,6 +662,106 @@ public class ChallengeGameActivity extends Activity {
         next();
     }
 
+    /**
+     * 3.9.11：书写题即时判分。与选择题 judgeAnswer 完全对称，只是把 choice 换成
+     * 文本 answer 交给服务端 /api/v1/challenge/answer；服务端回 right_text（正确答案），
+     * 教学面板直接用它，不用客户端猜。判分口径服务端统一，客户端无法伪造。
+     */
+    private void judgeWriteAnswer(int index, String text, android.view.View clicked) {
+        org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
+        if (q == null || token == null || token.isEmpty()) {
+            return;
+        }
+        final String qid = q.optString("qid", "");
+        final String submitted = text;
+        new Thread(() -> {
+            boolean ok = false;
+            String rightText = "";
+            try {
+                org.json.JSONObject req = new org.json.JSONObject();
+                req.put("token", token);
+                req.put("qid", qid);
+                req.put("answer", submitted);
+                String resp = ConfigSync.challengePost(this, "/api/v1/challenge/answer",
+                        req.toString());
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                ok = o.optBoolean("correct", false);
+                rightText = o.optString("right_text", "");
+            } catch (Throwable ignored) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    retryPending = false;
+                    retryHandler.removeCallbacksAndMessages(null);
+                    hideTeachPanel();
+                    if (nextBtn != null) {
+                        nextBtn.setVisibility(android.view.View.VISIBLE);
+                        nextBtn.setEnabled(true);
+                    }
+                    if (progressHint != null) {
+                        progressHint.setText("网络不太稳，点下面的「下一题」继续");
+                    }
+                });
+                return;
+            }
+            final boolean okf = ok;
+            final String rt = rightText;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (okf) {
+                    KidsUi.pop(clicked);
+                    combo++;
+                    hideTeachPanel();
+                    Toast.makeText(this, "答对了！", Toast.LENGTH_SHORT).show();
+                    postAutoNext();
+                } else {
+                    KidsUi.shake(clicked);
+                    combo = 0;
+                    heartsLeft = Math.max(0, heartsLeft - 1);
+                    updateHearts();
+                    showWriteTeachPanel(index, submitted, rt);
+                    // 书写题答错也重练：清空输入/画板，重新问（机会纸面 3 次）
+                    retryCount++;
+                    if (GuardState.retryOnWrong(this) && retryCount <= 3) {
+                        retryPending = true;
+                        retryHandler.removeCallbacksAndMessages(null);
+                        retryHandler.postDelayed(() -> {
+                            if (retryPending && !isFinishing() && !isDestroyed()) {
+                                retryPending = false;
+                                showQuestion(false);
+                            }
+                        }, 3500L);
+                    } else {
+                        postAutoNext();
+                    }
+                }
+                if (comboView != null) {
+                    if (combo >= 2) {
+                        comboView.setText("🔥 连对 x" + combo + "！");
+                        comboView.setVisibility(android.view.View.VISIBLE);
+                        KidsUi.pop(comboView);
+                    } else {
+                        comboView.setVisibility(android.view.View.GONE);
+                    }
+                }
+            });
+        }, "judge-write").start();
+    }
+
+    /** 书写题教学面板：错在哪 / 正确答案（服务端 right_text）/ 解析。 */
+    private void showWriteTeachPanel(int index, String chosen, String rightText) {
+        if (teachPanel == null) return;
+        org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
+        if (q == null) return;
+        String right = rightText == null || rightText.isEmpty() ? "看解析" : rightText;
+        teachWrong.setText("你写的是「" + (chosen.isEmpty() ? "—" : chosen) + "」");
+        teachRight.setText("✅ 正确答案：" + right);
+        String expl = q.optString("explanation", "").trim();
+        teachHow.setText(expl.isEmpty() ? "📖 这道题记住：" + right
+                : "📖 怎么想：" + expl);
+        teachPanel.setVisibility(android.view.View.VISIBLE);
+        KidsUi.pop(teachPanel);
+    }
+
     private void judgeAnswer(int index, int choice, android.view.View clicked) {
         org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
         if (q == null || token == null || token.isEmpty()) {
@@ -648,7 +865,14 @@ public class ChallengeGameActivity extends Activity {
     }
 
     private void next() {
-        if (choices[current] < 0) {
+        // 3.9.11：书写题没有选项下标，用文本答案判断是否已作答
+        if (writeMode) {
+            if (writeAnswers == null || current >= writeAnswers.length
+                    || writeAnswers[current] == null || writeAnswers[current].isEmpty()) {
+                Toast.makeText(this, "先写出答案吧", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else if (choices == null || current >= choices.length || choices[current] < 0) {
             Toast.makeText(this, "选一个答案吧", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -792,7 +1016,12 @@ public class ChallengeGameActivity extends Activity {
                 for (int i = 0; i < questions.length(); i++) {
                     JSONObject a = new JSONObject();
                     a.put("qid", questions.optJSONObject(i).optString("qid"));
-                    a.put("choice", choices[i]);
+                    // 3.9.11：书写题交文本答案，选择题交原始下标
+                    if (writeAnswers != null && writeAnswers[i] != null) {
+                        a.put("answer", writeAnswers[i]);
+                    } else {
+                        a.put("choice", choices[i]);
+                    }
                     ans.put(a);
                 }
                 req.put("answers", ans);

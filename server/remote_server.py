@@ -51,6 +51,7 @@
 
 import argparse
 import base64
+import difflib
 from contextlib import closing, contextmanager
 import gzip
 import hashlib
@@ -64,6 +65,7 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import urllib.request
@@ -278,10 +280,11 @@ CREATE TABLE IF NOT EXISTS questions (
     ord         INTEGER,
     kp          TEXT,
     stem        TEXT NOT NULL,
-    options     TEXT NOT NULL,      -- JSON 数组字符串
-    answer      INTEGER NOT NULL,   -- 0 基下标
+    options     TEXT NOT NULL,      -- JSON 数组字符串；书写题为 []
+    answer      INTEGER NOT NULL,   -- 0 基下标；书写题占位 0
+    answer_text TEXT,               -- 书写题的文本答案（语文默写/英语拼写）；选择题为 NULL
     explanation TEXT,
-    qtype       TEXT,
+    qtype       TEXT,               -- choice(默认) / write_cn / write_en
     enabled     INTEGER DEFAULT 1,
     updated     INTEGER
 );
@@ -333,6 +336,8 @@ CREATE TABLE IF NOT EXISTS challenge_sessions (
     qids          TEXT NOT NULL,
     option_order  TEXT NOT NULL,
     answer_key    TEXT NOT NULL,
+    answer_texts  TEXT,               -- 书写题文本答案 JSON 数组（与 qids 并行；选择题为 ""）
+    qtypes        TEXT,               -- 每题 qtype JSON 数组（choice/write_cn/write_en）
     status        TEXT NOT NULL DEFAULT 'open',
     expires       INTEGER NOT NULL,
     created       INTEGER NOT NULL,
@@ -798,6 +803,50 @@ def _safe_int(v, default=0, lo=None, hi=None):
         return default
 
 
+# ───────────────────── 书写题判分（4.0.0） ─────────────────────
+# 语文默写走手写识别(OCR)、英语拼写走打字，两者都是「文本答案」。
+# 判分口径必须 answer 端点与 submit 完全一致，否则重演"当时说对、交卷算错"。
+WRITE_TYPES = ("write_cn", "write_en")
+
+
+def normalize_answer_text(s):
+    """归一化书写答案：全角转半角、去各类空白与常见标点、英文大小写折叠。
+    手写 OCR 常把标点/空格认错，这里一律忽略；中文逐字比对、英文忽略大小写。
+    """
+    if s is None:
+        return ""
+    s = unicodedata.normalize("NFKC", str(s))
+    out = []
+    for ch in s:
+        if ch.isspace():
+            continue
+        # 忽略中英文常见标点（句读、引号、书名号），只留文字/字母/数字
+        if unicodedata.category(ch).startswith("P"):
+            continue
+        out.append(ch)
+    return "".join(out).casefold()
+
+
+def is_write_qtype(qtype):
+    return qtype in WRITE_TYPES
+
+
+def grade_write(submitted, expected):
+    """书写题判分：先精确归一化匹配；英文拼写对 OCR/拼写误差给一次模糊宽容。
+    返回 True/False。模糊阈值刻意设高(0.86)，避免"写错也判对"违背默写本意。
+    """
+    a = normalize_answer_text(submitted)
+    b = normalize_answer_text(expected)
+    if not b:
+        return False
+    if a == b:
+        return True
+    # 仅英文（纯 ASCII 字母）启用模糊；中文默写必须逐字正确，不容错
+    if b.isascii() and b.isalpha() and a.isascii() and a.isalpha():
+        return difflib.SequenceMatcher(None, a, b).ratio() >= 0.86
+    return False
+
+
 def _canon_str(x):
     out = ['"']
     for ch in x:
@@ -959,6 +1008,7 @@ class Store:
             now = int(time.time())
             rows = []
             for q in items:
+                qtype = (q.get("type") or "").strip()
                 rows.append((
                     str(q.get("id") or ""),
                     q.get("subject") or "",
@@ -969,15 +1019,16 @@ class Store:
                     q.get("stem") or "",
                     json.dumps(q.get("options") or [], ensure_ascii=False),
                     int(q.get("answer") or 0),
+                    str(q.get("answer_text") or "").strip() if is_write_qtype(qtype) else None,
                     q.get("explanation") or "",
-                    q.get("type") or "",
+                    qtype,
                     now,
                 ))
-            rows = [r for r in rows if r[0] and r[6] and r[7] != "[]"]
+            rows = [r for r in rows if r[0] and r[6] and (r[7] != "[]" or is_write_qtype(r[11]))]
             con.executemany(
                 "INSERT OR IGNORE INTO questions"
-                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,updated)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,answer_text,explanation,qtype,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('quiz_version','1')")
             con.commit()
             print("[quiz] 已导入 %d 道种子题" % len(rows), flush=True)
@@ -1058,13 +1109,18 @@ class Store:
             con.close()
         out = []
         for r in rows:
+            qtype = r["qtype"] or ""
+            is_write = is_write_qtype(qtype)
             try:
                 opts = json.loads(r["options"])
             except Exception:
+                opts = []
+            if not isinstance(opts, list):
+                opts = []
+            # 选择题必须有 >=2 个选项；书写题选项为空是正常的
+            if not is_write and len(opts) < 2:
                 continue
-            if not isinstance(opts, list) or len(opts) < 2:
-                continue
-            out.append({
+            item = {
                 "id": r["qid"],
                 "subject": r["subject"] or "",
                 "grade": r["grade"] or "",
@@ -1073,10 +1129,13 @@ class Store:
                 "knowledge_point": r["kp"] or "",
                 "stem": r["stem"],
                 "options": opts,
-                "answer": int(r["answer"]),
+                "answer": int(r["answer"] or 0),
                 "explanation": r["explanation"] or "",
-                "type": r["qtype"] or "",
-            })
+                "type": qtype or "choice",
+            }
+            if is_write:
+                item["answer_text"] = r["answer_text"] or ""
+            out.append(item)
         return out
 
     def quiz_payload(self):
@@ -1108,19 +1167,33 @@ class Store:
                 qid = str(q.get("id") or "").strip()
                 stem = (q.get("stem") or "").strip()
                 opts = q.get("options") or []
-                if not qid or not stem or not isinstance(opts, list) or len(opts) < 2:
+                qtype = (q.get("type") or q.get("qtype") or "").strip()
+                is_write = is_write_qtype(qtype)
+                ans_text = str(q.get("answer_text") or "").strip()
+                if not qid or not stem:
                     continue
+                if not isinstance(opts, list):
+                    continue
+                if is_write:
+                    # 书写题：选项可空，但必须有文本答案
+                    if not ans_text:
+                        continue
+                    answer_idx = 0
+                else:
+                    if len(opts) < 2:
+                        continue
+                    answer_idx = int(q.get("answer") or 0)
                 rows.append((qid, q.get("subject") or "", q.get("grade") or "",
                              q.get("term") or "", int(q.get("order") or 0),
                              q.get("knowledge_point") or "", stem,
                              json.dumps(opts, ensure_ascii=False),
-                             int(q.get("answer") or 0),
-                             q.get("explanation") or "", q.get("type") or "", now))
+                             answer_idx, ans_text if is_write else None,
+                             q.get("explanation") or "", qtype, now))
             before = con.execute("SELECT COUNT(*) c FROM questions").fetchone()["c"]
             con.executemany(
                 "INSERT OR IGNORE INTO questions"
-                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,updated)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,answer_text,explanation,qtype,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             con.commit()
             after = con.execute("SELECT COUNT(*) c FROM questions").fetchone()["c"]
         finally:
@@ -1135,21 +1208,32 @@ class Store:
         qid = (q.get("id") or "").strip()
         stem = (q.get("stem") or "").strip()
         opts = q.get("options") or []
-        if not qid or not stem or len(opts) < 2:
-            raise ValueError("id / stem / options 必填，且至少两个选项")
-        ans = int(q.get("answer", 0))
-        if ans < 0 or ans >= len(opts):
-            raise ValueError("answer 必须是 0 基下标且在选项范围内")
+        qtype = (q.get("type") or q.get("qtype") or "").strip()
+        is_write = is_write_qtype(qtype)
+        ans_text = str(q.get("answer_text") or "").strip()
+        if not qid or not stem or not isinstance(opts, list):
+            raise ValueError("id / stem 必填，options 必须是数组")
+        if is_write:
+            if not ans_text:
+                raise ValueError("书写题必须提供 answer_text")
+            ans = 0
+        else:
+            if len(opts) < 2:
+                raise ValueError("选择题至少需要两个选项")
+            ans = int(q.get("answer", 0))
+            if ans < 0 or ans >= len(opts):
+                raise ValueError("answer 必须是 0 基下标且在选项范围内")
         con = self._conn()
         try:
             con.execute(
                 "INSERT OR REPLACE INTO questions"
-                "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,enabled,updated)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                "(qid,subject,grade,term,ord,kp,stem,options,answer,answer_text,explanation,qtype,enabled,updated)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
                 (qid, q.get("subject") or "", q.get("grade") or "", q.get("term") or "",
                  int(q.get("order") or 0), q.get("knowledge_point") or "", stem,
                  json.dumps(opts, ensure_ascii=False), ans,
-                 q.get("explanation") or "", q.get("type") or "", int(time.time())))
+                 ans_text if is_write else None,
+                 q.get("explanation") or "", qtype, int(time.time())))
             con.commit()
         finally:
             con.close()
@@ -1425,6 +1509,19 @@ class Store:
                 "PRAGMA table_info(account_config)").fetchall()}
             if "rev" not in cfg_cols:
                 c.execute("ALTER TABLE account_config ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
+
+            # 4.0.0：书写题（语文默写手写识别 / 英语拼写打字）
+            # 老库上加 answer_text 列；已有选择题保持 NULL，判分走原 choice 分支。
+            q_cols = {r["name"] for r in c.execute(
+                "PRAGMA table_info(questions)").fetchall()}
+            if "answer_text" not in q_cols:
+                c.execute("ALTER TABLE questions ADD COLUMN answer_text TEXT")
+            sess_cols = {r["name"] for r in c.execute(
+                "PRAGMA table_info(challenge_sessions)").fetchall()}
+            if "answer_texts" not in sess_cols:
+                c.execute("ALTER TABLE challenge_sessions ADD COLUMN answer_texts TEXT")
+            if "qtypes" not in sess_cols:
+                c.execute("ALTER TABLE challenge_sessions ADD COLUMN qtypes TEXT")
 
     # ---------- 账号 ----------
     def account_count(self):
@@ -2069,8 +2166,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = SERVER_VERSION
     # 2.3.4：大文件上传偶尔会「收 0 字节然后一直挂着」——BaseHTTPRequestHandler 默认
     # 不设 socket 超时，一次 read 卡住就永远卡住（threading server 也不会回收）。
-    # 设成 120s：足够传完 30MB（实测 350KB/s），又能把死连接踢掉而不是占着线程。
-    timeout = 120
+    # 3.9.11：书写题 bundled OCR 让 guard APK 涨到 ~38MB，提到 300s 足够传完。
+    timeout = 300
 
     # ---------- 工具 ----------
     def _json(self, code, obj):
@@ -2512,7 +2609,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "文件名不合法"})
         if not vn or vc <= 0:
             return self._json(400, {"error": "缺 X-Apk-Name / X-Apk-Code"})
-        if n <= 100 * 1024 or n > 30 * 1024 * 1024:
+        # 3.9.11 书写题：ML Kit bundled 中文 OCR 模型内嵌，guard APK ~38MB。
+        if n <= 100 * 1024 or n > 60 * 1024 * 1024:
             return self._json(400, {"error": "APK 大小不对（%d 字节）" % n})
 
         base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
@@ -2574,7 +2672,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "文件名不合法"})
         if not vn or vc <= 0:
             return self._json(400, {"error": "缺 X-App-Name / X-App-Code"})
-        if n <= 100 * 1024 or n > 30 * 1024 * 1024:
+        # 3.9.11 书写题：ML Kit bundled 中文 OCR 模型内嵌，guard APK ~38MB。
+        if n <= 100 * 1024 or n > 60 * 1024 * 1024:
             return self._json(400, {"error": "APK 大小不对（%d 字节）" % n})
 
         base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
@@ -3631,6 +3730,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 con.close()
             if prows:
                 rows = list(prows)
+        # 3.9.11：书写题 capability 门控。老客户端（未升级到带手写画板/打字框的版本）
+        # 不传 supports_write，若抽到 options=[] 的写题会无选项可点而卡死 —— 这里直接
+        # 把它们过滤掉，老客户端看到的仍是纯选择题；新客户端显式声明后才纳入写题。
+        if not b.get("supports_write"):
+            rows = [q for q in rows if not is_write_qtype(q["qtype"] or "")]
         if len(rows) < 2:
             return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
         # 3.9.0：每日练习模式 —— 每天每科固定 10 题，按记忆曲线选题
@@ -3650,6 +3754,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 qids = json.loads(sess["qids"])
                 orders = json.loads(sess["option_order"])
                 keys = json.loads(sess["answer_key"])
+                try:
+                    qt_list = json.loads(sess["qtypes"]) if sess["qtypes"] else ["choice"] * len(qids)
+                except Exception:
+                    qt_list = ["choice"] * len(qids)
                 con = STORE._conn()
                 try:
                     qrows = con.execute(
@@ -3663,10 +3771,16 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     q = by_qid.get(qid)
                     if not q:
                         continue
+                    qt = qt_list[i] if i < len(qt_list) else "choice"
+                    if is_write_qtype(qt):
+                        out_q.append({"qid": q["qid"], "stem": q["stem"],
+                                      "options": [], "qtype": qt,
+                                      "explanation": q["explanation"] or ""})
+                        continue
                     opts = json.loads(q["options"])
                     idx = orders[i]
                     out_q.append({"qid": q["qid"], "stem": q["stem"],
-                                  "options": [opts[j] for j in idx],
+                                  "options": [opts[j] for j in idx], "qtype": "choice",
                                   "explanation": q["explanation"] or ""})
                 if out_q:
                     return self._json(200, {"token": daily_token, "expires_in": 600,
@@ -3709,26 +3823,40 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 rows, wrong_kps, _local_day(), child["id"], subject, grade)
         if not chosen:
             return self._json(400, {"error": "这个科目当前年级题不够，换个科目试试"})
-        # 每题洗牌选项，答案只留服务端
-        out_q, answer_key, option_orders = [], [], []
+        # 每题洗牌选项，答案只留服务端；书写题没有选项，答案文本存会话
+        out_q, answer_key, option_orders, qtypes, answer_texts = [], [], [], [], []
         for q in chosen:
-            opts = json.loads(q["options"])
-            idx = list(range(len(opts)))
-            random.shuffle(idx)
-            option_orders.append(idx)
-            answer_key.append(idx.index(q["answer"]))
-            out_q.append({"qid": q["qid"], "stem": q["stem"],
-                          "options": [opts[i] for i in idx],
-                          "explanation": q["explanation"] or ""})
+            qt = q["qtype"] or "choice"
+            if is_write_qtype(qt):
+                # 书写题：下发 qtype 标记，客户端渲染打字框/手写画板；不下发答案
+                option_orders.append([])
+                answer_key.append(-1)
+                qtypes.append(qt)
+                answer_texts.append((q["answer_text"] if "answer_text" in q.keys() else "") or "")
+                out_q.append({"qid": q["qid"], "stem": q["stem"],
+                              "options": [], "qtype": qt,
+                              "explanation": q["explanation"] or ""})
+            else:
+                opts = json.loads(q["options"])
+                idx = list(range(len(opts)))
+                random.shuffle(idx)
+                option_orders.append(idx)
+                answer_key.append(idx.index(q["answer"]))
+                qtypes.append("choice")
+                answer_texts.append("")
+                out_q.append({"qid": q["qid"], "stem": q["stem"],
+                              "options": [opts[i] for i in idx], "qtype": "choice",
+                              "explanation": q["explanation"] or ""})
         tok = secrets.token_urlsafe(24)
         now = int(time.time())
         with STORE.lock, STORE.conn() as c:
             c.execute("INSERT INTO challenge_sessions"
-                      "(token,child_id,grade,subject,qids,option_order,answer_key,status,expires,created,practice_id)"
-                      " VALUES(?,?,?,?,?,?,?,'open',?,?,?)",
+                      "(token,child_id,grade,subject,qids,option_order,answer_key,answer_texts,qtypes,status,expires,created,practice_id)"
+                      " VALUES(?,?,?,?,?,?,?,?,?,'open',?,?,?)",
                       (tok, child["id"], grade, subject,
                        json.dumps([q["qid"] for q in chosen]),
                        json.dumps(option_orders), json.dumps(answer_key),
+                       json.dumps(answer_texts), json.dumps(qtypes),
                        now + 600, now, practice_id or 0))
         # 3.9.0：把今天的 10 题落到 daily_practice，判分时写回对错
         if not practice_id:
@@ -3969,8 +4097,31 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             if qid not in qids:
                 return self._json(400, {"error": "题目不属于本次会话"})
             idx = qids.index(qid)
-            right = key[idx]
-            ok = isinstance(choice, int) and choice == right
+            try:
+                qt_list = json.loads(sess["qtypes"]) if sess["qtypes"] else ["choice"] * len(qids)
+            except Exception:
+                qt_list = ["choice"] * len(qids)
+            try:
+                txt_list = json.loads(sess["answer_texts"]) if sess["answer_texts"] else []
+            except Exception:
+                txt_list = []
+            qt = qt_list[idx] if idx < len(qt_list) else "choice"
+            right_text = ""
+            if is_write_qtype(qt):
+                # 书写题：文本答案比对（客户端手写 OCR / 打字都放在 answer 字段）
+                expected = txt_list[idx] if idx < len(txt_list) else ""
+                submitted = b.get("answer")
+                if submitted is None:
+                    submitted = b.get("text")
+                ok = grade_write(submitted, expected)
+                right = -1                      # 书写题没有下标，答对不回传答案文本(防试探)
+                # 书写题答案不在客户端（start 不下发 answer_text），答错时回传
+                # 正确答案文本供教学面板显示。选择题口径不变(right 下标)。
+                if not ok:
+                    right_text = expected
+            else:
+                right = key[idx]
+                ok = isinstance(choice, int) and choice == right
             # 3.9.0：即时回写每日练习与知识点掌握度（越早记越准）
             qrow = c.execute("SELECT kp, ord FROM questions WHERE qid=?",
                              (qid,)).fetchone()
@@ -4003,8 +4154,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         except Exception as e:
             print("[practice] answer bump failed: %s" % str(e)[:120], flush=True)
         # 答错才返回正确下标（用于教学反馈）；答对不返回，减少试探空间
-        return self._json(200, {"ok": True, "correct": bool(ok),
-                                "right": right if not ok else -1})
+        resp = {"ok": True, "correct": bool(ok),
+                "right": right if not ok else -1}
+        if right_text:
+            resp["right_text"] = right_text
+        return self._json(200, resp)
 
     def api_challenge_submit(self):
         """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""
@@ -4031,17 +4185,41 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 return self._json(403, {"error": "无权提交"})
             qids = json.loads(sess["qids"])
             key = json.loads(sess["answer_key"])
-            # 判分：只认本会话的 qid、无重复、choice 合法
-            amap = {}
+            try:
+                qt_list = json.loads(sess["qtypes"]) if sess["qtypes"] else ["choice"] * len(qids)
+            except Exception:
+                qt_list = ["choice"] * len(qids)
+            try:
+                txt_list = json.loads(sess["answer_texts"]) if sess["answer_texts"] else []
+            except Exception:
+                txt_list = []
+            # 判分：只认本会话的 qid、无重复；书写题取 answer/text 文本，选择题取 choice
+            amap, qtype_by_qid, expect_by_qid = {}, {}, {}
+            qtype_index = {qid: i for i, qid in enumerate(qids)}
             for a in answers:
                 qid = a.get("qid")
                 if qid in amap or qid not in qids:
                     continue
                 amap[qid] = a.get("choice")
+                if a.get("answer") is not None:
+                    amap[qid] = a.get("answer") if a.get("text") is None else a.get("text")
+                elif a.get("text") is not None:
+                    amap[qid] = a.get("text")
+                i = qtype_index[qid]
+                qtype_by_qid[qid] = qt_list[i] if i < len(qt_list) else "choice"
+                expect_by_qid[qid] = txt_list[i] if i < len(txt_list) else ""
+
+            def grade_one(qid, i):
+                """统一判分口径：书写题文本比对 / 选择题下标比对。"""
+                ch = amap.get(qid)
+                qt = qtype_by_qid.get(qid, "choice")
+                if is_write_qtype(qt):
+                    return grade_write(ch, expect_by_qid.get(qid, ""))
+                return isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i]
+
             correct = 0
             for i, qid in enumerate(qids):
-                ch = amap.get(qid)
-                if isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i]:
+                if grade_one(qid, i):
                     correct += 1
             total = len(qids)
             accuracy = int(correct * 10000 / total) if total else 0
@@ -4079,8 +4257,8 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             if not isinstance(elapsed_list, list):
                 elapsed_list = []          # 脏输入（如整数）降级为空
             for i, qid in enumerate(qids):
-                ch = amap.get(qid)
-                is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                is_correct = grade_one(qid, i)
+                qt = qtype_by_qid.get(qid, "choice")
                 stem_s, kp_s, orig_opts, orig_ans, _, _ = qmeta.get(
                     qid, ("", "", [], 0, 0, ""))
                 order = opt_order[i] if i < len(opt_order) else []
@@ -4089,21 +4267,30 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                         return ""
                     oi = order[shuffled_idx]
                     return orig_opts[oi] if oi < len(orig_opts) else ""
-                correct_shuffled = key[i] if i < len(key) else -1
+                if is_write_qtype(qt):
+                    # 书写题：chosen_text=孩子写的文本，correct_text=标准答案文本，下标 -1
+                    chosen_text = str(amap.get(qid) or "")
+                    correct_text = expect_by_qid.get(qid, "")
+                    chosen_idx, correct_idx = -1, -1
+                else:
+                    ch = amap.get(qid)
+                    chosen_idx = ch if isinstance(ch, int) else -1
+                    chosen_text = text_at(chosen_idx)
+                    correct_shuffled = key[i] if i < len(key) else -1
+                    correct_idx = correct_shuffled
+                    correct_text = text_at(correct_shuffled)
                 el = elapsed_list[i] if i < len(elapsed_list) and isinstance(elapsed_list[i], int) else 0
                 c.execute("INSERT INTO challenge_answer_details"
                           "(session_token,child_id,grade,subject,qid,q_index,stem_snapshot,kp,"
                           "chosen_index,chosen_text,correct_index,correct_text,is_correct,elapsed_ms,answered_at)"
                           " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (tok, sess["child_id"], sess["grade"], sess["subject"], qid, i,
-                           stem_s, kp_s, ch if isinstance(ch, int) else -1,
-                           text_at(ch if isinstance(ch, int) else -1),
-                           correct_shuffled, text_at(correct_shuffled),
+                           stem_s, kp_s, chosen_idx, chosen_text,
+                           correct_idx, correct_text,
                            1 if is_correct else 0, el, now))
             # 3.9.0：交卷时补写每日练习的对错（没走单题判分的题）
             for i, qid in enumerate(qids):
-                ch = amap.get(qid)
-                is_correct = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                is_correct = grade_one(qid, i)
                 c.execute("UPDATE daily_practice SET is_correct=?, answered_at=? "
                           "WHERE child_id=? AND subject=? AND grade=? AND day=? "
                           "AND qid=? AND is_correct=-1",
@@ -4135,8 +4322,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 meta = qmeta.get(qid)
                 if not meta:
                     continue
-                ch = amap.get(qid)
-                is_ok = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                is_ok = grade_one(qid, i)
                 _kp_after_submit.append((meta[1], is_ok))
                 _debt_after_submit.append((meta[0], is_ok))
             # 学习进度：闯过则推进题序上限
@@ -4175,8 +4361,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 for i, qid in enumerate(qids):
                     if not qmeta.get(qid):
                         continue
-                    ch = amap.get(qid)
-                    ok_i = (isinstance(ch, int) and 0 <= ch < len(key) and ch == key[i])
+                    ok_i = grade_one(qid, i)
                     if ok_i:
                         owed_now = max(0, owed_now - 1)
                     else:
@@ -4208,10 +4393,18 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             for i, qid in enumerate(qids):
                 meta = qmeta.get(qid)
                 if meta and len(meta) >= 6:
-                    expl.append({"qid": qid,
-                                 "text": meta[5] or "",        # 讲解正文
-                                 "right": meta[3],             # 正确选项原始下标
-                                 "chose": amap.get(qid)})
+                    qt = qtype_by_qid.get(qid, "choice")
+                    if is_write_qtype(qt):
+                        expl.append({"qid": qid,
+                                     "text": meta[5] or "",
+                                     "right": expect_by_qid.get(qid, ""),
+                                     "chose": str(amap.get(qid) or ""),
+                                     "qtype": qt})
+                    else:
+                        expl.append({"qid": qid,
+                                     "text": meta[5] or "",        # 讲解正文
+                                     "right": meta[3],             # 正确选项原始下标
+                                     "chose": amap.get(qid)})
         except Exception:
             pass
         # 3.9.0：交卷后按最终对错刷新知识点掌握度（错的重现、对的拉长间隔）

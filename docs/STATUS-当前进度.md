@@ -1,7 +1,26 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 19:58（电视 3.9.14 / vc189 已双表 OTA 发布 + 真机验证：修「家长口令用遥控器输入不了」——根因是 ACTION_DOWN 吞掉数字格上的 CENTER，View 收不到点击；改在 ACTION_UP 按焦点格 tag 主动处理，数字格=输入、删除格=退格、确认格放行提交）
+> 更新时间：2026-11-20 21:02（书写题大工程 round1：服务端判分改造+160 题导入+手机端手写/打字 UI+guard 3.9.12/vc187 已发布；E2E 13/13 + 门禁 198/198 全过）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
+
+## 零之前、书写题大工程（进行中，goal goal-888c810e… round1/30）
+- 目标：语文默写（手写识别，避免拼音打字泄题）+ 英语拼写（打字输入），分科施策；按教材新出书写题；改造服务端/手机端/电视端；测试发布
+- **服务端已部署**（remote_server.py，功能探测无版本号变更，仍 "tvlock-remote/3.9.0"）：
+  - questions 表加 `answer_text TEXT`（书写题文本答案）；challenge_sessions 加 `answer_texts/qtypes`；_migrate() ALTER 兼容旧库
+  - 新增 `WRITE_TYPES=("write_cn","write_en")`/`normalize_answer_text()`（NFKC 全角转半角+去空白标点+casefold）/`grade_write()`（中文逐字精确，仅 ASCII 字母用 difflib ratio>=0.86 容错 OCR）
+  - import/upsert/seed/list 全支持书写题（options 可为 []、answer 占位 0、answer_text 必填）；quiz_payload 带 answer_text（新字段改 HMAC，需三端同步）
+  - challenge start/answer/submit 全走新分支：start 按 qtype 下发 qtype 标记+answer_texts/qtypes 存会话；answer 书写题比对文本、答错回 `right_text`；submit 用统一 `grade_one()` 计分；**capability 门控**：老客户端不传 `supports_write` → 只拿选择题（防 options=[] 卡死）
+  - **坑**：`/admin/self-update` 重启丢 ota_secret.key → sig 回全零密钥；每次部署后必须 `POST /admin/set-ota-secret` body {"secret":"$(cat /tmp/newkey.txt)"}
+  - APK 体积限制 30MB→60MB（ML Kit 模型涨 14MB，guard APK 37.9MB）；Handler.timeout 120→300s
+- **题库 4150 题**（原 3990 + 160 书写题：write_cn 90 / write_en 70）：/tmp/writing_all.json（默CN001-090 一二三年级古诗默写、拼EN001-070 三四年级 PEP 单词拼写），答案全部 grep 命中教材；`/api/v1/questions` sig=newkey match=True
+- **手机端 guard 3.9.12 / vc187**（sha256 0727197a…，已 OTA 发布，latest 返回 187）：
+  - build.gradle 加 ML Kit `text-recognition-chinese:16.0.1`（bundled 离线，模型内嵌 AAR 无需 GMS）；Kotlin stdlib force 1.8.22 解 MediaPipe 冲突
+  - 新增 `HandwritingView.java`（自绘画板 onTouchEvent 收 Path、toBitmap 白底导出）、`HandwritingOcr.java`（ChineseTextRecognizerOptions 离线 OCR）
+  - `ChallengeGameActivity` 书写题改造：`renderWriteQuestion()`（write_en 打字框 no-suggestions / write_cn 画板+识别提交）、`judgeWriteAnswer()`（POST answer 带文本、读 correct+right_text、错→教学面板+重练）、`showWriteTeachPanel()`；start 传 `supports_write:true`；submit answers 带 answer 文本
+  - 门禁 198/198
+- **电视端天然降级**：`Questions.java:65-67 valid()` 要求 options>=2 && 0<=answer<size，写题 options=[] 被静默丢弃，无需改代码；QuestionSync toNative TreeMap 全字段排序含 answer_text，验签能过
+- **测试**：`server/e2e_writing_test.py` 本地临时库真实 HTTP E2E **13/13 全过**（能力门控/选题/写题不带选项/答对/答错 right_text/submit）；grade_write 9/9 单测过
+- **待做**：手机真机验证（当前手机 USB 离线，仅电视 192.168.3.116:5555 在线）→ git commit → 书写题 round2 深化（更多年级/科目写题、OCR 容错实测）
 
 ## 零、3.9.14 现状（最新）
 

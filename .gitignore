@@ -12,6 +12,8 @@ local.properties
 logs/
 restore/state/
 *.log
+server/backups/
+**/_e2e*.db
 
 # ── 中间 APK（成品交付包在 _delivery/，已入库）──
 apk/

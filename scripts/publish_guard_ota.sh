@@ -19,11 +19,11 @@ TOKEN="${TVLOCK_ADMIN_TOKEN:-}"
 [ -n "$TOKEN" ] || { echo "缺 TVLOCK_ADMIN_TOKEN（不要写进仓库，用环境变量传）" >&2; exit 1; }
 case "$CHANNEL" in guard|console|tv) ;; *) echo "频道只能是 guard / console / tv" >&2; exit 1 ;; esac
 
-# 服务端上限 30MB，超了会 400；这里先本地拦一次，省得传一半被拒
+# 服务端上限 60MB（3.9.11 书写题 bundled OCR 让 guard APK ~38MB）；本地先拦一次
 SIZE=$(stat -f%z "$APK")
-LIMIT=$((30 * 1024 * 1024))
+LIMIT=$((60 * 1024 * 1024))
 if [ "$SIZE" -le 102400 ] || [ "$SIZE" -gt "$LIMIT" ]; then
-  echo "APK 大小 $((SIZE / 1048576))MB 不在服务端允许范围（100KB–30MB）" >&2
+  echo "APK 大小 $((SIZE / 1048576))MB 不在服务端允许范围（100KB–60MB）" >&2
   exit 1
 fi
 
