@@ -1,9 +1,9 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 21:52（书写题大工程 round4：老师指派关卡已支持书写题（本地 19/19 + 门禁 198/198），补上真机确定性验证路径；代码已提交 commit fd8fe57，**未部署不动线上**；两处代码风险（OCR 连点/默写泄题）已修=e48fc3a 同样待随下版上线；A/B 手写方案仍待用户拍板）
+> 更新时间：2026-11-20 22:57（书写题大工程 round5：guard 3.9.14/vc189 打包 round2/round4 两批修复 + 老师关卡 child_id 权威值修复，真机写题 UI 验证通过——英文拼写 blue/red 判对 2/2 结算、中文 OCR 模型 APK 内离线加载成功；服务端已部署并修复 passed 小关卡门槛 bug（2 题全对从"差一点"改判过关）；题库 4156，sig=newkey 验签复算 match=True（注意复算必须用 bytes.fromhex(key) 不是 key.encode()）；A/B 手写方案仍待用户拍板）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零之前、书写题大工程（进行中，goal goal-888c810e… round4/30）
+## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
 - 目标：语文默写（手写识别，避免拼音打字泄题）+ 英语拼写（打字输入），分科施策；按教材新出书写题；改造服务端/手机端/电视端；测试发布
 - **服务端已部署**（remote_server.py，功能探测无版本号变更，仍 "tvlock-remote/3.9.0"）：
   - questions 表加 `answer_text TEXT`（书写题文本答案）；challenge_sessions 加 `answer_texts/qtypes`；_migrate() ALTER 兼容旧库
@@ -22,7 +22,14 @@
 - **测试**：`server/e2e_writing_test.py` 本地临时库真实 HTTP E2E **13/13 全过**（能力门控/选题/写题不带选项/答对/答错 right_text/submit）；grade_write 9/9 单测过
 - **round2 静态审查修复（commit e48fc3a，未上线，同 3.9.13/vc188 版本号不触发更新）**：①`renderWriteQuestion` OCR 异步期间提交/重写按钮没禁用→连点重复 OCR+重复 POST，已改为识别期间禁用三个控件、识别为空时恢复；②`judgeWriteAnswer` 答错直接显示正确答案+重练同题→孩子照抄，默写失效，已删书写题重练改直接 `postAutoNext()`（答案仍作事后反馈）
 - **round4 老师指派支持写题（commit fd8fe57，未部署）**：`api_ai_confirm`（/admin/ai/confirm，老师建关卡）原只收 options>=2 选择题、写题被跳过→老师无法布置默写/拼写。已参照 import_questions 改造：写题允许 options=[]、answer_text 必填、answer 下标固定 0、qid 哈希计入 answer_text；新增 `server/test_assign_write.py` 本地 HTTP 测试 **19/19 全过**（布置写题关卡→入库→指派→孩子带 practice_id+supports_write start 拿到写题→交文本判对/错/right_text/英文拒收 reed）
-- **待做**：①用户拍板 A（保持 bundled 离线 OCR 零成本已上线）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）；②拍板后升 guard 版本把 e48fc3a+fd8fe57 两批修复一起上线；③用 `/admin/ai/confirm` 布置写题关卡做真机确定性验证（手机 737515e1 在线、装 3.9.13，需先升版本带上写题修复）；用户已决定「暂不加其他科目，先做精语文英语」
+- **round5 真机确定性验证通过（guard 3.9.14 / vc189，本地已装手机、代码已提交，**OTA 未发**）**：
+  - 打包 round2(e48fc3a)+round4(fd8fe57) 两批修复，升 3.9.13/vc188→3.9.14/vc189，v2 证书 e7f1a97e 重签 sha256 4b338014…，装手机 737515e1 Success
+  - **老师关卡 child_id 修复**：手机本地 kid_child_id 是失效旧值→challenge/start 403→闯关页秒退（dumpsys 见 ChallengeGameActivity EXITING）。服务端 `api_practices_mine` SELECT 增 `t.child_id` 并在响应加该字段；客户端 `KidsHomeActivity.enterPractice()` 用指派记录权威 child_id（practices/mine 只返回本账号的孩子），不再用本地失效值
+  - **英文拼写关卡 practice 107**（blue/red）真机验证：打字框输入→提交→判对→自动进下一题→结算"答对 2/2"；**坑**：软键盘会遮挡提交按钮，必须先 `input keyevent 4` 收键盘再点 (600,1255)
+  - **中文默写关卡 practice 106** 真机验证：画板+「识别并提交」UI 正常；乱画时 ML Kit 从 APK 内离线加载 Hani_ctc/Latn_ctc 模型成功（logcat 实证），认不出走"重写"降级（预期）
+  - **服务端 passed 门槛 bug**：`passed = correct >= max(3,total-1)` 在 total=2 时要求答对 3 题，全对也显示"差一点"。改为 `total>0 and (correct==total or correct>=max(3,total-1))`（纯增量，其他口径不变），已 self-update 部署（bytes 276032）；在线复验 practice 107 提交 2/2 → passed=True stars=3
+  - 题库现 **4156 题**（老师建关卡插入 6 道），sig=newkey match=True；**复算签名坑**：必须用 `hmac.new(bytes.fromhex(keyhex), canon, sha256)`，用 `key.encode()` 会误判不匹配
+- **待做**：①**guard 3.9.14 OTA 发布 + git commit（当前 git 有 build.gradle/KidsHomeActivity/remote_server.py/STATUS 未提交）**；②用户拍板 A（保持 bundled 离线 OCR 零成本已上线）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）；③真实手写笔迹（非乱画）OCR 准确率验证；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 

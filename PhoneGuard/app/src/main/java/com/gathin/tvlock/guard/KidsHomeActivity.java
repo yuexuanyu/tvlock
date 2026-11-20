@@ -583,6 +583,26 @@ public class KidsHomeActivity extends Activity {
         }, "kid-sync").start();
     }
 
+    /** 3.9.14：进老师关卡。child_id 用指派记录里的权威值（practices/mine 只返回
+     *  属于本账号的孩子），不用本地可能失效的 kid_child_id——后者曾导致
+     *  challenge/start 403、闯关页秒退。 */
+    private void enterPractice(final int pid, final String subj, final int assignCid) {
+        int cid = assignCid > 0 ? assignCid : childId;
+        if (cid <= 0) {
+            Toast.makeText(this, "请先设置好孩子档案再进关卡", Toast.LENGTH_LONG).show();
+            return;
+        }
+        // 顺手把权威 child_id 回写本地，供其他入口使用。
+        childId = cid;
+        saveProfile();
+        Intent it = new Intent(this, ChallengeGameActivity.class);
+        it.putExtra("child_id", cid);
+        it.putExtra("subject", subj);
+        it.putExtra("grade", grade);
+        it.putExtra("practice_id", pid);
+        startActivity(it);
+    }
+
     /** 绑定老师：输入老师给的 8 位班级码。 */
     private void showBindTeacherDialog() {
         if (childId <= 0) {
@@ -819,14 +839,14 @@ public class KidsHomeActivity extends Activity {
                         String label = (isDone ? "✅ " : "📌 ")
                                 + it.optString("title", "老师布置")
                                 + " · " + it.optString("subject", "");
-                        Button b = Ui.ghost(this, label, v -> {
-                            Intent it2 = new Intent(this, ChallengeGameActivity.class);
-                            it2.putExtra("child_id", childId);
-                            it2.putExtra("subject", it.optString("subject", subject));
-                            it2.putExtra("grade", grade);
-                            it2.putExtra("practice_id", pid);
-                            startActivity(it2);
-                        });
+                        // 3.9.14：老师关卡按钮先同步档案再进。本地 kid_child_id 可能是
+                        // 旧值（服务端重启/换账号后失效），直接带进去会被 challenge/start
+                        // 以 403「孩子档案无效」拒绝、页面秒退。同步后取服务端回写的
+                        // child_id 才是可靠的。
+                        final String subj = it.optString("subject", subject);
+                        // 3.9.14：用指派记录里的 child_id（服务端权威），不用本地可能失效的 kid_child_id。
+                        final int assignCid = it.optInt("child_id", childId);
+                        Button b = Ui.ghost(this, label, v -> enterPractice(pid, subj, assignCid));
                         if (isDone) {
                             done++;
                             doneBox.addView(b);

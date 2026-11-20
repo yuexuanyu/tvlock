@@ -4223,7 +4223,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     correct += 1
             total = len(qids)
             accuracy = int(correct * 10000 / total) if total else 0
-            passed = correct >= max(3, total - 1)
+            # 老师布置的关卡可以只有 2~3 题；原门槛 max(3,total-1) 在 total=2 时
+            # 要求答对 3 题，全对也判不过关（显示"差一点"）。改成"全对必然过关"，
+            # 其余容错判定（对够 3 题且只差 1 题）保持原样——纯增量，不改变既有口径。
+            passed = total > 0 and (correct == total or correct >= max(3, total - 1))
             now = int(time.time())
             c.execute("UPDATE challenge_sessions SET status='scored' WHERE token=?", (tok,))
             c.execute("INSERT INTO challenge_results"
@@ -4931,7 +4934,8 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                 return self._json(200, {"ok": True, "practices": []})
             ph = ",".join("?" for _ in cids)
             rows = con.execute(
-                "SELECT p.id,p.title,p.subject,p.grade,p.kp,t.status,t.best_correct,t.best_total "
+                "SELECT p.id,p.title,p.subject,p.grade,p.kp,t.child_id,t.status,"
+                "t.best_correct,t.best_total "
                 "FROM assigned_practice_targets t JOIN assigned_practices p ON p.id=t.practice_id "
                 "WHERE t.child_id IN (" + ph + ") AND p.status='active' "
                 "ORDER BY t.updated DESC LIMIT 50", cids).fetchall()
@@ -4940,6 +4944,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         return self._json(200, {"ok": True, "practices": [
             {"id": r["id"], "title": r["title"], "subject": r["subject"],
              "grade": r["grade"], "kp": r["kp"], "status": r["status"],
+             "child_id": r["child_id"],
              "best": (str(r["best_correct"]) + "/" + str(r["best_total"])
                       if r["best_total"] else "")} for r in rows]})
 
