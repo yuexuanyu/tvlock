@@ -1,11 +1,17 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 19:34（电视 3.9.13 / vc188 已双表 OTA 发布：答题页重做十字布局，修「2×7=14 选对却判错」——根因是旧 2×2 方阵方位与字母排布对不上，↑=B、↓=C；设备当前离线，真机验证待恢复）
+> 更新时间：2026-11-20 19:58（电视 3.9.14 / vc189 已双表 OTA 发布 + 真机验证：修「家长口令用遥控器输入不了」——根因是 ACTION_DOWN 吞掉数字格上的 CENTER，View 收不到点击；改在 ACTION_UP 按焦点格 tag 主动处理，数字格=输入、删除格=退格、确认格放行提交）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零、3.9.13 现状（最新）
+## 零、3.9.14 现状（最新）
 
 ### 已上线
+- **tv OTA 3.9.14 / vc189**（sha256 09fe00bf…）——修家长口令遥控器无法输入（阻断级）：
+  - 根因：`ParentSettingsActivity.dispatchKeyEvent()` 的 ACTION_DOWN 为防误触把数字格上的 CENTER/ENTER 吞掉（`!isConfirmFocused()→return true`），View 收不到完整 DOWN/UP，数字格 `OnClick(typePin)` 不触发；电视遥控器没有物理数字键，「方向键挪到数字格 + 确认」是家长输口令的唯一路径 → 完全进不去（实测回显无 ●）
+  - 修复：数字格 :366 加 `setTag(Integer digit)`、删除格加 `setTag("del")`；ACTION_UP 的 `if(!unlocked)` 内加：CENTER/ENTER 时按 `getCurrentFocus().getTag()` 处理——Integer→`typePin`、"del"→`backspacePin`、确认格无 tag→放行 super OnClick 提交；原防误触 DOWN 拦截和物理数字键/NUMPAD_ENTER 路径都保留
+  - 真机验证：3.9.13 时数字格按 CENTER 无反应，3.9.14 回显出现 ●；完整口令（屏幕可信时间 19:56→19+56=75→倒序 57）用物理数字键输入 + 确认格 tap 提交，成功进入家长面板（"今天已看 1 分钟·做题 15 道"）；PIN_FAIL_CAP=1 未误触锁定
+  - 门禁 198/198；双表 OTA 均 vc189 同 sha256；`/api/v1/app/latest?channel=tv` 返回 189
+- **tv OTA 3.9.13 / vc188**（sha256 1edebf54…）——答题页十字布局（修「2×7=14 选对却判错」，真机已验证）
 - **tv OTA 3.9.13 / vc188**（sha256 1edebf54…）——答题页十字布局，修「选项选对却判错」：
   - 根因：孩子举报 2×7=14 选对却提示错；实为电视 `QuizActivity` 旧 2×2 row-major 方阵 A左上/B右上/C左下/D右下，方向键却映射 ↑=B、↓=C，孩子按方位选与字母排布错位（题库数据、服务端判分、手机端全部自洽无误）
   - 修复：整段重做 `renderQuestion()` 为十字布局——↑/←/→/↓ 四方位各一格 + 中心「怎么办」格，初始焦点居中；方位槽位 `compassChoice[dir]` = displayOrder 下标，与 `displayAnswer` 同坐标系，按看到的方位点绝不错位；中心按确认进「我不会（看讲解）/没学过（换一道）」二选一页（MODE_HELP=7），保留旧的两处逃生口；选项不足 4 个时空白方位按 `dirIdx % n` 循环兜底（门禁断言）；上键仍保留 2.5 秒连按 5 次进家长页兜底

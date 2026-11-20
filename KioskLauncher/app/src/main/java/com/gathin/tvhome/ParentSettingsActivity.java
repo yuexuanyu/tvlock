@@ -363,6 +363,9 @@ public class ParentSettingsActivity extends Activity {
                 t.setGravity(Gravity.CENTER);
                 final int digit = Integer.parseInt(k);
                 // 2.5.4 修「误触即锁」：数字格按下只**追加一位**，不再直接校验提交。
+                // 3.9.14：给数字格打 tag，dispatchKeyEvent 在确认键 UP 时按焦点格取值。
+                // 电视遥控器没有数字键，"方向键挪到数字格 + 确认"是家长输口令的唯一路径。
+                t.setTag(Integer.valueOf(digit));
                 t.setOnClickListener(v -> typePin(digit));
                 line.addView(t);
                 pinViews.add(t);
@@ -402,6 +405,7 @@ public class ParentSettingsActivity extends Activity {
         // 以前屏上写着「输满即自动确认（没有确定键）」，方向键误触落在哪一格就等于替家长
         // 提交了那一位，PIN_FAIL_CAP=1 一错就锁 watchMinutes 分钟。现在数字只累积，确认才判定。
         TextView del = btn("删除");
+        del.setTag("del");   // 3.9.14：dispatchKeyEvent 按焦点识别删除格
         TextView ok = btn("确认");
         ok.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout actions = row();
@@ -2232,7 +2236,27 @@ public class ParentSettingsActivity extends Activity {
             // 2.5.4：数字键只**追加一位**，不再像旧版那样直接 appendPin()→判定→可能锁定。
             // 提交一律走「确认」键（或确认格上的 CENTER），这样误按数字键不会一按即锁。
             if (!unlocked) {
-                int d = PinPad.digitOf(event.getKeyCode(),
+                int code = event.getKeyCode();
+                // 3.9.14 修「电视遥控器输不了口令」：
+                // ACTION_DOWN 阶段为防误触吞掉了数字格上的 CENTER，导致 View 收不到 DOWN、
+                // 于是 UP 时 performClick 不触发——数字格上按确认毫无反应。而电视遥控器没有
+                // 数字键，「方向键挪到数字格 + 确认」是家长输口令的唯一路径。这里在 UP 时
+                // 直接按当前焦点格的 tag 自己处理：数字格=追加一位，删除格=退格；确认格无
+                // tag，放行给系统 OnClick 去 submitPin（那条路径 DOWN 没被吞，能正常点击）。
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                    android.view.View foc = getCurrentFocus();
+                    Object tag = foc == null ? null : foc.getTag();
+                    if (tag instanceof Integer) {
+                        typePin((Integer) tag);
+                        return true;
+                    }
+                    if ("del".equals(tag)) {
+                        backspacePin();
+                        return true;
+                    }
+                    // 焦点在确认格：不拦，继续往下走 super，让 OnClick 提交。
+                }
+                int d = PinPad.digitOf(code,
                         KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0);
                 if (d >= 0) {
                     typePin(d);
