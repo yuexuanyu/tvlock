@@ -586,6 +586,54 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已退出，本地规则保留", Toast.LENGTH_SHORT).show();
         }));
 
+        // 合规 P0：排行榜上榜必须家长显式授权。默认关闭，且不再依赖是否绑定电视——
+        // 没有电视的家庭也要能看到这个开关，否则家长永远无法完成授权。
+        // 3.9.10：从 renderDevices 的设备卡循环里挪到这里（每个账号固定可见一处）。
+        {
+            LinearLayout boardCard = Ui.card(this);
+            boardCard.addView(Ui.title(this, "隐私与榜单"));
+            Switch boardSw = new Switch(this);
+            boardSw.setText("允许孩子上排行榜（家长授权）");
+            boardSw.setTextSize(14);
+            boardSw.setChecked(GuardState.leaderboardOptIn(this));
+            boardSw.setOnCheckedChangeListener((b, on) -> {
+                GuardState.setLeaderboardOptIn(this, on);
+                // 立即把授权状态同步到服务端，避免要等孩子下次闯关才生效。
+                new Thread(() -> {
+                    try {
+                        android.content.SharedPreferences p =
+                                getSharedPreferences("guard", MODE_PRIVATE);
+                        int cid = p.getInt("kid_child_id", 0);
+                        if (cid <= 0) {
+                            runOnUiThread(() -> Toast.makeText(this,
+                                    "已本地保存，孩子建档后同步到榜单",
+                                    Toast.LENGTH_SHORT).show());
+                            return;
+                        }
+                        org.json.JSONObject req = new org.json.JSONObject();
+                        req.put("child_id", cid);
+                        req.put("nickname", p.getString("kid_nickname", "小朋友"));
+                        req.put("avatar_id", p.getString("kid_avatar", "fox_01"));
+                        req.put("grade", p.getString("kid_grade", "一年级"));
+                        req.put("leaderboard_opt_in", on);
+                        ConfigSync.challengePost(this,
+                                "/api/v1/child/profile", req.toString());
+                        runOnUiThread(() -> Toast.makeText(this,
+                                on ? "已开启：孩子可上榜，排行榜可见"
+                                   : "已关闭：孩子不再出现在排行榜",
+                                Toast.LENGTH_SHORT).show());
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this,
+                                "已本地保存，联网后同步到榜单",
+                                Toast.LENGTH_SHORT).show());
+                    }
+                }).start();
+            });
+            boardSw.setPadding(0, dp(6), 0, dp(8));
+            boardCard.addView(boardSw);
+            box().addView(boardCard);
+        }
+
         // ── 远程管理（账号下的其他设备）──
         page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "远程管理"));
@@ -1703,50 +1751,6 @@ public class MainActivity extends Activity {
                     });
                     blockSw.setPadding(0, dp(6), 0, dp(8));
                     card.addView(blockSw);
-                }
-
-                // 合规 P0：排行榜上榜必须家长显式授权。默认关闭，未在家长模式
-                // 打开的，孩子档案同步时 leaderboard_opt_in=false，服务端榜单查不到。
-                {
-                    Switch boardSw = new Switch(this);
-                    boardSw.setText("允许孩子上排行榜（家长授权）");
-                    boardSw.setTextSize(14);
-                    boardSw.setChecked(GuardState.leaderboardOptIn(this));
-                    boardSw.setOnCheckedChangeListener((b, on) -> {
-                        GuardState.setLeaderboardOptIn(this, on);
-                        // 立即把授权状态同步到服务端，避免要等孩子下次闯关才生效。
-                        new Thread(() -> {
-                            try {
-                                android.content.SharedPreferences p =
-                                        getSharedPreferences("guard", MODE_PRIVATE);
-                                int cid = p.getInt("kid_child_id", 0);
-                                if (cid <= 0) {
-                                    runOnUiThread(() -> Toast.makeText(this,
-                                            "已本地保存，孩子建档后同步到榜单",
-                                            Toast.LENGTH_SHORT).show());
-                                    return;
-                                }
-                                org.json.JSONObject req = new org.json.JSONObject();
-                                req.put("child_id", cid);
-                                req.put("nickname", p.getString("kid_nickname", "小朋友"));
-                                req.put("avatar_id", p.getString("kid_avatar", "fox_01"));
-                                req.put("grade", p.getString("kid_grade", "一年级"));
-                                req.put("leaderboard_opt_in", on);
-                                ConfigSync.challengePost(this,
-                                        "/api/v1/child/profile", req.toString());
-                                runOnUiThread(() -> Toast.makeText(this,
-                                        on ? "已开启：孩子可上榜，排行榜可见"
-                                           : "已关闭：孩子不再出现在排行榜",
-                                        Toast.LENGTH_SHORT).show());
-                            } catch (Exception e) {
-                                runOnUiThread(() -> Toast.makeText(this,
-                                        "已本地保存，联网后同步到榜单",
-                                        Toast.LENGTH_SHORT).show());
-                            }
-                        }).start();
-                    });
-                    boardSw.setPadding(0, dp(6), 0, dp(8));
-                    card.addView(boardSw);
                 }
 
                 addScheduleCard(card);

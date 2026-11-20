@@ -1,9 +1,9 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 14:53（3.9.9 已发布：修复真机两处必崩——悬浮底栏 ScrollView + 关卡页 Handler NPE；真机验证闯关闭环+榜单默认空）
+> 更新时间：2026-11-20 15:25（3.9.10 已构建+真机验证：榜单授权开关从「设备卡」挪到「我的」tab 固定可见；修复没绑电视的家庭看不到开关、绑多台电视出现多个开关的问题）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零、3.9.9 现状（最新）
+## 零、3.9.10 现状（最新）
 
 ### 已上线
 - 服务端 `tvlock-remote/3.9.0`：https://erazer-msfv41qq.tail77240e.ts.net
@@ -11,6 +11,9 @@
   - `KidsHomeActivity.buildFloatingDock()`：悬浮底栏误挂进 ScrollView（只能一个直接 child）→ 改挂 FrameLayout + 幂等摘旧；此前 3.8.3 埋 bug，用户一直用 3.8.0 未触发，3.9.8 起真机一开 App 就崩
   - `ChallengeGameActivity.retryHandler` 字段初始化期调 `getMainLooper()`（Activity 未 attach，mBase 为 null）→ 改 `Looper.getMainLooper()`；此前点关卡进不去
   - 真机验证：首页正常、答题锁判分闭环（2 题解锁）、关卡答题+自动前进、榜单默认空（合规）、门禁 198/198
+- **guard 3.9.10 / vc185**（sha256 4b5e5a1a…）——榜单合规授权开关位置修复：
+  - `MainActivity.buildUi()`：开关从 `renderDevices()` 的设备卡循环里挪到「我的」tab 账号区，套 `Ui.card` + `Ui.title("隐私与榜单")`；原来只有 `tvCount>0` 才渲染，没绑电视的家长看不到开关、绑 2 台出现 2 个
+  - 真机验证：0 台电视账号也能在「我的」tab 看到开关，false→true 切换生效并触发同步；门禁 198/198
 - **tv / console OTA 仍 3.9.8 / versionCode 183**（tv 4548f758… / console 930833a9…）
 - 题库 **3990 题**（语文二 150 / 英语一 150 / 英语二 157，本次补 160 题），`/api/v1/questions` 已验证
 - 电视题库 `quiz_url` 已下发（签名 resource v100 指向 `/api/v1/questions`）
