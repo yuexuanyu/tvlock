@@ -551,7 +551,8 @@ public class KidsHomeActivity extends Activity {
                 req.put("nickname", nickname);
                 req.put("avatar_id", avatarId);
                 req.put("grade", grade);
-                req.put("leaderboard_opt_in", true);
+                // 合规 P0：是否上榜由家长在家长模式显式授权，不再替孩子默认公开。
+                req.put("leaderboard_opt_in", GuardState.leaderboardOptIn(this));
                 String resp = ConfigSync.challengePost(this,
                         "/api/v1/child/profile", req.toString());
                 JSONObject o = new JSONObject(resp);
@@ -735,7 +736,8 @@ public class KidsHomeActivity extends Activity {
                 req.put("nickname", nickname);
                 req.put("avatar_id", avatarId);
                 req.put("grade", grade);
-                req.put("leaderboard_opt_in", true);
+                // 合规 P0：是否上榜由家长在家长模式显式授权，不再替孩子默认公开。
+                req.put("leaderboard_opt_in", GuardState.leaderboardOptIn(this));
                 String resp = ConfigSync.challengePost(this, "/api/v1/child/profile",
                         req.toString());
                 org.json.JSONObject o = new org.json.JSONObject(resp);

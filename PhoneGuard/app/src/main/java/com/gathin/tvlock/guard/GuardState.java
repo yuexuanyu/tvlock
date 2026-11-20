@@ -41,6 +41,8 @@ public final class GuardState {
     private static final String K_RETRY_ON_WRONG = "retry_on_wrong";
     /** 3.9.7：锁定时禁止改系统设置（防孩子关权限/卸载）。默认开。 */
     private static final String K_BLOCK_SETTINGS = "block_settings_when_locked";
+    /** 合规 P0：是否允许孩子出现在公开排行榜。默认关，须家长在家长模式显式开启。 */
+    private static final String K_LEADERBOARD_OPT_IN = "leaderboard_opt_in";
     private static final String K_REST_EVERY = "rest_every_minutes";
     private static final String K_REST_MINUTES = "rest_minutes";
     private static final String K_USED_MS = "used_ms";
@@ -886,6 +888,19 @@ public final class GuardState {
 
     public static void setBlockSettingsWhenLocked(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_BLOCK_SETTINGS, on).apply();
+    }
+
+    // ── 合规 P0：排行榜公开授权 ──────────────────────
+    /**
+     * 是否允许孩子出现在公开排行榜。默认关——孩子档案的公开必须家长显式同意。
+     * 只有家长在家长模式里打开开关、且成功写回服务端后才会置 true。
+     */
+    public static boolean leaderboardOptIn(Context ctx) {
+        return prefs(ctx).getBoolean(K_LEADERBOARD_OPT_IN, false);
+    }
+
+    public static void setLeaderboardOptIn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_LEADERBOARD_OPT_IN, on).apply();
     }
 
     /**

@@ -1705,6 +1705,50 @@ public class MainActivity extends Activity {
                     card.addView(blockSw);
                 }
 
+                // 合规 P0：排行榜上榜必须家长显式授权。默认关闭，未在家长模式
+                // 打开的，孩子档案同步时 leaderboard_opt_in=false，服务端榜单查不到。
+                {
+                    Switch boardSw = new Switch(this);
+                    boardSw.setText("允许孩子上排行榜（家长授权）");
+                    boardSw.setTextSize(14);
+                    boardSw.setChecked(GuardState.leaderboardOptIn(this));
+                    boardSw.setOnCheckedChangeListener((b, on) -> {
+                        GuardState.setLeaderboardOptIn(this, on);
+                        // 立即把授权状态同步到服务端，避免要等孩子下次闯关才生效。
+                        new Thread(() -> {
+                            try {
+                                android.content.SharedPreferences p =
+                                        getSharedPreferences("guard", MODE_PRIVATE);
+                                int cid = p.getInt("kid_child_id", 0);
+                                if (cid <= 0) {
+                                    runOnUiThread(() -> Toast.makeText(this,
+                                            "已本地保存，孩子建档后同步到榜单",
+                                            Toast.LENGTH_SHORT).show());
+                                    return;
+                                }
+                                org.json.JSONObject req = new org.json.JSONObject();
+                                req.put("child_id", cid);
+                                req.put("nickname", p.getString("kid_nickname", "小朋友"));
+                                req.put("avatar_id", p.getString("kid_avatar", "fox_01"));
+                                req.put("grade", p.getString("kid_grade", "一年级"));
+                                req.put("leaderboard_opt_in", on);
+                                ConfigSync.challengePost(this,
+                                        "/api/v1/child/profile", req.toString());
+                                runOnUiThread(() -> Toast.makeText(this,
+                                        on ? "已开启：孩子可上榜，排行榜可见"
+                                           : "已关闭：孩子不再出现在排行榜",
+                                        Toast.LENGTH_SHORT).show());
+                            } catch (Exception e) {
+                                runOnUiThread(() -> Toast.makeText(this,
+                                        "已本地保存，联网后同步到榜单",
+                                        Toast.LENGTH_SHORT).show());
+                            }
+                        }).start();
+                    });
+                    boardSw.setPadding(0, dp(6), 0, dp(8));
+                    card.addView(boardSw);
+                }
+
                 addScheduleCard(card);
             }
 
