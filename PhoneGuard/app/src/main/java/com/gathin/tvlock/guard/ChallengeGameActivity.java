@@ -297,6 +297,9 @@ public class ChallengeGameActivity extends Activity {
                 dailyMode = o.optBoolean("daily", false);
                 if (token.isEmpty() || questions == null || questions.length() == 0) {
                     final String err = o.optString("error", "出题失败");
+                    android.util.Log.e("GateDiag", "CG start empty: childId=" + childId
+                            + " practiceId=" + practiceId + " subj=" + subject
+                            + " grade=" + grade + " resp=" + resp);
                     runOnUiThread(() -> {
                         Toast.makeText(this, err, Toast.LENGTH_LONG).show();
                         finish();
@@ -315,6 +318,8 @@ public class ChallengeGameActivity extends Activity {
                 runOnUiThread(this::showQuestion);
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                android.util.Log.e("GateDiag", "CG start exception: childId=" + childId
+                        + " practiceId=" + practiceId + " err=" + msg, e);
                 runOnUiThread(() -> {
                     Toast.makeText(this, "出题失败：" + msg, Toast.LENGTH_LONG).show();
                     finish();
@@ -513,10 +518,18 @@ public class ChallengeGameActivity extends Activity {
                 clear.setEnabled(false);
                 writePad.setEnabled(false);
                 Toast.makeText(this, "正在识别…", Toast.LENGTH_SHORT).show();
-                HandwritingOcr.recognize(writePad.toBitmap(), text -> runOnUiThread(() -> {
+                // 3.9.15：Digital Ink 联机笔迹优先（手写汉字准），失败自动降级 bundled OCR。
+                final android.graphics.Bitmap bmp = writePad.toBitmap();
+                final com.google.mlkit.vision.digitalink.recognition.Ink ink = writePad.getInk();
+                HandwritingOcr.recognizeInk(ink, bmp, new HandwritingOcr.Callback() {
+                    @Override public void onStatus(String s) {
+                        runOnUiThread(() -> Toast.makeText(ChallengeGameActivity.this, s, Toast.LENGTH_LONG).show());
+                    }
+                    @Override public void onResult(String text) {
+                     runOnUiThread(() -> {
                     String cleaned = text == null ? "" : text.replaceAll("\\s+", "");
                     if (cleaned.isEmpty()) {
-                        Toast.makeText(this, "没认出字，写清楚点再试一次", Toast.LENGTH_LONG).show();
+                        Toast.makeText(ChallengeGameActivity.this, "没认出字，写清楚点再试一次", Toast.LENGTH_LONG).show();
                         if (writePad != null) {
                             writePad.clear();
                             writePad.setEnabled(true);
@@ -531,7 +544,9 @@ public class ChallengeGameActivity extends Activity {
                     retryHandler.removeCallbacksAndMessages(null);
                     writeAnswers[current] = cleaned;
                     judgeWriteAnswer(current, cleaned, v);
-                }));
+                    });   // runOnUiThread
+                    }     // onResult
+                });       // Callback
             });
             LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
             half.rightMargin = Ui.dp(this, 6);

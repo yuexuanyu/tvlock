@@ -46,8 +46,8 @@ android {
         applicationId 'com.ts.guard'
         minSdk 26
         targetSdk 34
-        versionCode 189
-        versionName '3.9.14'
+        versionCode 191
+        versionName '3.9.16'
     }
 
     buildTypes {
@@ -90,4 +90,6 @@ dependencies {
     // 3.9.11 书写题：中文手写默写识别。bundled 版模型内嵌在 AAR 里（Hani_ctc 等），
     // 离线可用、不依赖 GMS 下载模型。仅手机端有触摸屏做手写，电视端不引此依赖。
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    // 3.9.15 书写题：Digital Ink 联机笔迹识别（Gboard 同源，手写汉字远准于截图 OCR）
+    implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'
 }

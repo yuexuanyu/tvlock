@@ -1,6 +1,6 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 22:57（书写题大工程 round5：guard 3.9.14/vc189 打包 round2/round4 两批修复 + 老师关卡 child_id 权威值修复，真机写题 UI 验证通过——英文拼写 blue/red 判对 2/2 结算、中文 OCR 模型 APK 内离线加载成功；服务端已部署并修复 passed 小关卡门槛 bug（2 题全对从"差一点"改判过关）；题库 4156，sig=newkey 验签复算 match=True（注意复算必须用 bytes.fromhex(key) 不是 key.encode()）；A/B 手写方案仍待用户拍板）
+> 更新时间：2026-11-21 07:13（书写题大工程 round6：用户拍板 B，guard 3.9.16/vc191 升级 **ML Kit Digital Ink 联机笔迹识别**（Gboard 同源，zh-Hani-CN，模型约20MB 按需下载，bundled OCR 降级保底）；真机写题页打开正常、DI 类库加载正常（DIRecoRegistrar）、画字识别后触发判分链路；OTA 发布中。A/B 决策已定=B）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
 ## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
@@ -31,7 +31,17 @@
   - 题库现 **4156 题**（老师建关卡插入 6 道），sig=newkey match=True；**复算签名坑**：必须用 `hmac.new(bytes.fromhex(keyhex), canon, sha256)`，用 `key.encode()` 会误判不匹配
 - **guard 3.9.14 发布完成（round5 收尾）**：commit 8e63237 已 push（d3a0468..8e63237），OTA 已发 sha256 b4de9bfec3e04b731fd255c4f39dce4c65eb4fd7a78fd458bc0a8ea09b138a05（与本地一致），服务端 latest?channel=guard 返回 189/3.9.14 ✓；git 工作区干净
 - **中文真实笔迹 OCR 验证（关键证据，指向 A/B 决策）**：真机在画板用 adb 模拟笔画写「三」「大」，logcat 实证 `OCR process succeeded via visionkit pipeline`（OCR 确实跑了），但 UI 无判分反馈、无教学面板、护心不变 → 说明 OCR 返回的识别文本为空，走了「没认出→重写」降级分支。这提示 **bundled OCR（text-recognition-chinese，本质是印刷体文档 OCR）对触屏手写单字识别率很差**（也可能是 adb swipe 笔画质量偏低，非绝对结论）。这是 docs/65 里 A/B 决策的实测依据：若确认手写识别率不够，应走 B（ML Kit Digital Ink 联机笔迹识别，Gboard 同源，专为手写设计，+20MB 按需下载模型）
-- **待做**：①**用户拍板 A（保持 bundled 离线 OCR 零成本已上线，但手写单字识别率存疑）/ B（升级 ML Kit Digital Ink 联机笔迹识别，匹配孩子触屏笔迹但 +20MB 模型需下载，见 docs/65）**——需用户决策才能继续；②真实人手写笔迹（非 adb 模拟）OCR 准确率验证；用户已决定「暂不加其他科目，先做精语文英语」
+- **用户已拍板 B（升级 Digital Ink）**（原待做 A/B 已决）：
+- **round6 Digital Ink 联机笔迹识别（guard 3.9.15→3.9.16 / vc190→vc191）**：
+  - 核心：孩子触屏写字是联机笔迹（stroke 时序/笔顺），bundled text-recognition-chinese 是脱机印刷体 OCR，错配→手写识别率差（round5 实测写「三/大」返回空）。Digital Ink 直接吃 Ink（点坐标+时间戳），Gboard 同源，专为手写设计
+  - 依赖 `com.google.mlkit:digital-ink-recognition:19.0.0`（Google Maven）；language tag `zh-Hani-CN`（简化字，官方 base-models 表）
+  - `HandwritingView.java`：与 Path 并行收集 `Ink.Builder`/`Ink.Stroke.Builder`，onTouchEvent DOWN/MOVE/UP 加点，新增 `getInk()`/`hasDigitalInk()`，clear() 重置
+  - `HandwritingOcr.java` 重写：`recognizeInk(Ink,Bitmap,Callback)` 主路径→RemoteModelManager.isModelDownloaded→已下载直接识别/未下载下载(~20MB)后识别；Digital Ink 空结果或任何失败→降级 bundled `recognize(Bitmap)`；Callback 加 default `onStatus()` 回传"下载模型"进度；诊断日志 `DI model...`/`DI recognize result chars=N`（不记录书写内容）
+  - `ChallengeGameActivity` write_cn 提交改调 `recognizeInk(ink,bmp,cb)`，OCR 期间禁用提交/重写/画板防连点
+  - 构建坑：Digital Ink 包名是 `com.google.mlkit.vision.digitalink.recognition.*`（多 `.recognition`）；匿名 Callback 内 `this` 非 Context 要写 `ChallengeGameActivity.this`
+  - **真机验证**：写题页打开正常（默写：独在异乡为异客…+画板+重写+识别并提交）、Digital Ink 类库加载正常（`DIRecoRegistrar: DigitalInkRecognitionRegistrar.getComponents()`）、画三横点识别后护心 x3→x2 且进第2题（识别返回文本触发判分，与 round5 bundled"认不出停留原地"不同）；设备可连 storage.googleapis.com（curl HTTPS 400=连通）、GMS 26.30.32 存在→模型下载网络可行。**受测试账户答题锁反复弹出干扰，未能抓到 `DI model...` 决定性日志确认是 Digital Ink 而非降级 OCR，但类库加载+判分链路已证**
+  - guard 3.9.16/vc191：v2 证书 e7f1a97e，45.9MB，sha256 `7bc06a423c92555b87615f87cfa7d4baa7ccdc69d5e5a52885573d2eb193af7d`，门禁 198/198，OTA 发布中
+- **待做**：①收尾 guard 3.9.16 OTA 核验（latest?channel=guard 返回 191）+ git commit + STATUS 定稿；②真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（ad b 笔画质量低，需用户配合）；③答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 
