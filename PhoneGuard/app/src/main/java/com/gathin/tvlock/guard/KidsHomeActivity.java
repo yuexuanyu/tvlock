@@ -45,6 +45,7 @@ public class KidsHomeActivity extends Activity {
 
     private LinearLayout root;
     // 2.9.70：悬浮底栏 + 老师关卡分组
+    private FrameLayout frame;
     private ScrollView sv;
     private LinearLayout dockBar;
     private TextView pendingTitle;
@@ -86,7 +87,7 @@ public class KidsHomeActivity extends Activity {
         setTitle("闯关打卡");
         // 2.9.70：外层 FrameLayout —— 上层的 ScrollView 装滚动内容，
         // 底部悬浮条单独挂在 FrameLayout 上（gravity=BOTTOM），不随内容滚动。
-        FrameLayout frame = new FrameLayout(this);
+        frame = new FrameLayout(this);
         frame.setBackgroundColor(Ui.BG);
         sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
@@ -490,6 +491,11 @@ public class KidsHomeActivity extends Activity {
      * dock 的高度，dock 本身用 layout_gravity=BOTTOM 贴在屏幕底边。
      */
     private void buildFloatingDock() {
+        // 修复重复叠加：buildUi 会被多次调用（切科目/切年级/刷新档案），
+        // 先把上一次挂在 frame 上的旧 dockBar 摘掉，再创建新的。
+        if (dockBar != null && dockBar.getParent() != null) {
+            ((ViewGroup) dockBar.getParent()).removeView(dockBar);
+        }
         // 让内容区底部留出 dock 的高度，避免最后一项被悬浮条盖住
         if (root != null) {
             root.setPadding(root.getPaddingLeft(), root.getPaddingTop(),
@@ -516,15 +522,15 @@ public class KidsHomeActivity extends Activity {
         dockBar.addView(gb3, dockParams(2));
         dockBar.addView(gb4, dockParams(3));
 
-        if (sv != null) {
-            // 2.9.70：buildUi 会被反复调用（切科目/切年级都会重建），
-            // 悬浮条必须幂等 —— 先摘下来，最后再挂回去，否则叠一堆。
-            if (dockBar != null && dockBar.getParent() != null) {
-                ((ViewGroup) dockBar.getParent()).removeView(dockBar);
-            }
-            sv.addView(dockBar, new FrameLayout.LayoutParams(
+        if (frame != null) {
+            // 修复 3.9.8 启动崩溃：dockBar 必须挂在 FrameLayout（与 sv 同级、gravity=BOTTOM），
+            // 不能挂进 ScrollView —— ScrollView 只能有一个直接 child，挂进去会抛
+            // IllegalStateException: ScrollView can host only one direct child。
+            FrameLayout.LayoutParams dp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT));
+                    FrameLayout.LayoutParams.WRAP_CONTENT);
+            dp.gravity = android.view.Gravity.BOTTOM;
+            frame.addView(dockBar, dp);
         }
     }
 

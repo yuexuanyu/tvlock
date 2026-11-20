@@ -68,7 +68,9 @@ public class ChallengeGameActivity extends Activity {
     private int[] dealOrder;
     /** 答错后正在等待重练（点提示文字可提前触发）。 */
     private boolean retryPending;
-    private final android.os.Handler retryHandler = new android.os.Handler(getMainLooper());
+    // 3.9.9：不能在字段初始化期调用 Context.getMainLooper()——此时 Activity 尚未
+    // attach，mBase 为 null，会 NPE（点关卡进不来）。用 Looper 静态方法即可。
+    private final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     /** 同一题连续答错次数，最多重练 3 次就放行，避免死循环挫败。 */
     private int retryCount;
     private int[] elapsed;
