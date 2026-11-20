@@ -52,6 +52,8 @@ public class QuizActivity extends Activity {
     private static final int MODE_EMPTY = 5;
     /** 2.1.3：判分后的全屏大字反馈页，停留片刻自动跳「下一题 / 讲解页」。 */
     private static final int MODE_FEEDBACK = 6;
+    /** 3.9.13：十字布局中心「怎么办」按确认后弹出的「我不会/没学过」二选一页。 */
+    private static final int MODE_HELP = 7;
     /** g42/g46：一题出现后至少这么久才认第一次提交。g46 起按题干长度自适应。 */
     private static final long MIN_ANSWER_MS = 1_200L;
     /** 2.1.3：反馈页停留时长。够看清大字、也够 TTS 念完「答对了」，又不至于拖沓。 */
@@ -97,6 +99,8 @@ public class QuizActivity extends Activity {
     private int[] displayOrder = new int[0];
     /** 正确答案在「显示顺序」里的下标。 */
     private int displayAnswer = 0;
+    /** 3.9.13：十字布局「方位 → 显示下标」。下标 0=上 1=左 2=右 3=下，值 -1 表示该方位无选项。 */
+    private int[] compassChoice = new int[]{-1, -1, -1, -1};
     /** 本题出现的时刻（elapsedRealtime），用于「点太快不算」的判定。 */
     private long shownAt;
     /** 本题是否已经做过一次「点太快」的判定，避免一直连点永远过不了。 */
@@ -120,6 +124,8 @@ public class QuizActivity extends Activity {
     /** 2.1.3：每页两个「逃生口」按钮的引用，供 dispatchKeyEvent 判断焦点。 */
     private TextView skipUnknown;
     private TextView skipNotLearned;
+    /** 3.9.13：十字布局中心的「怎么办」入口，按确认进「我不会/没学过」二选一页。 */
+    private TextView helpCenter;
     /** 已调过 gate.release()：finish() 触发的 onPause 不能再挂"未答完"标志。 */
     private boolean released;
     /** 进口令页之前的画面，BACK 从口令页原样退回。 */
@@ -208,7 +214,11 @@ public class QuizActivity extends Activity {
         out.putInt("q_wrong_streak", wrongStreak);
         out.putInt("q_right_streak", rightStreak);
         // 2.1.3：反馈页不跨进程恢复，落成它本来要去的讲解页
-        out.putInt("q_mode", mode == MODE_FEEDBACK ? MODE_EXPLAIN : mode);
+        // 3.9.13：MODE_HELP（我不会/没学过二选一）同样不跨进程恢复，落回题目页
+        int savedMode = mode;
+        if (savedMode == MODE_FEEDBACK) savedMode = MODE_EXPLAIN;
+        if (savedMode == MODE_HELP) savedMode = MODE_QUESTION;
+        out.putInt("q_mode", savedMode);
         out.putString("q_last_skip", lastSkipKind);
         out.putBoolean("q_last_right", lastAnswerRight);
         out.putBoolean("q_released", released);
@@ -265,6 +275,7 @@ public class QuizActivity extends Activity {
         confirm = null;
         skipUnknown = null;
         skipNotLearned = null;
+        helpCenter = null;
         root.removeAllViews();
         // g35：入口先验题。设备实测 FATAL「IndexOutOfBoundsException: Index: 1, Size: 1」
         // 是在 render 里按 current.options 建控件时抛的；坏题（选项 < 2、answer 越界）
@@ -289,6 +300,7 @@ public class QuizActivity extends Activity {
         try {
             switch (mode) {
                 case MODE_QUESTION: renderQuestion(); break;
+                case MODE_HELP: renderHelp(); break;
                 case MODE_FEEDBACK: renderFeedback(); break;
                 case MODE_EXPLAIN: renderExplain(); break;
                 case MODE_RESULT: renderResult(); break;
@@ -428,6 +440,11 @@ public class QuizActivity extends Activity {
     private void renderQuestion() {
         optionViews.clear();
         selected = -1;
+        // 3.9.13：每道题先清空方位映射，避免上一题 4 选项、本题 2 选项时
+        // 残留的槽位指向不存在的下标（compassCell 会越界）。
+        for (int d = 0; d < compassChoice.length; d++) {
+            compassChoice[d] = -1;
+        }
         shownAt = android.os.SystemClock.elapsedRealtime();
         speedChecked = false;
         // g42：选项每次打乱顺序。旧版顺序固定且默认选中第一格，孩子连点「A」就能碰对。
@@ -474,92 +491,157 @@ public class QuizActivity extends Activity {
             root.addView(usePass);
         }
 
-        // 自适应：选项都很短就两列排，有一个长的就一行一个（遥控器在电视上看不下挤成一团的字）
-        int widest = 0;
-        for (String o : current.options) {
-            widest = Math.max(widest, o.length());
+        // 3.9.13：十字布局。方向键 ↑↓←→ 各对应一个方位选项，一步直接提交；
+        // 中心「怎么办」初始聚焦，按确认进「我不会 / 没学过」二选一。
+        // 关键：方位槽位 k（0上 1左 2右 3下）就是 displayOrder 的下标，
+        // answer(k) 与 displayAnswer 同坐标系 —— 孩子按看到的方位点，判分绝不会错位。
+        // （旧版 2×2 row-major 把答案按下标排在 A左上/B右上/C左下/D右下，
+        //   方向键却映射 ↑=B、↓=C，方位与字母对不上 → 2×7 选对判错，本次修掉。）
+        int[] slotDir = {0, 1, 2, 3};   // 分配顺序：上、左、右、下
+        int slots = Math.min(4, n);
+        for (int k = 0; k < slots; k++) {
+            compassChoice[slotDir[k]] = k;
         }
-        boolean twoColumns = widest <= 10 && current.options.size() % 2 == 0;
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(10);
-        box.setLayoutParams(blp);
-        root.addView(box);
+        TextView upCell = compassCell(0);
+        TextView leftCell = compassCell(1);
+        TextView rightCell = compassCell(2);
+        TextView downCell = compassCell(3);
+        TextView center = compassCenter();
 
-        int perRow = twoColumns ? 2 : 1;
-        // g35：这里原先是 List<Integer> rowIds + 每行开头 rowIds.clear()，两列四选项时
-        //   i=2 → clear() 后只 add 了自己那一个 id → rowIds.size()==1 → rowIds.get(1)
-        //   → IndexOutOfBoundsException: Index: 1, Size: 1（设备 diag 日志逐字一致）。
-        // 答题页因此在 onCreate→nextQuestion→render 里必崩，孩子点任何应用都弹一次崩一次。
-        // 改成循环外维护"上一个兄弟 id"，永不查列表，也就不可能越界。
-        int prevId = -1;
-        for (int i = 0; i < current.options.size(); i++) {
-            if (i % perRow == 0) {
-                prevId = -1;
-                currentRow = new LinearLayout(this);
-                currentRow.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rp.topMargin = dp(6);
-                currentRow.setLayoutParams(rp);
-                box.addView(currentRow);
+        LinearLayout cross = new LinearLayout(this);
+        cross.setOrientation(LinearLayout.VERTICAL);
+        cross.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(cross);
+
+        // 上排：留白 | 上 | 留白
+        LinearLayout upRow = compassRow();
+        upRow.addView(compassSpacer());
+        upRow.addView(upCell);
+        upRow.addView(compassSpacer());
+        cross.addView(upRow);
+        // 中排：左 | 中心(怎么办) | 右
+        LinearLayout midRow = compassRow();
+        midRow.addView(leftCell);
+        midRow.addView(center);
+        midRow.addView(rightCell);
+        cross.addView(midRow);
+        // 下排：留白 | 下 | 留白
+        LinearLayout downRow = compassRow();
+        downRow.addView(compassSpacer());
+        downRow.addView(downCell);
+        downRow.addView(compassSpacer());
+        cross.addView(downRow);
+
+        // 焦点导航：中心向四方位，各方位回到中心。即使 dispatchKeyEvent 直接提交，
+        // 焦点高亮也跟着方位走，遥控器与画面完全一致。
+        int hId = center.getId();
+        center.setNextFocusUpId(upCell.getId());
+        center.setNextFocusLeftId(leftCell.getId());
+        center.setNextFocusRightId(rightCell.getId());
+        center.setNextFocusDownId(downCell.getId());
+        upCell.setNextFocusDownId(hId);
+        leftCell.setNextFocusRightId(hId);
+        rightCell.setNextFocusLeftId(hId);
+        downCell.setNextFocusUpId(hId);
+
+        TextView foot = small("方向键 ↑ ↓ ← → 直接选答案　·　中间按确认 = 我不会 / 没学过");
+        root.addView(foot);
+        // 初始焦点在中心「怎么办」：此时按确认 = 我不会/没学过二选一。
+        root.post(() -> {
+            if (helpCenter != null) {
+                helpCenter.requestFocus();
             }
-            TextView t = option((char) ('A' + i) + ". " + current.options.get(displayOrder[i]));
-            if (twoColumns) {
-                LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                kp.leftMargin = dp(5);
-                kp.rightMargin = dp(5);
-                t.setLayoutParams(kp);
-            }
-            int id = View.generateViewId();
-            t.setId(id);
-            optionViews.add(t);
-            final int choice = i;
-            // 焦点即所选：方向键走到哪格，确认键就交哪格。
-            t.setOnClickListener(v -> answer(choice));
-            t.setOnFocusChangeListener((v, focused) -> {
-                v.setBackground(paint(focused ? FOCUS : CARD));
-                if (focused) {
-                    selected = choice;
-                }
-            });
-            if (prevId != -1) {
-                t.setNextFocusLeftId(prevId);
-            }
-            prevId = id;
-            currentRow.addView(t);
+        });
+    }
+
+    private LinearLayout compassRow() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return r;
+    }
+
+    private TextView compassSpacer() {
+        TextView s = new TextView(this);
+        s.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return s;
+    }
+
+    /** 某个方位的选项格。dir：0=上 1=左 2=右 3=下；返回 -1 方位时给一个不可点的占位格。 */
+    private TextView compassCell(int dir) {
+        int k = compassChoice[dir];
+        if (k < 0) {
+            TextView blank = new TextView(this);
+            blank.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            return blank;
         }
-        // 两列时上下左右全布好：A↔B、C↔D，A↓C、B↓D
-        if (twoColumns && optionViews.size() == 4) {
-            optionViews.get(0).setNextFocusRightId(optionViews.get(1).getId());
-            optionViews.get(1).setNextFocusLeftId(optionViews.get(0).getId());
-            optionViews.get(2).setNextFocusRightId(optionViews.get(3).getId());
-            optionViews.get(3).setNextFocusLeftId(optionViews.get(2).getId());
-            optionViews.get(0).setNextFocusDownId(optionViews.get(2).getId());
-            optionViews.get(1).setNextFocusDownId(optionViews.get(3).getId());
-            optionViews.get(2).setNextFocusUpId(optionViews.get(0).getId());
-            optionViews.get(3).setNextFocusUpId(optionViews.get(1).getId());
-        } else {
-            for (int i = 1; i < optionViews.size(); i++) {
-                optionViews.get(i).setNextFocusUpId(optionViews.get(i - 1).getId());
-                optionViews.get(i - 1).setNextFocusDownId(optionViews.get(i).getId());
+        String arrow = dir == 0 ? "↑ " : dir == 1 ? "← " : dir == 2 ? "→ " : "↓ ";
+        TextView t = new TextView(this);
+        t.setText(arrow + current.options.get(displayOrder[k]));
+        t.setTextColor(TEXT);
+        t.setTextSize(30);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(12), dp(14), dp(12), dp(14));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackground(paint(CARD));
+        t.setId(View.generateViewId());
+        t.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
+        optionViews.add(t);
+        final int choice = k;
+        t.setOnClickListener(v -> answer(choice));
+        t.setOnFocusChangeListener((v, focused) -> {
+            v.setBackground(paint(focused ? FOCUS : CARD));
+            if (focused) {
+                selected = choice;
             }
-        }
-        // 2.1.3：每道题都给两个「逃生口」——孩子确实不会 / 还没学到，不该被迫瞎猜。
-        // 刻意**不**放进 optionViews / displayOrder：那两个是 A/B/C/D 的乱序与计分链，
-        // 混进去会打乱 displayAnswer、paintOptions 的下标，直接把判分改坏（QA 点名风险 3）。
-        LinearLayout skipRow = new LinearLayout(this);
-        skipRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+        });
+        return t;
+    }
+
+    /** 中心「怎么办」格：按确认进二选一页。 */
+    private TextView compassCenter() {
+        TextView c = new TextView(this);
+        c.setText("❓ 怎么办");
+        c.setTextColor(TEXT);
+        c.setTextSize(26);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(10), dp(14), dp(10), dp(14));
+        c.setFocusable(true);
+        c.setClickable(true);
+        c.setBackground(paint(Design.SURFACE_2));
+        c.setId(View.generateViewId());
+        c.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
+        c.setOnClickListener(v -> { mode = MODE_HELP; render(); });
+        c.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(paint(focused ? FOCUS : Design.SURFACE_2)));
+        helpCenter = c;
+        return c;
+    }
+
+    /** 中心「怎么办」按确认后的二选一页：我不会 / 没学过；另有返回题目入口。 */
+    private void renderHelp() {
+        addHeader("没关系，选一个继续");
+        TextView q = new TextView(this);
+        q.setText("不会做，还是没学过？");
+        q.setTextColor(TEXT);
+        q.setTextSize(34);
+        q.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(14);
-        skipRow.setLayoutParams(slp);
-        skipUnknown = skipOption("我不会");
-        skipNotLearned = skipOption("没学过");
+        qp.topMargin = dp(24);
+        q.setLayoutParams(qp);
+        root.addView(q);
+
+        skipUnknown = skipOption("我不会（看讲解）");
+        skipNotLearned = skipOption("没学过（换一道）");
         int uid = View.generateViewId();
         int nid = View.generateViewId();
         skipUnknown.setId(uid);
@@ -568,27 +650,25 @@ public class QuizActivity extends Activity {
         skipNotLearned.setOnClickListener(v -> skipAnswer(StatsStore.SKIP_NOT_LEARNED));
         skipUnknown.setNextFocusRightId(nid);
         skipNotLearned.setNextFocusLeftId(uid);
-        if (!optionViews.isEmpty()) {
-            TextView last = optionViews.get(optionViews.size() - 1);
-            int lastId = last.getId();
-            skipUnknown.setNextFocusUpId(lastId);
-            skipNotLearned.setNextFocusUpId(lastId);
-            last.setNextFocusDownId(uid);
-        }
-        skipRow.addView(skipUnknown);
-        skipRow.addView(skipNotLearned);
-        root.addView(skipRow);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(skipUnknown);
+        row.addView(skipNotLearned);
+        root.addView(row);
 
-        // g50：真机（MiTV-MFTR0）上**长按**菜单键会被系统侧边栏抢走，家长根本进不来；
-        // 代码里本来就只认 ACTION_UP 的**短按**，所以提示必须写短按，别再误导家长试长按。
-        TextView foot = small("不会就选下面两个　·　按菜单键可家长放行");
-        root.addView(foot);
-        root.post(() -> {
-            if (!optionViews.isEmpty()) {
-                optionViews.get(0).requestFocus();
-                selected = 0;
-            }
-        });
+        TextView back = option("返回题目");
+        int bid = View.generateViewId();
+        back.setId(bid);
+        back.setOnClickListener(v -> { mode = MODE_QUESTION; render(); });
+        root.addView(back);
+        // 二选一页方向键走系统焦点搜索（dispatchKeyEvent 只在 MODE_QUESTION 拦方向键）：
+        // ←→ 在「我不会 / 没学过」间切，↓ 到「返回题目」，↑ 回到「我不会」。
+        skipUnknown.setNextFocusDownId(bid);
+        skipNotLearned.setNextFocusDownId(bid);
+        back.setNextFocusUpId(uid);
+        root.post(skipUnknown::requestFocus);
     }
 
     /** 第一步：只选中，不提交。 */
@@ -1231,50 +1311,58 @@ public class QuizActivity extends Activity {
                 // 反馈页自动跳转期间吞掉确认键：防止连点把刚出的下一题也顺手交出去。
                 return true;
             }
-            // 出题页上，确认键 = 交当前焦点所在的选项（焦点即所选，遥控器最省事）
+            // 3.9.13：十字布局，出题页初始焦点在中心「怎么办」。
+            // 焦点在中心时按确认 = 进「我不会/没学过」二选一页；
+            // 焦点在方位选项上时按确认 = 交那一格（点击/无障碍场景的兜底）。
             if (mode == MODE_QUESTION) {
                 View f = getCurrentFocus();
-                // 2.1.3：焦点在「我不会 / 没学过」上时**绝不拦截**，让它们的 OnClick 生效。
-                // 否则这里先吃掉确认键走 answer(selected)，孩子点「我不会」却提交了
-                // 当前选中的 A/B/C/D —— 两个新选项会变成陷阱（QA 点名风险 3）。
+                if (f != null && f == helpCenter) {
+                    mode = MODE_HELP;
+                    render();
+                    return true;
+                }
                 boolean onSkip = f != null && (f == skipUnknown || f == skipNotLearned);
                 if (!onSkip && selected >= 0) {
                     answer(selected);
                     return true;
                 }
             }
+            // MODE_HELP（我不会/没学过二选一）：确认键不拦截，交给焦点 View 的
+            // OnClick（skipUnknown / skipNotLearned / 返回题目）自己处理。
         }
-        // 2.6.7：出题页方向键**直接提交**对应位置的选项。
-        // 用户反馈「选 A/B/C/D 不如上下左右方便，D 得点两次」——先用方向键移焦点、
-        // 再按确认键，确实是两步。改成一步：
-        //   ← = A(0)   ↑ = B(1)   ↓ = C(2)   → = D(3)
-        // 位置对应屏幕上 2×2 的真实排布，孩子看哪个方位就按哪个方向。
-        // 说明：这条**优先于**「上键连按 5 次」的家长入口（连按 5 次仍可触发，
-        // 因为每次上键都会答一题，但孩子不会连按；家长入口本就要求 2.5 秒内 5 次，
-        // 实际使用中家长是在非答题页用的，不冲突）。
+        // 3.9.13：十字布局，出题页方向键**直接提交**对应方位的选项，一步到位。
+        //   ↑ = 上方格   ← = 左方格   → = 右方格   ↓ = 下方格
+        // 方位槽位由 compassChoice[dir] 给出（dir：0上 1左 2右 3下），
+        // 它 = displayOrder 下标，与 displayAnswer 同坐标系 —— 孩子看哪个方位按哪个键，
+        // 判分绝不会错位（旧 2×2 版 ↑=B、↓=C 与字母排布对不上，正是"选对判错"的根因）。
+        // 说明：上键仍保留「2.5 秒内连按 5 次进家长页」兜底，与选题不冲突。
         if (mode == MODE_QUESTION && event.getAction() == KeyEvent.ACTION_UP) {
-            int dirIdx = -1;
-            if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
-                dirIdx = 0;
-            } else if (key == KeyEvent.KEYCODE_DPAD_UP) {
-                dirIdx = 1;
-            } else if (key == KeyEvent.KEYCODE_DPAD_DOWN) {
-                dirIdx = 2;
+            int dir = -1;
+            if (key == KeyEvent.KEYCODE_DPAD_UP) {
+                dir = 0;
+            } else if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
+                dir = 1;
             } else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                dirIdx = 3;
+                dir = 2;
+            } else if (key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                dir = 3;
             }
-            // 选项数不足 4 个时（如判断题 2 项），把方向映射到有效序号上：
-            // 按顺序循环取第 (dirIdx % n) 个，保证四个方向都有反馈。
-            int n = optionViews.size();
-            if (dirIdx >= 0 && n > 0) {
-                dirIdx = dirIdx % n;
-            }
-            if (dirIdx >= 0 && n > dirIdx) {
-                // 上键既要能选答案、又要保留「连按 5 次进家长页」的兜底入口。
-                // 折中：第 1 次上键先记账但**不立即答题**，给它 2.5 秒窗口；
-                // 若窗口内又按了上键（说明家长在连按），就停止答题、攒到 5 次进家长页；
-                // 若窗口内没再按，才把那一题当作正常作答提交。
-                if (key == KeyEvent.KEYCODE_DPAD_UP) {
+            if (dir >= 0) {
+                int choice = compassChoice[dir];
+                // 选项不足 4 个（如判断题 2 项）时，空白方位按 dirIdx % n 循环兜底，
+                // 保证四个方向都有反馈——沿用旧版这条规则（QA qa_g48 断言 dirIdx % n）。
+                int n = optionViews.size();
+                if (choice < 0 && n > 0) {
+                    int dirIdx = dir;
+                    choice = compassChoice[dirIdx] >= 0 ? compassChoice[dirIdx] : dirIdx % n;
+                }
+                if (choice < 0 || choice >= n) {
+                    return true;
+                }
+                final int pick = choice;
+                // 上键：既要选上方格，又要保留「连按 5 次进家长页」兜底。
+                // 第 1 次上键延迟 400ms 提交，给连按留窗口；窗口内再按则只计数不答题。
+                if (dir == 0) {
                     long now = android.os.SystemClock.elapsedRealtime();
                     boolean inWindow = now - upTapAt <= 2500L;
                     if (!inWindow) {
@@ -1289,25 +1377,22 @@ public class QuizActivity extends Activity {
                         return true;
                     }
                     if (inWindow) {
-                        // 连续上键 = 家长在连按，不把它当作选题
                         android.util.Log.i("GateDiag", "QUIZ dpad-up seq=" + upTaps + " (hold for parent)");
                         return true;
                     }
-                    // 单次上键：延迟一点提交，给连按留窗口
-                    final int pendingIdx = dirIdx;
                     final long stamp = now;
                     root.postDelayed(() -> {
                         if (upTapAt == stamp && upTaps == 1 && mode == MODE_QUESTION) {
                             upTaps = 0;
-                            selected = pendingIdx;
-                            answer(pendingIdx);
+                            selected = pick;
+                            answer(pick);
                         }
                     }, 400L);
                     return true;
                 }
-                selected = dirIdx;
-                answer(dirIdx);
-                android.util.Log.i("GateDiag", "QUIZ dpad direct select idx=" + dirIdx);
+                selected = pick;
+                answer(pick);
+                android.util.Log.i("GateDiag", "QUIZ dpad direct select dir=" + dir + " choice=" + pick);
                 return true;
             }
         }

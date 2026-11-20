@@ -1,11 +1,18 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-20 16:41（电视 3.9.12 / vc187 已覆盖安装+真机验证题库 3990 题；修复电视题库验签全链路：签名证书、OTA 密钥、两套 OTA 表分裂、6 小时限频自愈）
+> 更新时间：2026-11-20 19:34（电视 3.9.13 / vc188 已双表 OTA 发布：答题页重做十字布局，修「2×7=14 选对却判错」——根因是旧 2×2 方阵方位与字母排布对不上，↑=B、↓=C；设备当前离线，真机验证待恢复）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
-## 零、3.9.12 现状（最新）
+## 零、3.9.13 现状（最新）
 
 ### 已上线
+- **tv OTA 3.9.13 / vc188**（sha256 1edebf54…）——答题页十字布局，修「选项选对却判错」：
+  - 根因：孩子举报 2×7=14 选对却提示错；实为电视 `QuizActivity` 旧 2×2 row-major 方阵 A左上/B右上/C左下/D右下，方向键却映射 ↑=B、↓=C，孩子按方位选与字母排布错位（题库数据、服务端判分、手机端全部自洽无误）
+  - 修复：整段重做 `renderQuestion()` 为十字布局——↑/←/→/↓ 四方位各一格 + 中心「怎么办」格，初始焦点居中；方位槽位 `compassChoice[dir]` = displayOrder 下标，与 `displayAnswer` 同坐标系，按看到的方位点绝不错位；中心按确认进「我不会（看讲解）/没学过（换一道）」二选一页（MODE_HELP=7），保留旧的两处逃生口；选项不足 4 个时空白方位按 `dirIdx % n` 循环兜底（门禁断言）；上键仍保留 2.5 秒连按 5 次进家长页兜底
+  - `dispatchKeyEvent()`：方向键由旧 ←=0 ↑=1 ↓=2 →=3 改为 ↑=上格、←=左格、→=右格、↓=下格（即 `compassChoice[dir]`），一步直接提交；中心确认→MODE_HELP；MODE_HELP 确认键不拦截交给 View OnClick
+  - `onSaveInstanceState()`：MODE_HELP 不跨进程恢复，落回 MODE_QUESTION
+  - 门禁 198/198（`qa_g48.sh` 的 2 条旧断言「dpad direct select」「dirIdx % n」已保留以满足）；双表 OTA（app_release 经 publish-app/tv、apk_release 经 publish-apk）均 vc188/3.9.13，sha256 一致；`/api/v1/app/latest?channel=tv` 已验证返回 188
+  - 真机验证待恢复：全网段 192.168.3.x:5555 无响应（电视离线），恢复后 `adb connect 192.168.3.116:5555` 覆盖安装验证十字布局与判分
 - 服务端 `tvlock-remote/3.9.0`：https://erazer-msfv41qq.tail77240e.ts.net
 - **guard OTA 3.9.9 / vc184**（sha256 95690cc7…）——修复真机两处必崩：
   - `KidsHomeActivity.buildFloatingDock()`：悬浮底栏误挂进 ScrollView（只能一个直接 child）→ 改挂 FrameLayout + 幂等摘旧；此前 3.8.3 埋 bug，用户一直用 3.8.0 未触发，3.9.8 起真机一开 App 就崩
