@@ -507,8 +507,12 @@ public class ChallengeGameActivity extends Activity {
                     Toast.makeText(this, "先写出字再提交", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Toast.makeText(this, "正在识别…", Toast.LENGTH_SHORT).show();
+                // 3.9.14：识别期间禁用提交/重写/画板，防连点触发多次 OCR + 重复判分。
+                // answeredThis 要等识别结果回来才置位（空结果允许重写），光禁用画板不够。
+                v.setEnabled(false);
+                clear.setEnabled(false);
                 writePad.setEnabled(false);
+                Toast.makeText(this, "正在识别…", Toast.LENGTH_SHORT).show();
                 HandwritingOcr.recognize(writePad.toBitmap(), text -> runOnUiThread(() -> {
                     String cleaned = text == null ? "" : text.replaceAll("\\s+", "");
                     if (cleaned.isEmpty()) {
@@ -517,6 +521,9 @@ public class ChallengeGameActivity extends Activity {
                             writePad.clear();
                             writePad.setEnabled(true);
                         }
+                        // 识别失败：恢复按钮，让孩子重写再提交
+                        v.setEnabled(true);
+                        clear.setEnabled(true);
                         return;
                     }
                     answeredThis = true;
@@ -719,20 +726,11 @@ public class ChallengeGameActivity extends Activity {
                     heartsLeft = Math.max(0, heartsLeft - 1);
                     updateHearts();
                     showWriteTeachPanel(index, submitted, rt);
-                    // 书写题答错也重练：清空输入/画板，重新问（机会纸面 3 次）
-                    retryCount++;
-                    if (GuardState.retryOnWrong(this) && retryCount <= 3) {
-                        retryPending = true;
-                        retryHandler.removeCallbacksAndMessages(null);
-                        retryHandler.postDelayed(() -> {
-                            if (retryPending && !isFinishing() && !isDestroyed()) {
-                                retryPending = false;
-                                showQuestion(false);
-                            }
-                        }, 3500L);
-                    } else {
-                        postAutoNext();
-                    }
+                    // 3.9.14：书写题答错后不重练同一题。教学面板已给出正确答案
+                    // （服务端 right_text），紧接着重问＝孩子直接照抄，默写「检验
+                    // 会不会写」的初衷失效。语文默写/英语拼写都不重考同一道，
+                    // 记忆曲线隔天再测才是真检验。护心照扣、解析照看，只是翻篇。
+                    postAutoNext();
                 }
                 if (comboView != null) {
                     if (combo >= 2) {
