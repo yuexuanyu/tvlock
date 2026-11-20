@@ -4713,30 +4713,44 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     continue
                 stem = (q.get("stem") or "").strip()
                 opts = q.get("options") or []
-                ans = q.get("answer")
-                if not stem or not isinstance(opts, list) or len(opts) < 2:
+                qtype = (q.get("qtype") or q.get("type") or "choice").strip()
+                is_write = is_write_qtype(qtype)
+                ans_text = str(q.get("answer_text") or "").strip()
+                if not stem or not isinstance(opts, list):
                     continue
-                try:
-                    ans = int(ans)
-                except Exception:
-                    continue
-                if ans < 0 or ans >= len(opts):
-                    continue
-                # qid 用内容哈希，重复粘贴幂等
+                if is_write:
+                    # 书写题：选项可空，但必须有文本答案，answer 下标固定 0。
+                    # 之前这里一律要求 len(opts)>=2，导致老师无法布置默写/拼写作业。
+                    if not ans_text:
+                        continue
+                    ans = 0
+                else:
+                    if len(opts) < 2:
+                        continue
+                    try:
+                        ans = int(q.get("answer"))
+                    except Exception:
+                        continue
+                    if ans < 0 or ans >= len(opts):
+                        continue
+                # qid 用内容哈希，重复粘贴幂等；写题把 answer_text 计入，避免同题干撞号
                 raw = subject + "|" + grade + "|" + stem + "|" + "|".join(str(o) for o in opts)
+                if is_write:
+                    raw += "|" + ans_text
                 qid = "ai-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
                 existed = c.execute("SELECT 1 FROM questions WHERE qid=?", (qid,)).fetchone()
                 if existed:
                     skipped += 1
                 else:
                     c.execute("INSERT INTO questions"
-                              "(qid,subject,grade,term,ord,kp,stem,options,answer,explanation,qtype,enabled,updated)"
-                              " VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                              "(qid,subject,grade,term,ord,kp,stem,options,answer,answer_text,explanation,qtype,enabled,updated)"
+                              " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
                               (qid, subject, grade, (q.get("term") or ""),
                                _safe_int(q.get("ord"), 1), (q.get("kp") or ""), stem,
                                json.dumps([str(o) for o in opts], ensure_ascii=False),
-                               ans, (q.get("explanation") or ""),
-                               (q.get("qtype") or "choice"), now))
+                               ans, ans_text if is_write else None,
+                               (q.get("explanation") or ""),
+                               qtype, now))
                     inserted += 1
                 if qid not in qids:
                     qids.append(qid)
