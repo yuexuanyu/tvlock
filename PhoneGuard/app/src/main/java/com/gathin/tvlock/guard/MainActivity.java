@@ -88,6 +88,9 @@ public class MainActivity extends Activity {
     private static long lastAuthAt = 0;
     /** 同意流程只走一次的保险：勾选框与「同意并继续」按钮都能触发，防 onAgree 跑两遍。 */
     private boolean consentFired;
+    /** 3.9.21 视觉统一：正文次色复用孩子端 KidsUi.MUTED(#5B6B8C, 5.35:1 on 白)，
+     *  比 Ui.SUB(#667795, 4.05:1 on 浅蓝底)更可读；只在本类内部用，不改 Ui.java、答题页零影响。 */
+    private static final int P_SUB = KidsUi.MUTED;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -163,7 +166,7 @@ public class MainActivity extends Activity {
         sub.setText("本应用会处理您孩子的设备使用情况、使用时长、游戏识别与答题记录等"
                 + "儿童个人信息。请作为监护人阅读以下说明并明确同意。");
         sub.setTextSize(14);
-        sub.setTextColor(Ui.SUB);
+        sub.setTextColor(P_SUB);
         sub.setLineSpacing(dp(4), 1f);
         sub.setPadding(0, dp(10), 0, dp(8));
         box.addView(sub);
@@ -437,7 +440,7 @@ public class MainActivity extends Activity {
             TextView detail = new TextView(this);
             detail.setText(it.detail);
             detail.setTextSize(12);
-            detail.setTextColor(it.ok ? Ui.SUB : Ui.BAD_TXT);
+            detail.setTextColor(it.ok ? P_SUB : Ui.BAD_TXT);
             detail.setLineSpacing(dp(2), 1f);
             col.addView(detail);
             row.addView(col, new LinearLayout.LayoutParams(0,
@@ -527,7 +530,7 @@ public class MainActivity extends Activity {
 
         heroSub = new TextView(this);
         heroSub.setTextSize(13);
-        heroSub.setTextColor(Ui.SUB);
+        heroSub.setTextColor(P_SUB);
         heroSub.setLineSpacing(dp(3), 1f);
         heroSub.setPadding(0, dp(6), 0, 0);
         hero.addView(heroSub);
@@ -567,7 +570,7 @@ public class MainActivity extends Activity {
         accountInfo.setTextSize(13);
         accountInfo.setLineSpacing(dp(3), 1f);
         accountInfo.setPadding(0, dp(2), 0, dp(6));
-        accountInfo.setTextColor(Ui.SUB);
+        accountInfo.setTextColor(P_SUB);
         box().addView(accountInfo);
 
         loginBox = new LinearLayout(this);
@@ -641,7 +644,7 @@ public class MainActivity extends Activity {
         deviceSummary.setTextSize(13);
         deviceSummary.setLineSpacing(dp(3), 1f);
         deviceSummary.setPadding(0, dp(2), 0, dp(6));
-        deviceSummary.setTextColor(Ui.SUB);
+        deviceSummary.setTextColor(P_SUB);
         box().addView(deviceSummary);
 
         deviceBox = new LinearLayout(this);
@@ -658,7 +661,7 @@ public class MainActivity extends Activity {
         box().addView(Ui.header(this, "自检（为什么不提醒）"));
         TextView selfTip = new TextView(this);
         selfTip.setTextSize(12);
-        selfTip.setTextColor(Ui.SUB);
+        selfTip.setTextColor(P_SUB);
         selfTip.setText("逐项检查；红的点一下就能跳到对应的系统设置。改完回来自动刷新。");
         selfTip.setPadding(dp(4), 0, dp(4), dp(8));
         box().addView(selfTip);
@@ -672,7 +675,7 @@ public class MainActivity extends Activity {
         permView = new TextView(this);
         permView.setTextSize(13);
         permView.setPadding(dp(4), dp(6), dp(4), dp(6));
-        permView.setTextColor(Ui.SUB);
+        permView.setTextColor(P_SUB);
         box().addView(permView);
         box().addView(Ui.ghost(this, "检查 / 去授权", v -> {
             if (!Settings.canDrawOverlays(this)) {
@@ -778,7 +781,7 @@ public class MainActivity extends Activity {
         box().addView(Ui.header(this, "家长口令"));
         pinModeInfo = new TextView(this);
         pinModeInfo.setTextSize(13);
-        pinModeInfo.setTextColor(Ui.SUB);
+        pinModeInfo.setTextColor(P_SUB);
         pinModeInfo.setPadding(0, dp(2), 0, dp(6));
         box().addView(pinModeInfo);
         box().addView(Ui.primary(this, "设置 / 修改家长口令", v -> showSetPinDialog()));
@@ -836,7 +839,7 @@ public class MainActivity extends Activity {
         adv.addView(Ui.header(this, "摄像头检测（会员功能）"));
         TextView camEntryNote = new TextView(this);
         camEntryNote.setTextSize(13);
-        camEntryNote.setTextColor(Ui.SUB);
+        camEntryNote.setTextColor(P_SUB);
         camEntryNote.setLineSpacing(dp(3), 1f);
         camEntryNote.setPadding(0, dp(4), 0, dp(8));
         camEntryNote.setText("离太近、躺着看、走路看、边吃边看时提醒。\n"
@@ -871,7 +874,7 @@ public class MainActivity extends Activity {
 
         gameInfo = new TextView(this);
         gameInfo.setTextSize(13);
-        gameInfo.setTextColor(Ui.SUB);
+        gameInfo.setTextColor(P_SUB);
         gameInfo.setLineSpacing(dp(3), 1f);
         gameInfo.setPadding(0, dp(8), 0, dp(6));
         adv.addView(gameInfo);
@@ -938,7 +941,7 @@ public class MainActivity extends Activity {
         box().addView(Ui.header(this, "题库"));
         quizInfo = new TextView(this);
         quizInfo.setTextSize(13);
-        quizInfo.setTextColor(Ui.SUB);
+        quizInfo.setTextColor(P_SUB);
         quizInfo.setLineSpacing(dp(3), 1f);
         quizInfo.setPadding(0, dp(6), 0, dp(6));
         box().addView(quizInfo);
@@ -971,7 +974,7 @@ public class MainActivity extends Activity {
         box().addView(Ui.header(this, "关于"));
         appAbout = new TextView(this);
         appAbout.setTextSize(13);
-        appAbout.setTextColor(Ui.SUB);
+        appAbout.setTextColor(P_SUB);
         appAbout.setLineSpacing(dp(3), 1f);
         appAbout.setPadding(dp(4), dp(4), dp(4), dp(8));
         box().addView(appAbout);
@@ -996,7 +999,7 @@ public class MainActivity extends Activity {
                 + "· 要临时不弹题，用「免打扰」。\n"
                 + "· 孩子仍可在系统设置里强行停止本应用；专用机建议配成 Device Owner。");
         note.setTextSize(13);
-        note.setTextColor(Ui.SUB);
+        note.setTextColor(P_SUB);
         note.setLineSpacing(dp(3), 1f);
         note.setPadding(0, dp(16), 0, dp(20));
         box().addView(note);
@@ -1104,7 +1107,7 @@ public class MainActivity extends Activity {
         TextView sub = new TextView(this);
         sub.setText("家长验证中…");
         sub.setTextSize(13);
-        sub.setTextColor(Ui.SUB);
+        sub.setTextColor(P_SUB);
         sub.setGravity(Gravity.CENTER);
         sub.setPadding(0, dp(10), 0, 0);
         box.addView(sub);
@@ -1348,7 +1351,7 @@ public class MainActivity extends Activity {
         hint.setText("注册后即可管理规则、远程看护。新用户免费试用 7 天。\n"
                 + "如果电视已经出现绑定码，可以一并填上完成绑定。");
         hint.setTextSize(13);
-        hint.setTextColor(Ui.SUB);
+        hint.setTextColor(P_SUB);
         box.addView(hint);
 
         final EditText userEd = Ui.edit(this, "账号（2-32 个字符）", "", 0);
@@ -1411,7 +1414,7 @@ public class MainActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("用电视端绑定的那个账号登录，规则会自动同步到两端。");
         hint.setTextSize(13);
-        hint.setTextColor(Ui.SUB);
+        hint.setTextColor(P_SUB);
         box.addView(hint);
 
         final EditText userEd = Ui.edit(this, "账号（手机号 / 邮箱）", ConfigSync.user(this), 0);
@@ -1533,7 +1536,7 @@ public class MainActivity extends Activity {
         if (!ConfigSync.loggedIn(this)) {
             if (deviceSummary != null) {
                 deviceSummary.setText("登录账号后，可以在这里看和管理家里所有设备。");
-                deviceSummary.setTextColor(Ui.SUB);
+                deviceSummary.setTextColor(P_SUB);
             }
             if (deviceBox != null) {
                 deviceBox.removeAllViews();
@@ -1542,7 +1545,7 @@ public class MainActivity extends Activity {
         }
         if (deviceSummary != null) {
             deviceSummary.setText("正在读取设备…");
-            deviceSummary.setTextColor(Ui.SUB);
+            deviceSummary.setTextColor(P_SUB);
         }
         new Thread(() -> {
             final org.json.JSONObject r = RemoteSync.fetchDevices(this);
@@ -1608,7 +1611,7 @@ public class MainActivity extends Activity {
                     + (online ? "　在线" : "　离线"));
             title.setTextSize(15);
             title.setTypeface(Typeface.DEFAULT_BOLD);
-            title.setTextColor(online ? Ui.GOOD_TXT : Ui.SUB);
+            title.setTextColor(online ? Ui.GOOD_TXT : P_SUB);
             card.addView(title);
 
             TextView info = new TextView(this);
@@ -1629,7 +1632,7 @@ public class MainActivity extends Activity {
             }
             info.setText(infoText);
             info.setTextSize(13);
-            info.setTextColor(Ui.SUB);
+            info.setTextColor(P_SUB);
             info.setPadding(0, dp(4), 0, dp(8));
             card.addView(info);
 
@@ -1659,7 +1662,7 @@ public class MainActivity extends Activity {
                         + "（默认 1 星 1 分钟 / 2 星 3 分钟 / 3 星 5 分钟），"
                         + "余额用完才锁定。每日赚得上限可设 0 = 不限。");
                 earnHint.setTextSize(12);
-                earnHint.setTextColor(Ui.SUB);
+                earnHint.setTextColor(P_SUB);
                 earnHint.setPadding(0, 0, 0, dp(8));
                 card.addView(earnHint);
 
@@ -1813,7 +1816,7 @@ public class MainActivity extends Activity {
             self.setText("手机（本机）　今天 " + ph.optInt("today_minutes") + " 分钟 · 答题 "
                     + ph.optInt("rounds_today") + " 轮 · 待补 " + ph.optInt("game_debt") + " 道");
             self.setTextSize(13);
-            self.setTextColor(Ui.SUB);
+            self.setTextColor(P_SUB);
             self.setPadding(0, dp(4), 0, dp(8));
             deviceBox.addView(self);
         }
@@ -1821,7 +1824,7 @@ public class MainActivity extends Activity {
             TextView tip = new TextView(this);
             tip.setText("还没有绑定电视。在电视「家长设置」页顶部拿绑定码，用网页 /bind 绑定。");
             tip.setTextSize(13);
-            tip.setTextColor(Ui.SUB);
+            tip.setTextColor(P_SUB);
             deviceBox.addView(tip);
         }
     }
@@ -1839,7 +1842,7 @@ public class MainActivity extends Activity {
         hint.setText("画出「可以用手机」的时间。灰格 = 不许用，点了就锁屏提醒休息。"
                 + "不做任何设置 = 全天可用。");
         hint.setTextSize(12);
-        hint.setTextColor(Ui.SUB);
+        hint.setTextColor(P_SUB);
         hint.setPadding(0, 0, 0, dp(8));
         card.addView(hint);
 
@@ -1981,7 +1984,7 @@ public class MainActivity extends Activity {
         holiHint.setText("放假的日子按周末规则走，调休上班的周六按上学日走。"
                 + "不用联网，下面是本地表，可以自己加（寒暑假记得填上）。");
         holiHint.setTextSize(12);
-        holiHint.setTextColor(Ui.SUB);
+        holiHint.setTextColor(P_SUB);
         holiHint.setPadding(0, dp(2), 0, dp(6));
         holiBox.addView(holiHint);
 
@@ -2114,7 +2117,7 @@ public class MainActivity extends Activity {
         TextView label = new TextView(this);
         label.setText("出题科目（不选 = 不限）");
         label.setTextSize(13);
-        label.setTextColor(Ui.SUB);
+        label.setTextColor(P_SUB);
         label.setPadding(0, dp(10), 0, dp(4));
         root.addView(label);
 
@@ -2146,7 +2149,7 @@ public class MainActivity extends Activity {
         TextView label = new TextView(this);
         label.setText("出题年级");
         label.setTextSize(13);
-        label.setTextColor(Ui.SUB);
+        label.setTextColor(P_SUB);
         label.setPadding(0, dp(8), 0, dp(4));
         root.addView(label);
 
@@ -2280,7 +2283,7 @@ public class MainActivity extends Activity {
                     + (canWatch ? "✓ 已授权读取使用情况，能识别游戏"
                     : "✗ 未授权「使用情况访问」，识别不了游戏（点下面按钮去开）");
             gameInfo.setText(g);
-            gameInfo.setTextColor(canWatch ? Ui.SUB : Ui.BAD_TXT);
+            gameInfo.setTextColor(canWatch ? P_SUB : Ui.BAD_TXT);
         }
         if (subjectBtns != null) {
             java.util.Set<String> subs = GuardState.subjects(this);
@@ -2298,7 +2301,7 @@ public class MainActivity extends Activity {
                     + "\n上次同步：" + ConfigSync.lastSync(this)
                     + "\n电视和手机共用这一份配置，改哪边都一样"
                     : "未登录。用电视端绑定的账号登录后，规则自动同步到两端。");
-            accountInfo.setTextColor(in ? Ui.GOOD_TXT : Ui.SUB);
+            accountInfo.setTextColor(in ? Ui.GOOD_TXT : P_SUB);
         }
         if (gradeBtns != null) {
             String cur = GuardState.grade(this);
@@ -2311,7 +2314,7 @@ public class MainActivity extends Activity {
         if (pinModeInfo != null) {
             pinModeInfo.setText("口令＝把屏幕上时间的「时 + 分」之和倒过来输入（如 16:34 → 50 → 05；07:42 → 49 → 94），每分钟变一次（倒过来若有前导 0，按不按都算）；"
                     + "输错 1 次即锁定，锁定时长＝当前观看阈值（最少 1 分钟）。规则印在《家长交付卡》上。");
-            pinModeInfo.setTextColor(Ui.SUB);
+            pinModeInfo.setTextColor(P_SUB);
         }
         refreshDevices();
         if (quizInfo != null) {
@@ -2637,7 +2640,7 @@ public class MainActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("设置 4~6 位数字口令，之后进入家长模式要输这个。\n留空并保存 = 清除，恢复成「时间动态口令」。");
         hint.setTextSize(13);
-        hint.setTextColor(Ui.SUB);
+        hint.setTextColor(P_SUB);
         hint.setLineSpacing(dp(3), 1f);
         box.addView(hint);
 
@@ -2729,7 +2732,7 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextSize(13);
-        t.setTextColor(Ui.SUB);
+        t.setTextColor(P_SUB);
         t.setPadding(0, dp(8), 0, 0);
         root.addView(t);
         EditText e = Ui.edit(this, "", String.valueOf(value), inputType);
