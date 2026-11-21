@@ -654,6 +654,10 @@ public class MainActivity extends Activity {
         box().addView(statusView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 3.9.27：家长端也能看孩子错题（目标硬要求，孩子端零改动）。
+        // 接口 /api/v1/mistakes 用账号 token 自动查本账号所有孩子的错题。
+        box().addView(Ui.ghost(this, "📕 查看孩子错题本", v -> showParentMistakes()));
+
         // ── 账号（电视和手机同一份配置）──
         page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "账号"));
@@ -2687,6 +2691,82 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("知道了", null)
                 .show();
+    }
+
+    /**
+     * 3.9.27：家长端错题本。复用账号 token 拉 /api/v1/mistakes，
+     * 展示本账号所有孩子的错题（含重做前的每一次答错）。与孩子端 showMistakes 等价。
+     */
+    private void showParentMistakes() {
+        Toast.makeText(this, "正在加载孩子错题本…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String body;
+            try {
+                body = ConfigSync.challengeGet(this, "/api/v1/mistakes?limit=200");
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "错题本加载失败：" + msg,
+                        Toast.LENGTH_LONG).show());
+                return;
+            }
+            final String resp = body;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                ScrollView sv = new ScrollView(this);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int pad = Ui.dp(this, 16);
+                box.setPadding(pad, pad, pad, pad);
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(resp);
+                    org.json.JSONArray items = o.optJSONArray("items");
+                    TextView head = new TextView(this);
+                    head.setText("📕 孩子错题本（共 " + o.optInt("count", 0) + " 道）");
+                    head.setTextSize(18);
+                    head.setTypeface(Typeface.DEFAULT_BOLD);
+                    head.setTextColor(Ui.INK);
+                    box.addView(head);
+                    if (items == null || items.length() == 0) {
+                        TextView empty = new TextView(this);
+                        empty.setText("还没有错题记录");
+                        empty.setTextSize(15);
+                        empty.setTextColor(P_SUB);
+                        empty.setPadding(0, Ui.dp(this, 16), 0, 0);
+                        box.addView(empty);
+                    } else {
+                        for (int i = 0; i < items.length(); i++) {
+                            org.json.JSONObject it = items.optJSONObject(i);
+                            if (it == null) continue;
+                            TextView row = new TextView(this);
+                            String line = (i + 1) + ". [" + it.optString("subject", "")
+                                    + "·" + it.optString("grade", "") + "] "
+                                    + it.optString("stem", "");
+                            line += "\n     你答：" + it.optString("chosen", "—")
+                                    + "　正确：" + it.optString("correct", "—");
+                            String kp = it.optString("kp", "");
+                            if (!kp.isEmpty()) line += "\n     知识点：" + kp;
+                            row.setText(line);
+                            row.setTextSize(14);
+                            row.setTextColor(Ui.INK);
+                            row.setLineSpacing(Ui.dp(this, 2), 1f);
+                            row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+                            box.addView(row);
+                        }
+                    }
+                } catch (Exception e) {
+                    TextView err = new TextView(this);
+                    err.setText("错题本数据异常，稍后再试");
+                    err.setTextSize(15);
+                    box.addView(err);
+                }
+                sv.addView(box);
+                new AlertDialog.Builder(this)
+                        .setTitle("错题本")
+                        .setView(sv)
+                        .setPositiveButton("知道了", null)
+                        .show();
+            });
+        }, "show-parent-mistakes").start();
     }
 
     private void showPauseMenu() {
