@@ -2,6 +2,7 @@ package com.gathin.tvlock.guard;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -48,6 +49,7 @@ public class KidsHomeActivity extends Activity {
     private FrameLayout frame;
     private ScrollView sv;
     private LinearLayout dockBar;
+    private Button parentFab;   // 3.9.23：右上角 ⚙️ 家长设置入口（从底部 dock 移出，一眼能找到）
     private TextView pendingTitle;
     private TextView doneTitle;
     private LinearLayout doneBox;
@@ -319,21 +321,18 @@ public class KidsHomeActivity extends Activity {
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 20));
+        // 3.9.23：家长入口移到右上角 ⚙️，工具模式底部只留 闯关/排行 两项
         Button b1 = KidsUi.softPill(this, "🚀 闯关", 48, v -> syncProfileAndStart());
         Button b2 = KidsUi.softPill(this, "🏆 排行", 48, v ->
                 startActivity(new Intent(this, KidsRankActivity.class)));
-        Button b3 = KidsUi.softPill(this, "🔒 家长", 48, v ->
-                startActivity(new Intent(this, MainActivity.class)));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 0, KidsUi.dp(this, 48), 1f);
         dlp.rightMargin = Ui.dp(this, 6);
         b1.setLayoutParams(dlp);
-        b2.setLayoutParams(dlp);
-        b3.setLayoutParams(new LinearLayout.LayoutParams(
+        b2.setLayoutParams(new LinearLayout.LayoutParams(
                 0, KidsUi.dp(this, 48), 1f));
         dock.addView(b1);
         dock.addView(b2);
-        dock.addView(b3);
         root.addView(dock);
     }
 
@@ -345,6 +344,9 @@ public class KidsHomeActivity extends Activity {
     private void buildUi() {
         root.removeAllViews();
         root.setBackgroundColor(KidsUi.PAGE);
+
+        // 3.9.23：右上角 ⚙️ 家长设置入口（游戏/工具两种模式都有，一眼能找到）
+        buildParentFab();
 
         // 2.9.69：年龄分档 —— 小(1-3年级)游戏模式，大(4-6年级)工具模式。
         // 参考另一位家长做的「小橘子的学习工作台」：大孩子要"自己的计划、自己勾"，
@@ -515,12 +517,10 @@ public class KidsHomeActivity extends Activity {
                 v -> showBindTeacherDialog());
         Button gb3 = KidsUi.softPill(this, "🏆 排行榜", 48, v ->
                 startActivity(new Intent(this, KidsRankActivity.class)));
-        Button gb4 = KidsUi.softPill(this, "🔒 家长", 48, v ->
-                startActivity(new Intent(this, MainActivity.class)));
-        dockBar.addView(gb1, dockParams(0));
-        dockBar.addView(gb2, dockParams(1));
-        dockBar.addView(gb3, dockParams(2));
-        dockBar.addView(gb4, dockParams(3));
+        // 3.9.23：家长入口从底部移到右上角 ⚙️，底部只留 3 项（更清爽、家长入口更直观）
+        dockBar.addView(gb1, dockParams(0, 3));
+        dockBar.addView(gb2, dockParams(1, 3));
+        dockBar.addView(gb3, dockParams(2, 3));
 
         if (frame != null) {
             // 修复 3.9.8 启动崩溃：dockBar 必须挂在 FrameLayout（与 sv 同级、gravity=BOTTOM），
@@ -534,10 +534,39 @@ public class KidsHomeActivity extends Activity {
         }
     }
 
-    private LinearLayout.LayoutParams dockParams(int index) {
+    /**
+     * 3.9.23：右上角 ⚙️ 家长设置——悬浮在 frame 顶部右侧，不在 ScrollView 里，
+     * 滚到底部也在；圆形深蓝底+白字，一眼能认出是设置。游戏/工具两种模式共用。
+     * buildUi() 每次都会调，先摘旧实例防叠加。
+     */
+    private void buildParentFab() {
+        if (parentFab != null && parentFab.getParent() != null) {
+            ((ViewGroup) parentFab.getParent()).removeView(parentFab);
+        }
+        parentFab = new Button(this);
+        parentFab.setText("⚙️");
+        parentFab.setTextSize(20);
+        parentFab.setAllCaps(false);
+        parentFab.setTextColor(Color.WHITE);
+        int fabSize = Ui.dp(this, 52);
+        parentFab.setBackground(Ui.round(KidsUi.INK, 26, this));   // 圆形
+        parentFab.setElevation(Ui.dp(this, 8));
+        parentFab.setOnClickListener(v ->
+                startActivity(new Intent(this, MainActivity.class)));
+        if (frame != null) {
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(fabSize, fabSize);
+            fp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+            fp.topMargin = Ui.dp(this, 12);
+            fp.rightMargin = Ui.dp(this, 12);
+            frame.addView(parentFab, fp);
+        }
+    }
+
+    /** index=第几个，total=底部按钮总数（3.9.23 起底部 3 项）。 */
+    private LinearLayout.LayoutParams dockParams(int index, int total) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, KidsUi.dp(this, 48), 1f);
-        lp.rightMargin = index < 3 ? Ui.dp(this, 6) : 0;
+        lp.rightMargin = index < total - 1 ? Ui.dp(this, 6) : 0;
         return lp;
     }
 
