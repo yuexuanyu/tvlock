@@ -33,7 +33,9 @@ public final class TabBar {
     public static final int TAB_APP = 2;
     public static final int TAB_DIAG = 3;
 
-    public static final String[] LABELS = {"数据", "配置", "我的", "诊断"};
+    // 3.9.19 家长端重构（方案A 任务域切分）：看(概览)→管(管控)→连(设备)→设(我的)。
+    // 索引不变，仅改栏名，避免碰 refresh() 里 29 处 page 引用。
+    public static final String[] LABELS = {"概览", "管控", "我的", "设备"};
     /** 每个 tab 用一个简单几何图形当图标（不用图片资源，避免多套密度）。 */
     private static final String[] ICONS = {"▤", "⚙", "▣", "⚕"};
 

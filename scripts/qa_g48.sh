@@ -138,10 +138,11 @@ for line in body.split("\n"):
     if h:
         out.setdefault(cur, []).append(h.group(1))
 want = {
-    "TAB_DATA": {"详细状态"},
-    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},
-    "TAB_APP": {"账号","远程管理","关于","说明"},
-    "TAB_DIAG": {"自检（为什么不提醒）","权限","题库"},
+    # 3.9.19 方案A 任务域切分：概览/管控/我的/设备（索引不变，仅语义重排）
+    "TAB_DATA": {"详细状态"},                                          # 概览
+    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},  # 管控
+    "TAB_APP": {"账号","题库","关于","说明"},                            # 我的（题库迁入）
+    "TAB_DIAG": {"自检（为什么不提醒）","权限","远程管理"},                # 设备（远程管理迁入）
 }
 for k, v in want.items():
     if set(out.get(k, [])) != v:
@@ -150,7 +151,7 @@ for k, v in want.items():
 sys.exit(0)
 PYEOF
 grep -q "不需要历史" "$M" 2>/dev/null; ! grep -q 'Ui.header(this, "答题记录")' "$M" && ok "已移除答题记录" || no "答题记录仍在"
-grep -q 'LABELS = {"数据", "配置", "我的", "诊断"}' "$G/TabBar.java" && ok "栏目名含「我的」" || no "栏目名未改"
+grep -q 'LABELS = {"概览", "管控", "我的", "设备"}' "$G/TabBar.java" && ok "方案A栏目名 概览/管控/我的/设备" || no "栏目名未改"
 [ -f PhoneGuard/app/src/main/assets/privacy.txt ] && ok "隐私政策随包" || no "缺 privacy.txt"
 grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
 

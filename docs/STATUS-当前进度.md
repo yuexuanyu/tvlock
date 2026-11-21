@@ -1,6 +1,6 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-21 10:11（新增**闯关音乐**（孩子提议"像消消乐"）：guard 3.9.18/vc193 加轻快 BGM 循环 + 答对/答错音效，Mixkit Free License 免署名可商用素材打包 res/raw 完全离线；家长可关、尊重系统静音；真机 audioflinger 铁证 BGM 在播放。guard 3.9.17/vc192 闯关计时 bug 已 OTA 发布并核验）
+> 更新时间：2026-11-21 11:09（**家长端 UI 重构 Phase4 方案A**（goal goal-adc2f57c）：guard 3.9.19/vc194 四栏从「数据/配置/我的/诊断」改为任务域「概览/管控/我的/设备」，迁移远程管理→设备栏、题库→我的栏，补家长口令设置入口（原 showSetPinDialog 有定义无调用）；Ui.java 共享答题页不改全局色值，只重排 MainActivity 分区；门禁 198/198 + 真机四栏/迁移/口令入口/榜单Switch合规全验证。OTA 发布中）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
 ## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
@@ -55,7 +55,20 @@
   - `ChallengeGameActivity` 四分支接入：选择题+书写题的答对分支 `audio.playCorrect()`、答错分支 `audio.playWrong()`；`GuardState` 加 `K_CHALLENGE_MUSIC` + `challengeMusic()`（默认开）/`setChallengeMusic()`；`MainActivity` 家长设置加 Switch「闯关音乐（背景音乐+答对答错音效）」
   - 版本 3.9.18/vc193，v2 证书 e7f1a97e，46,158,076 字节，sha256 `7a8f83df2d169e4abd853aa16fab567174c7cd74ab42caff05a5b64f499c4be3`，门禁 198/198，已装手机 737515e1
   - **真机铁证**：进闯关页 logcat `AudioTrack start(650) packageName: com.ts.guard` + `AudioTrack::setVolume L:0.350000 R:0.350000`（正是 BGM 音量）+ `music_offload_avg_bit_rate=64000`（正是转码码率）+ `NuPlayerDecoderBase audioStartDecPassThrough` → BGM 确实在播；无崩溃。注：我无法真实试听，音色待用户确认
-- **待做**：①guard 3.9.18 OTA 发布 + git commit；②请用户试听确认音色是否合适（BGM 是否太吵/音效是否刺耳）；③真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（需用户配合）；④答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
+- **guard 3.9.18 / vc193 收尾完成**：commit 1d5e805 已 push（local=remote=1d5e805），OTA 发布成功 url /dl/TVLockGuard-3.9.18.apk
+- **家长端 UI 重构 Phase4 方案A（guard 3.9.19 / vc194，goal goal-adc2f57c）**：
+  - 用户诉求：家长设置很乱、和闯关像两个应用、配置麻烦；拍板「彻底重做含 Phase4」+ 导航方案A「概览/管控/我的/设备」；产品专家 agent-43 规划全文见 `docs/家长端UI重构规划.md`（337行）
+  - 诊断：割裂主因=视觉语言分裂（MainActivity Ui.*176处/KidsUi 0处/setTextSize 59次），非栏数；配置麻烦主因=栏内密度失控+功能埋没+术语晦涩
+  - **关键约束**：Ui.java 与孩子端答题页共享（QuizOverlay/QuizActivity/RestOverlay/ChallengeGameActivity/KidsHomeActivity 都用 Ui.*），用户"答题UI很好不能动"→不改 Ui.java 全局常量；只重排 MainActivity 分区
+  - 本期落地（Phase4 导航重构，索引不变避免碰 refresh() 29处引用）：
+    - `TabBar.java:36` LABELS `{"数据","配置","我的","诊断"}`→`{"概览","管控","我的","设备"}`
+    - 迁移 2 分区：远程管理 `TAB_APP→TAB_DIAG`（设备栏）、题库 `TAB_DIAG→TAB_APP`（我的栏）
+    - 补家长口令设置入口：`Ui.primary("设置 / 修改家长口令", v->showSetPinDialog())`（原 showSetPinDialog:2611 有定义无调用，家长改不了口令）
+    - 门禁 `qa_g48.sh` want 字典 + LABELS 断言同步更新，重建 198/198 基线
+    - **合规冻结**：榜单 Switch「允许孩子上排行榜（家长授权）」文案/默认关/显式可见三不变，随账号留在「我的」栏
+  - 验证：门禁 198/198；真机（手机 737515e1）四栏名正确、旧栏名消失、两分区迁移到位、口令入口显示、榜单 Switch 合规保持；版本 194/3.9.19，v2 证书 e7f1a97e，46,158,076 字节，sha256 `d8fc127a33d8b41c7581a88061a74fca01524698936e6b7b25227e277c40b191`
+  - Phase1-3 视觉微调（收口 setTextSize/卡片化/按钮分级）押后，据用户看新导航后的反馈再做
+- **待做**：①guard 3.9.19 OTA 核验 + git commit（当前进行中）；②请用户试听确认闯关音乐音色；③家长端 Phase1-3 视觉微调据反馈；④逐字手写板交互（自动上屏+删一字，押后）；⑤真实人手写笔迹 Digital Ink 准确率验证（需用户配合）；⑥答题锁配额耗尽是测试账户环境问题（非代码）；小程序（未启动，阻塞备案域名）
 
 ## 零、3.9.14 现状（最新）
 

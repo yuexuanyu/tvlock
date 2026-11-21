@@ -634,8 +634,8 @@ public class MainActivity extends Activity {
             box().addView(boardCard);
         }
 
-        // ── 远程管理（账号下的其他设备）──
-        page = TabBar.TAB_APP;
+        // ── 远程管理（方案A：归入「设备」栏 TAB_DIAG，与权限/自检相邻）──
+        page = TabBar.TAB_DIAG;
         box().addView(Ui.header(this, "远程管理"));
         deviceSummary = new TextView(this);
         deviceSummary.setTextSize(13);
@@ -773,7 +773,7 @@ public class MainActivity extends Activity {
         pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
         box().addView(pauseBtn);
 
-        // ── 家长口令 ──
+        // ── 家长口令（方案A：补上设置入口——此前 showSetPinDialog 有定义无调用，家长改不了口令）──
         page = TabBar.TAB_CONFIG;
         box().addView(Ui.header(this, "家长口令"));
         pinModeInfo = new TextView(this);
@@ -781,6 +781,7 @@ public class MainActivity extends Activity {
         pinModeInfo.setTextColor(Ui.SUB);
         pinModeInfo.setPadding(0, dp(2), 0, dp(6));
         box().addView(pinModeInfo);
+        box().addView(Ui.primary(this, "设置 / 修改家长口令", v -> showSetPinDialog()));
 
         // ── 开关（管控总闸，属于配置）──
         page = TabBar.TAB_CONFIG;
@@ -913,8 +914,8 @@ public class MainActivity extends Activity {
                     : "这次没累计到 1 分钟，不用补题", Toast.LENGTH_LONG).show();
         }));
 
-        // ── 题库 ────────────────────────────────────────────
-        page = TabBar.TAB_DIAG;
+        // ── 题库（方案A：归入「我的」栏 TAB_APP，与账号/关于/说明相邻）──
+        page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "题库"));
         quizInfo = new TextView(this);
         quizInfo.setTextSize(13);
