@@ -305,30 +305,62 @@ public class MainActivity extends Activity {
      */
     private void askExemptDuration() {
         try {
-            String[] items = {"不豁免（立即开始守护）", "30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
-            new AlertDialog.Builder(this)
-                    .setTitle("家长使用豁免")
-                    .setMessage("验证通过后，接下来多久内不计时、不弹题？（家长临时用手机时选）")
-                    .setCancelable(false)
-                    .setItems(items, (d, w) -> {
-                        int minutes;
-                        switch (w) {
-                            case 0:
-                                GuardState.clearPause(this);
-                                Toast.makeText(this, "已恢复守护，正常计时", Toast.LENGTH_SHORT).show();
-                                return;
-                            case 1: minutes = 30; break;
-                            case 2: minutes = 60; break;
-                            case 3: minutes = 180; break;
-                            default:
-                                java.util.Calendar c = java.util.Calendar.getInstance();
-                                minutes = Math.max(1, 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
-                                        + c.get(java.util.Calendar.MINUTE)));
-                        }
-                        GuardState.pauseFor(this, minutes);
-                        Toast.makeText(this, "已豁免 " + minutes + " 分钟，期间不计时不弹题", Toast.LENGTH_SHORT).show();
-                    })
-                    .show();
+            // 3.9.24：真机反馈 setItems 列表项在答题锁叠加场景下不渲染（只显示标题+说明）。
+            // 改用自定义 LinearLayout 按钮列表——每一项的文字/高度/点击都自己控制，稳。
+            final android.app.Dialog dlg = new android.app.Dialog(this);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackgroundColor(Color.WHITE);
+            int pad = Ui.dp(this, 20);
+            box.setPadding(pad, pad, pad, pad);
+
+            TextView title = new TextView(this);
+            title.setText("家长使用豁免");
+            title.setTextSize(20);
+            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            title.setTextColor(Ui.INK);
+            title.setPadding(0, 0, 0, Ui.dp(this, 8));
+            box.addView(title);
+
+            TextView desc = new TextView(this);
+            desc.setText("验证通过后，接下来多久不计时、不弹题？（家长临时用手机时选）");
+            desc.setTextSize(14);
+            desc.setTextColor(Ui.SUB);
+            desc.setPadding(0, 0, 0, Ui.dp(this, 12));
+            box.addView(desc);
+
+            final String[] labels = {"不豁免（立即开始守护）", "30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
+            for (int i = 0; i < labels.length; i++) {
+                final int which = i;
+                Button opt = Ui.primary(this, labels[i], v -> {
+                    int minutes;
+                    switch (which) {
+                        case 0:
+                            GuardState.clearPause(MainActivity.this);
+                            Toast.makeText(MainActivity.this, "已恢复守护，正常计时", Toast.LENGTH_SHORT).show();
+                            dlg.dismiss();
+                            return;
+                        case 1: minutes = 30; break;
+                        case 2: minutes = 60; break;
+                        case 3: minutes = 180; break;
+                        default:
+                            java.util.Calendar c = java.util.Calendar.getInstance();
+                            minutes = Math.max(1, 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                                    + c.get(java.util.Calendar.MINUTE)));
+                    }
+                    GuardState.pauseFor(MainActivity.this, minutes);
+                    Toast.makeText(MainActivity.this, "已豁免 " + minutes + " 分钟，期间不计时不弹题", Toast.LENGTH_SHORT).show();
+                    dlg.dismiss();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+                lp.bottomMargin = Ui.dp(this, 8);
+                opt.setLayoutParams(lp);
+                box.addView(opt);
+            }
+            dlg.setContentView(box);
+            dlg.setCancelable(false);
+            dlg.show();
         } catch (Throwable t) {
             android.util.Log.w("Guard", "豁免时长选择失败：" + t);
         }
