@@ -91,6 +91,11 @@ public class ChallengeGameActivity extends Activity {
     // 3.9.11 书写题：语文默写手写画板 + 英语拼写打字框（每次 showQuestion 重建）
     private HandwritingView writePad;
     private EditText writeInput;
+    /* 3.9.28 逐字手写板：写一个字自动上屏累加，可删一字，最后统一提交。 */
+    private final StringBuilder writtenText = new StringBuilder();
+    private TextView writtenTextview;
+    private android.widget.Button submitWrittenBtn;
+    private boolean recognizing;
     /** 当前题是否书写题（决定 showQuestion/judge/submit 走文本分支）。 */
     private boolean writeMode;
     private String writeQtype = "choice";
@@ -420,6 +425,11 @@ public class ChallengeGameActivity extends Activity {
         optBox.removeAllViews();
         writePad = null;
         writeInput = null;
+        // 3.9.28：逐字手写板——每题重建累加区/提交按钮，清掉停笔回调与识别标志。
+        writtenText.setLength(0);
+        writtenTextview = null;
+        submitWrittenBtn = null;
+        recognizing = false;
         nextBtn.setEnabled(false);
         nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
         nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
@@ -508,74 +518,126 @@ public class ChallengeGameActivity extends Activity {
             lp.topMargin = Ui.dp(this, 12);
             optBox.addView(submit, lp);
         } else {
+            // 3.9.28 逐字手写板：像输入法手写那样写一个字自动上屏，清空画板写下个字，
+            // 上方显示已写的字 + 「删一字」纠错，孩子自己决定写多少、何时提交。
             TextView tip = new TextView(this);
-            tip.setText("✍️ 在下面格子里写出这几个字（手写）");
+            tip.setText("✍️ 在下面格子里一个字一个字地写，停笔就自动上屏");
             tip.setTextSize(14);
             tip.setTextColor(KidsUi.MUTED);
             tip.setPadding(0, 0, 0, Ui.dp(this, 6));
             optBox.addView(tip);
+
+            // 已上屏文字（大字号，方便孩子核对写了几个字）
+            writtenTextview = new TextView(this);
+            writtenTextview.setTextSize(30);
+            writtenTextview.setTextColor(Ui.INK);
+            writtenTextview.setGravity(android.view.Gravity.CENTER);
+            writtenTextview.setPadding(Ui.dp(this, 8), Ui.dp(this, 10),
+                    Ui.dp(this, 8), Ui.dp(this, 10));
+            writtenTextview.setBackground(Ui.round(Ui.SOFT, 12, this));
+            writtenTextview.setMinHeight(Ui.dp(this, 56));
+            writtenTextview.setText("（还没写字）");
+            LinearLayout.LayoutParams wtp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wtp.bottomMargin = Ui.dp(this, 8);
+            optBox.addView(writtenTextview, wtp);
+
+            // 手写画板（停笔自动识别上屏）
             writePad = new HandwritingView(this);
             LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 200));
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 180));
             pp.bottomMargin = Ui.dp(this, 8);
             optBox.addView(writePad, pp);
+
+            // 「删一字 / 重写本字」行
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            Button clear = Ui.primary(this, "重写", v -> {
+            Button del = Ui.primary(this, "删一字", v -> {
+                if (writtenText.length() > 0) {
+                    writtenText.deleteCharAt(writtenText.length() - 1);
+                    refreshWrittenText();
+                } else {
+                    Toast.makeText(this, "还没有写的字", Toast.LENGTH_SHORT).show();
+                }
+            });
+            Button rewrite = Ui.primary(this, "重写本字", v -> {
                 if (writePad != null) writePad.clear();
             });
-            Button submit = Ui.primary(this, "识别并提交 ✓", v -> {
-                if (answeredThis) return;
-                if (writePad == null || !writePad.hasInk()) {
+            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+            half.rightMargin = Ui.dp(this, 6);
+            del.setLayoutParams(half);
+            LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+            half2.leftMargin = Ui.dp(this, 6);
+            rewrite.setLayoutParams(half2);
+            row.addView(del);
+            row.addView(rewrite);
+            optBox.addView(row);
+
+            // 停笔自动识别：把这一个字加到上屏区，清空画板写下个字。
+            writePad.setOnStrokeEndListener(() -> recognizeOneChar());
+
+            // 提交（把上屏的所有字一次性交服务端判分）
+            submitWrittenBtn = Ui.primary(this, "提交答案 ✓", v -> {
+                if (answeredThis || recognizing) return;
+                final String text = writtenText.toString().replaceAll("\\s+", "");
+                if (text.isEmpty()) {
                     Toast.makeText(this, "先写出字再提交", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                // 3.9.14：识别期间禁用提交/重写/画板，防连点触发多次 OCR + 重复判分。
-                // answeredThis 要等识别结果回来才置位（空结果允许重写），光禁用画板不够。
-                v.setEnabled(false);
-                clear.setEnabled(false);
-                writePad.setEnabled(false);
-                Toast.makeText(this, "正在识别…", Toast.LENGTH_SHORT).show();
-                // 3.9.15：Digital Ink 联机笔迹优先（手写汉字准），失败自动降级 bundled OCR。
-                final android.graphics.Bitmap bmp = writePad.toBitmap();
-                final com.google.mlkit.vision.digitalink.recognition.Ink ink = writePad.getInk();
-                HandwritingOcr.recognizeInk(ink, bmp, new HandwritingOcr.Callback() {
-                    @Override public void onStatus(String s) {
-                        runOnUiThread(() -> Toast.makeText(ChallengeGameActivity.this, s, Toast.LENGTH_LONG).show());
-                    }
-                    @Override public void onResult(String text) {
-                     runOnUiThread(() -> {
+                answeredThis = true;
+                retryPending = false;
+                retryHandler.removeCallbacksAndMessages(null);
+                writeAnswers[current] = text;
+                submitWrittenBtn.setEnabled(false);
+                judgeWriteAnswer(current, text, v);
+            });
+            LinearLayout.LayoutParams sublp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+            sublp.topMargin = Ui.dp(this, 10);
+            optBox.addView(submitWrittenBtn, sublp);
+        }
+    }
+
+    /** 逐字手写板：刷新"已上屏的字"显示（不显示字数，孩子自己决定写多少）。 */
+    private void refreshWrittenText() {
+        if (writtenTextview == null) return;
+        writtenTextview.setText(writtenText.length() == 0
+                ? "（还没写字）" : writtenText.toString());
+    }
+
+    /**
+     * 逐字手写板：停笔约 0.9 秒后自动识别画板上的"这一个字"，加到上屏区并清空画板。
+     * Digital Ink 联机笔迹优先，失败降级 bundled OCR；识别期间禁止重入。
+     */
+    private void recognizeOneChar() {
+        if (recognizing || answeredThis || writePad == null || !writePad.hasInk()) return;
+        recognizing = true;
+        writePad.setEnabled(false);
+        final android.graphics.Bitmap bmp = writePad.toBitmap();
+        final com.google.mlkit.vision.digitalink.recognition.Ink ink = writePad.getInk();
+        HandwritingOcr.recognizeInk(ink, bmp, new HandwritingOcr.Callback() {
+            @Override public void onStatus(String s) {
+                runOnUiThread(() -> Toast.makeText(ChallengeGameActivity.this, s, Toast.LENGTH_SHORT).show());
+            }
+            @Override public void onResult(String text) {
+                runOnUiThread(() -> {
+                    recognizing = false;
                     String cleaned = text == null ? "" : text.replaceAll("\\s+", "");
+                    if (writePad != null) {
+                        writePad.clear();   // 清空画板准备写下个字（也会取消待触发的停笔回调）
+                        writePad.setEnabled(true);
+                    }
                     if (cleaned.isEmpty()) {
-                        Toast.makeText(ChallengeGameActivity.this, "没认出字，写清楚点再试一次", Toast.LENGTH_LONG).show();
-                        if (writePad != null) {
-                            writePad.clear();
-                            writePad.setEnabled(true);
-                        }
-                        // 识别失败：恢复按钮，让孩子重写再提交
-                        v.setEnabled(true);
-                        clear.setEnabled(true);
+                        Toast.makeText(ChallengeGameActivity.this,
+                                "没认出字，写清楚点再写一次", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    answeredThis = true;
-                    retryPending = false;
-                    retryHandler.removeCallbacksAndMessages(null);
-                    writeAnswers[current] = cleaned;
-                    judgeWriteAnswer(current, cleaned, v);
-                    });   // runOnUiThread
-                    }     // onResult
-                });       // Callback
-            });
-            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
-            half.rightMargin = Ui.dp(this, 6);
-            clear.setLayoutParams(half);
-            LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
-            half2.leftMargin = Ui.dp(this, 6);
-            submit.setLayoutParams(half2);
-            row.addView(clear);
-            row.addView(submit);
-            optBox.addView(row);
-        }
+                    // 只取识别结果的第一个字（Digital Ink 单次写一个字；若识别出多个，取首字）
+                    writtenText.append(cleaned.charAt(0));
+                    refreshWrittenText();
+                });
+            }
+        });
     }
 
     /**

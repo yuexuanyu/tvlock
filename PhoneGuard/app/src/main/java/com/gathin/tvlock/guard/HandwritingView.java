@@ -33,6 +33,17 @@ public class HandwritingView extends View {
     private Ink.Builder inkBuilder;
     private Ink.Stroke.Builder inkStroke;
 
+    /* 3.9.28 逐字手写板：孩子落笔写一个字、停笔约 0.9 秒后自动上报"这一个字"识别上屏，
+       然后画板自动清空写下个字。与输入法手写板一致，避免一行诗挤在一个小框里。 */
+    public interface OnStrokeEndListener {
+        void onStrokeEnd();
+    }
+
+    private OnStrokeEndListener strokeEndListener;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable strokeEndRunnable;
+    private static final long STROKE_END_DELAY_MS = 900L;
+
     public HandwritingView(Context ctx) {
         this(ctx, null);
     }
@@ -83,12 +94,14 @@ public class HandwritingView extends View {
                 inkStroke = Ink.Stroke.builder();
                 inkStroke.addPoint(Ink.Point.create(x, y, t));
                 hasInk = true;
+                scheduleStrokeEnd();
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (currentPath != null) {
                     currentPath.lineTo(x, y);
                     if (inkStroke != null) inkStroke.addPoint(Ink.Point.create(x, y, t));
+                    scheduleStrokeEnd();
                     invalidate();
                 }
                 return true;
@@ -109,6 +122,22 @@ public class HandwritingView extends View {
             default:
                 return super.onTouchEvent(ev);
         }
+    }
+
+    /** 设置"停笔自动上报"监听器（逐字手写板用）。 */
+    public void setOnStrokeEndListener(OnStrokeEndListener l) {
+        this.strokeEndListener = l;
+    }
+
+    /** 每次落笔/移动后重置停笔计时；停笔 STROKE_END_DELAY_MS 后回调一次。 */
+    private void scheduleStrokeEnd() {
+        if (strokeEndListener == null) return;
+        if (strokeEndRunnable != null) handler.removeCallbacks(strokeEndRunnable);
+        strokeEndRunnable = () -> {
+            strokeEndRunnable = null;
+            if (strokeEndListener != null && hasInk) strokeEndListener.onStrokeEnd();
+        };
+        handler.postDelayed(strokeEndRunnable, STROKE_END_DELAY_MS);
     }
 
     /** 当前是否写过字。 */
@@ -133,6 +162,10 @@ public class HandwritingView extends View {
         inkBuilder = null;
         inkStroke = null;
         hasInk = false;
+        if (strokeEndRunnable != null) {
+            handler.removeCallbacks(strokeEndRunnable);
+            strokeEndRunnable = null;
+        }
         invalidate();
     }
 
