@@ -813,9 +813,27 @@ public class MainActivity extends Activity {
             }
         }));
 
+        // ── 高级设置（方案A密度优化：低频的摄像头/游戏管控默认折叠，减少配置栏一长滚）──
+        page = TabBar.TAB_CONFIG;
+        final LinearLayout adv = new LinearLayout(this);
+        adv.setOrientation(LinearLayout.VERTICAL);
+        final TextView advToggle = new TextView(this);
+        advToggle.setText("⚙ 高级设置：游戏管控 · 摄像头检测（点此展开）");
+        advToggle.setTextSize(14);
+        advToggle.setTextColor(Ui.PRIMARY);
+        advToggle.setPadding(0, dp(10), 0, dp(10));
+        adv.setVisibility(View.GONE);
+        advToggle.setOnClickListener(v -> {
+            boolean open = adv.getVisibility() == View.VISIBLE;
+            adv.setVisibility(open ? View.GONE : View.VISIBLE);
+            advToggle.setText(open
+                    ? "⚙ 高级设置：游戏管控 · 摄像头检测（点此展开）"
+                    : "⚙ 高级设置：游戏管控 · 摄像头检测（点此收起）");
+        });
+        box().addView(advToggle);
         // ── 摄像头检测（2.9.52：抽成独立菜单页 + 收费功能）────────
         page = TabBar.TAB_CONFIG;
-        box().addView(Ui.header(this, "摄像头检测（会员功能）"));
+        adv.addView(Ui.header(this, "摄像头检测（会员功能）"));
         TextView camEntryNote = new TextView(this);
         camEntryNote.setTextSize(13);
         camEntryNote.setTextColor(Ui.SUB);
@@ -823,8 +841,8 @@ public class MainActivity extends Activity {
         camEntryNote.setPadding(0, dp(4), 0, dp(8));
         camEntryNote.setText("离太近、躺着看、走路看、边吃边看时提醒。\n"
                 + "只在本机判断，不录像、不上传。此功能需会员开通或 7 天免费试用。");
-        box().addView(camEntryNote);
-        box().addView(Ui.ghost(this, "进入摄像头检测 →", v -> {
+        adv.addView(camEntryNote);
+        adv.addView(Ui.ghost(this, "进入摄像头检测 →", v -> {
             // 2.9.52：进页面前做一次自愈 —— 开关是开的但监控没在跑
             // （重装/MIUI 杀进程后常见），自动把服务拉起来，避免"假开启"。
             if (GuardState.camOn(this) && PostureMonitor.current() == null) {
@@ -840,7 +858,7 @@ public class MainActivity extends Activity {
         }));
         // ── 游戏管控 ────────────────────────────────────────
         page = TabBar.TAB_CONFIG;
-        box().addView(Ui.header(this, "游戏管控"));
+        adv.addView(Ui.header(this, "游戏管控"));
         gameSwitch = new Switch(this);
         gameSwitch.setTextSize(14);
         gameSwitch.setTextColor(Ui.INK);
@@ -849,16 +867,16 @@ public class MainActivity extends Activity {
             GuardState.setGameControl(this, checked);
             refresh();
         });
-        box().addView(gameSwitch);
+        adv.addView(gameSwitch);
 
         gameInfo = new TextView(this);
         gameInfo.setTextSize(13);
         gameInfo.setTextColor(Ui.SUB);
         gameInfo.setLineSpacing(dp(3), 1f);
         gameInfo.setPadding(0, dp(8), 0, dp(6));
-        box().addView(gameInfo);
+        adv.addView(gameInfo);
 
-        gameMinEdit = addEdit(box(), "游戏每多少分钟算一轮", GuardState.gameMinutesPer(this), Ui.INPUT_NUMBER);
+        gameMinEdit = addEdit(adv, "游戏每多少分钟算一轮", GuardState.gameMinutesPer(this), Ui.INPUT_NUMBER);
         gameMinEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         gameMinEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -870,7 +888,7 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        gameQEdit = addEdit(box(), "每轮补几道题", GuardState.gameQuestionsPer(this), Ui.INPUT_NUMBER);
+        gameQEdit = addEdit(adv, "每轮补几道题", GuardState.gameQuestionsPer(this), Ui.INPUT_NUMBER);
         gameQEdit.setImeOptions(EditorInfo.IME_ACTION_DONE);
         gameQEdit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -882,20 +900,20 @@ public class MainActivity extends Activity {
             }
             return false;
         });
-        box().addView(Ui.primary(this, "保存游戏规则", v -> {
+        adv.addView(Ui.primary(this, "保存游戏规则", v -> {
             saveGameRule();
             pushConfigAsync();
             refresh();
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }));
 
-        box().addView(Ui.ghost(this, "选择哪些应用算游戏", v ->
+        adv.addView(Ui.ghost(this, "选择哪些应用算游戏", v ->
                 GamePicker.show(this, this::refresh)));
 
-        box().addView(Ui.ghost(this, "选择豁免应用（如网课不管控）", v ->
+        adv.addView(Ui.ghost(this, "选择豁免应用（如网课不管控）", v ->
                 ExemptPicker.show(this, this::refresh)));
 
-        box().addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
+        adv.addView(Ui.ghost(this, "去开「使用情况访问」权限", v -> {
             try {
                 openSettingsInternal(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
             } catch (Throwable t) {
@@ -905,7 +923,7 @@ public class MainActivity extends Activity {
             }
         }));
 
-        box().addView(Ui.ghost(this, "现在结算游戏时长", v -> {
+        adv.addView(Ui.ghost(this, "现在结算游戏时长", v -> {
             int n = GuardState.settleGame(this);
             GuardState.setGamePkg(this, "");
             refresh();
@@ -914,6 +932,7 @@ public class MainActivity extends Activity {
                     : "这次没累计到 1 分钟，不用补题", Toast.LENGTH_LONG).show();
         }));
 
+        box().addView(adv);
         // ── 题库（方案A：归入「我的」栏 TAB_APP，与账号/关于/说明相邻）──
         page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "题库"));
