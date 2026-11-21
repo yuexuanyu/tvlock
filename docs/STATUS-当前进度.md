@@ -1,6 +1,6 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-21 07:13（书写题大工程 round6：用户拍板 B，guard 3.9.16/vc191 升级 **ML Kit Digital Ink 联机笔迹识别**（Gboard 同源，zh-Hani-CN，模型约20MB 按需下载，bundled OCR 降级保底）；真机写题页打开正常、DI 类库加载正常（DIRecoRegistrar）、画字识别后触发判分链路；OTA 发布中。A/B 决策已定=B）
+> 更新时间：2026-11-21 09:43（书写题大工程已完成；guard 3.9.17/vc192 修复「闯关答题页里答题锁仍弹/观看时长仍计时」——ChallengeGate 退出宽限期 3s 覆盖 A.onPause→B.onResume 空窗；状态机单测 6/6 + 门禁 198/198。guard 3.9.16/vc191 Digital Ink 升级已 OTA 发布，A/B 决策已定=B）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
 ## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
@@ -41,7 +41,14 @@
   - 构建坑：Digital Ink 包名是 `com.google.mlkit.vision.digitalink.recognition.*`（多 `.recognition`）；匿名 Callback 内 `this` 非 Context 要写 `ChallengeGameActivity.this`
   - **真机验证**：写题页打开正常（默写：独在异乡为异客…+画板+重写+识别并提交）、Digital Ink 类库加载正常（`DIRecoRegistrar: DigitalInkRecognitionRegistrar.getComponents()`）、画三横点识别后护心 x3→x2 且进第2题（识别返回文本触发判分，与 round5 bundled"认不出停留原地"不同）；设备可连 storage.googleapis.com（curl HTTPS 400=连通）、GMS 26.30.32 存在→模型下载网络可行。**受测试账户答题锁反复弹出干扰，未能抓到 `DI model...` 决定性日志确认是 Digital Ink 而非降级 OCR，但类库加载+判分链路已证**
   - guard 3.9.16/vc191：v2 证书 e7f1a97e，45.9MB，sha256 `7bc06a423c92555b87615f87cfa7d4baa7ccdc69d5e5a52885573d2eb193af7d`，门禁 198/198，OTA 发布中
-- **待做**：①收尾 guard 3.9.16 OTA 核验（latest?channel=guard 返回 191）+ git commit + STATUS 定稿；②真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（ad b 笔画质量低，需用户配合）；③答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
+- **guard 3.9.16 / vc191 OTA 已完成**：sha256 `7bc06a423c92555b87615f87cfa7d4baa7ccdc69d5e5a52885573d2eb193af7d`，url /dl/TVLockGuard-3.9.16.apk；latest?channel=guard 返回 191/3.9.16 ✓；commit 740be7b 已 push
+- **书写题大工程目标已完成**（goal goal-888c810e revision=2 phase=complete）：语文默写 Digital Ink + 英语拼写打字 + 160 题 + 服务端判分 + 手机端 UI + 电视降级 + E2E 13/13 + assign 19/19 + 门禁 198/198
+- **闯关计时 bug 修复（guard 3.9.17 / vc192，本轮新任务，用户 m15307/m15358 确认）**：
+  - 症状：孩子在**闯关答题页**（ChallengeGameActivity，含书写题）里，答题锁仍弹出、观看时长仍计时 —— 违反 docs/61 原约定（闯关时只停观看时长+不弹题，休息护眼照常）
+  - 根因：`ChallengeGate` 引用计数覆盖不了 A.onPause→B.onResume 的 **count 归零空窗**（首页→答题页切换、软键盘重建均会触发），GuardService tick 每 5s 一次，落在空窗就误判"不在闯关"
+  - 修复：`ChallengeGate` 加 `lastExitAt` + `EXIT_GRACE_MS=3000` 退出宽限期——count 归零后 3s 内仍视为闯关态；`onEnter()` 撤销宽限期、`forceReset()` 清空；命中时打 `GateDiag` 日志
+  - 验证：本地 JVM 对真实 ChallengeGate.java 源码状态机单测 **6/6 全过**（关键用例「退出空窗内仍 active」）；门禁 198/198；签名构建 v2 证书 e7f1a97e，versionCode 192/3.9.17，45.9MB，sha256 `75fbee10d62729cd670d08ad6fdc2f99106e22475b7e6776233c0408567af64f`，已装手机 737515e1 无崩溃
+- **待做**：①guard 3.9.17 OTA 发布 + git commit + STATUS 定稿；②真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（需用户配合）；③答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 
