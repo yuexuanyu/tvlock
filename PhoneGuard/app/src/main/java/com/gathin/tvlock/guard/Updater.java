@@ -71,7 +71,10 @@ public final class Updater {
                 String vn = j.optString("version_name", "");
                 String sha256 = j.optString("sha256", "");
                 if (vc <= currentVc) {
-                    // 2.2.4：没有更新就什么都不做（不弹 toast、不留痕迹）
+                    // 3.9.22：家长反馈「点了检查更新没反应」——无更新也给明确提示
+                    if (!silent) {
+                        toast(act, "已是最新版本（" + currentVc + "），无需更新");
+                    }
                     return;
                 }
                 String url = j.optString("url", "");
@@ -201,8 +204,53 @@ public final class Updater {
      *   <li>失败原因分开报（HTTP / 超时 / 校验哪一项不过），不再统一「失败」。</li>
      * </ul>
      */
+    /** 3.9.22：可见的下载进度对话框（通知栏进度之外，家长在页面上也能看到） */
+    private static android.app.ProgressDialog progressDlg;
+
+    private static void showProgress(Activity act) {
+        act.runOnUiThread(() -> {
+            try {
+                dismissProgress();
+                progressDlg = new android.app.ProgressDialog(act);
+                progressDlg.setTitle("正在下载更新");
+                progressDlg.setMessage("准备下载…");
+                progressDlg.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+                progressDlg.setMax(100);
+                progressDlg.setProgress(0);
+                progressDlg.setCancelable(false);
+                progressDlg.show();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static void updateProgress(Activity act, String text, int pct) {
+        act.runOnUiThread(() -> {
+            try {
+                if (progressDlg != null && progressDlg.isShowing()) {
+                    if (pct >= 0) {
+                        progressDlg.setProgress(pct);
+                    }
+                    progressDlg.setMessage(text);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static void dismissProgress() {
+        try {
+            if (progressDlg != null && progressDlg.isShowing()) {
+                progressDlg.dismiss();
+            }
+        } catch (Throwable ignored) {
+        }
+        progressDlg = null;
+    }
+
     private static void download(Activity act, String url, String vn, String sha256) {
         android.util.Log.i("OTA", "download start " + url);
+        showProgress(act);
         new Thread(() -> {
             File out = new File(act.getCacheDir(), "update.apk");
             // 续传：上次下到一半的文件留着，接着下（换个版本号就删掉重来）
@@ -281,6 +329,7 @@ public final class Updater {
                 }
             }
             if (lastErr != null || !out.exists() || out.length() == 0) {
+                act.runOnUiThread(() -> dismissProgress());
                 notifyProgress(act, "下载失败，可稍后重试", -1);
                 toast(act, "下载失败：" + (lastErr == null ? "没有拿到数据" : lastErr));
                 return;
@@ -291,12 +340,20 @@ public final class Updater {
             if (verifyErr != null) {
                 out.delete();
                 android.util.Log.w("OTA", "verify failed: " + verifyErr);
+                act.runOnUiThread(() -> dismissProgress());
                 notifyProgress(act, "安装包校验失败", -1);
                 toast(act, "安装包校验失败：" + verifyErr);
                 return;
             }
-            notifyProgress(act, "下载完成，准备安装", -1);
-            act.runOnUiThread(() -> install(act, out));
+            act.runOnUiThread(() -> {
+                dismissProgress();
+                new AlertDialog.Builder(act)
+                        .setTitle("下载完成")
+                        .setMessage("新版本 " + vn + " 已下载并校验通过，点「立即安装」即可安装。")
+                        .setPositiveButton("立即安装", (d, w) -> install(act, out))
+                        .setNegativeButton("稍后安装", null)
+                        .show();
+            });
         }, "ota-download").start();
     }
 
@@ -532,6 +589,8 @@ public final class Updater {
 
     /** 下载进度挂在常驻通知之外的单条通知上（不占用答题锁那条）。 */
     private static void notifyProgress(Activity act, String text, int pct) {
+        // 3.9.22：同步刷新页面上的可见进度条（通知栏之外）
+        updateProgress(act, text, pct);
         try {
             android.app.NotificationManager nm =
                     (android.app.NotificationManager) act.getSystemService(Activity.NOTIFICATION_SERVICE);

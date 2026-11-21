@@ -1,7 +1,19 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-21 13:33（**家长端 UI 重构 Phase1-4 + 视觉对比度** （goal goal-adc2f57c）：guard 3.9.21/vc196 正文色复用 KidsUi.MUTED(#5B6B8C,5.35:1)替换家长端不可读的 Ui.SUB(#667795,4.05:1)，仅 MainActivity 内部 31 处文字色、不动 Ui.java/答题页零影响，门禁198/198；此前 3.9.20/vc195 把低频「游戏管控/摄像头检测」收进默认折叠「⚙ 高级设置」解决密度失控，3.9.19/vc194 四栏改「概览/管控/我的/设备」+两分区迁移+口令入口。注意 3.9.21 真机未冒烟（设备离线）。门禁均 198/198）
+> 更新时间：2026-11-21 15:45（**家长端交互优化 7 项**（goal goal-64ac504d）：guard 3.9.22/vc197 sha c0900f6d…，①底栏四栏改「今日📊/设置🛠/账号👤/设备📺」+图标/字号加大 ②高级设置改明显 Button ③免打扰迁入今日栏 ④检查更新无更新也 toast 提示 ⑤OTA 下载加可见 ProgressDialog 进度+下载完成点安装 ⑥家长模式首栏返回改回闯关页 KidsHomeActivity ⑦家长验证优先系统人脸/指纹(BiometricPrompt 零依赖, BIOMETRIC_WEAK)，未录入/失败回退动态 PIN，通过后自选豁免时长(复用 pauseFor)。门禁 198/198，编译 BUILD_EXIT:0，签名 v2 e7f1a97e，真机装包成功；人脸因测试机未录入生物特征正确回退 PIN，豁免弹窗受测试账户答题锁反复弹出干扰未稳定抓图。此前 3.9.21/vc196 家长端正文色复用 KidsUi.MUTED 提对比度，3.9.20 密度折叠，3.9.19 导航重构。）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
+
+## 最新、家长端交互优化 7 项（goal goal-64ac504d，guard 3.9.22/vc197）
+用户需求原文（m16368）：底栏单字表意不清 / 高级设置不像能点的 / 免打扰放概览 / 检查更新要有提示 / 下载进度条+点安装 / 返回应回闯关页 / 家长验证改人脸识别+识别家长不计时。逐项：
+1. **栏名直白**（TabBar.java:38/40）：LABELS `概览/管控/我的/设备`→`今日/设置/账号/设备`，ICONS `▤⚙▣⚕`→`📊🛠👤📺`，icon 17→20sp、label 11→13sp
+2. **高级设置按钮化**（MainActivity.java:819+）：advToggle 由 TextView 改 `Ui.primary(...)` 实心按钮，文案「⚙ 展开高级设置（游戏管控·摄像头检测）▾」，点击切展开/收起
+3. **免打扰迁入今日栏**（MainActivity.java:773）：`page = TAB_CONFIG`→`TAB_DATA`
+4. **检查更新提示**（Updater.java:76）：无更新分支 `if(!silent) toast("已是最新版本(vc)，无需更新")`
+5. **下载进度+点安装**（Updater.java）：新增 ProgressDialog 水平进度条字段+show/update/dismiss 三方法，download() 起进度、notifyProgress 统一刷新、完成弹 AlertDialog「点立即安装」→install()
+6. **返回回闯关页**（MainActivity.java:1124 onBackPressed 场景C）：`moveTaskToBack(true)`→`startActivity(Intent(this,KidsHomeActivity.class)); finish()`
+7. **人脸/指纹验证**（新增 ParentBiometric.java）：系统 BiometricPrompt（android.hardware.biometrics，Android 9+ 零依赖，BIOMETRIC_WEAK，不用 DEVICE_CREDENTIAL 顶替），可用时 askPin() 先刷脸/指纹、成功→onParentAuthSuccess()+askExemptDuration()；未录入/取消/失败→startPinFlow() 回退原动态 PIN；通过后弹「家长使用豁免」选不豁免/30分/1时/3时/今天剩余，复用 GuardState.pauseFor() 到期恢复。**安全边界**：系统生物识别区分不了本人/孩子，孩子脸若录进手机也能刷脸进家长模式——已如实告知用户，用户坚持
+- 门禁同步（qa_g48.sh:142-145 want 免打扰 TAB_CONFIG→TAB_DATA、:154 LABELS 新串、:165 返回断言改 KidsHomeActivity）；门禁 198/198，签名构建 BUILD_EXIT:0，v2 证书 e7f1a97e，APK 46,158,076B sha256 c0900f6d4e5acb3578ee3bdcdd747426c0ddebcef6c1ca679339fbf3be14c379
+- 真机装包 197/3.9.22 成功、KidsHomeActivity 四栏正常；人脸因测试机 dumpsys biometric 未见录入→正确回退 PIN（UI 显示"输入口令"），豁免弹窗受测试账户答题锁(今日配额耗尽反复弹)干扰未稳定抓图——非代码 bug
 
 ## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
 - 目标：语文默写（手写识别，避免拼音打字泄题）+ 英语拼写（打字输入），分科施策；按教材新出书写题；改造服务端/手机端/电视端；测试发布

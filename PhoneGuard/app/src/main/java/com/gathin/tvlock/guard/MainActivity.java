@@ -267,6 +267,75 @@ public class MainActivity extends Activity {
      * 规则不写在界面上（孩子看到时间也不知道要干什么）。
      */
     private void askPin() {
+        // 3.9.22：家长验证优先用本机人脸/指纹（系统 BiometricPrompt，零新增依赖）。
+        // 只在设备确实录入了生物特征时弹；取消/失败/未录入一律回退原来的动态 PIN，
+        // 保证家长永远进得去。注意：系统刷脸区分不了本人/孩子，风险已如实告知用户。
+        if (ParentBiometric.available(this)) {
+            ParentBiometric.authenticate(this, new ParentBiometric.Callback() {
+                @Override public void onSuccess() {
+                    onParentAuthSuccess();
+                    askExemptDuration();
+                }
+                @Override public void onFallback() {
+                    startPinFlow();
+                }
+            });
+            return;
+        }
+        startPinFlow();
+    }
+
+    /** 进入家长模式的公共成功动作：生物识别和 PIN 两条路径都走这里。 */
+    private void onParentAuthSuccess() {
+        GuardState.clearPinFails(this);
+        GuardState.markEntered(this);
+        entered = true;
+        lastAuthAt = System.currentTimeMillis();
+        buildUi();
+        // 自愈：锁开着但服务没跑（重装/被系统杀/更新后），进家长模式补拉一次。
+        if (GuardState.enabled(this)) {
+            try { startServiceCompat(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /**
+     * 3.9.22：家长验证通过后自选「接下来多久不计时、不弹题」。
+     * 复用现有免打扰 pauseFor/pausedUntil 机制，到期自动恢复守护。
+     * 选「不豁免」就清掉，立即恢复计时。
+     */
+    private void askExemptDuration() {
+        try {
+            String[] items = {"不豁免（立即开始守护）", "30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
+            new AlertDialog.Builder(this)
+                    .setTitle("家长使用豁免")
+                    .setMessage("验证通过后，接下来多久内不计时、不弹题？（家长临时用手机时选）")
+                    .setCancelable(false)
+                    .setItems(items, (d, w) -> {
+                        int minutes;
+                        switch (w) {
+                            case 0:
+                                GuardState.clearPause(this);
+                                Toast.makeText(this, "已恢复守护，正常计时", Toast.LENGTH_SHORT).show();
+                                return;
+                            case 1: minutes = 30; break;
+                            case 2: minutes = 60; break;
+                            case 3: minutes = 180; break;
+                            default:
+                                java.util.Calendar c = java.util.Calendar.getInstance();
+                                minutes = Math.max(1, 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                                        + c.get(java.util.Calendar.MINUTE)));
+                        }
+                        GuardState.pauseFor(this, minutes);
+                        Toast.makeText(this, "已豁免 " + minutes + " 分钟，期间不计时不弹题", Toast.LENGTH_SHORT).show();
+                    })
+                    .show();
+        } catch (Throwable t) {
+            android.util.Log.w("Guard", "豁免时长选择失败：" + t);
+        }
+    }
+
+    /** 原动态 PIN 流程（生物识别不可用/失败时的兜底）。 */
+    private void startPinFlow() {
         // 2.7.5：口令卡是独立 overlay 窗口，它下面如果是「家长验证中…」占位页，
         // 一旦卡被系统收走，家长看到的就是那个没用的页面（用户实测反馈）。
         // 所以进口令流程前，**不要**把界面留成占位页；已有界面就保持，
@@ -301,19 +370,9 @@ public class MainActivity extends Activity {
         // 2.4.1：按返回键可以退出这张卡 —— 但必须先 finish() 这个 Activity。
         // 之前是 dismiss 掉卡面留在空 Activity 上，家长看到的就是白屏。
         PinGate.verify(this, () -> {
-            GuardState.clearPinFails(MainActivity.this);
-            GuardState.markEntered(MainActivity.this);
-            entered = true;
-            lastAuthAt = System.currentTimeMillis();
-            buildUi();
-            // 自愈：锁是开着的但服务没在跑（重装/被系统杀掉/更新后常见），
-            // 进入家长模式后补拉一次，免得家长以为还锁着其实早就失效了。
-            if (GuardState.enabled(MainActivity.this)) {
-                try {
-                    startServiceCompat();
-                } catch (Throwable ignored) {
-                }
-            }
+            // 3.9.22：和生物识别走同一套成功动作 + 自选豁免时长。
+            onParentAuthSuccess();
+            askExemptDuration();
         }, () -> {
             // 2.6.7 真机修复：取消口��卡后旧版只把内容换成「家长验证中…」占位页，
             // 然后**什么都不做** —— 家长看到的就是永久卡在那一句话上（真机复现）。
@@ -770,8 +829,8 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }));
 
-        // ── 免打扰 ──
-        page = TabBar.TAB_CONFIG;
+        // ── 免打扰（3.9.22：家长反馈老找不到，从「设置」移到「今日」概览栏，紧跟详细状态之后）──
+        page = TabBar.TAB_DATA;
         box().addView(Ui.header(this, "免打扰"));
         pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
         box().addView(pauseBtn);
@@ -820,18 +879,15 @@ public class MainActivity extends Activity {
         page = TabBar.TAB_CONFIG;
         final LinearLayout adv = new LinearLayout(this);
         adv.setOrientation(LinearLayout.VERTICAL);
-        final TextView advToggle = new TextView(this);
-        advToggle.setText("⚙ 高级设置：游戏管控 · 摄像头检测（点此展开）");
-        advToggle.setTextSize(14);
-        advToggle.setTextColor(Ui.PRIMARY);
-        advToggle.setPadding(0, dp(10), 0, dp(10));
+        // 3.9.22：家长反馈原来的普通文字「不像能点的」——改成实心主按钮 + 展开箭头
+        final Button advToggle = Ui.primary(this, "⚙ 展开高级设置（游戏管控 · 摄像头检测）▾", v -> { });
         adv.setVisibility(View.GONE);
         advToggle.setOnClickListener(v -> {
             boolean open = adv.getVisibility() == View.VISIBLE;
             adv.setVisibility(open ? View.GONE : View.VISIBLE);
             advToggle.setText(open
-                    ? "⚙ 高级设置：游戏管控 · 摄像头检测（点此展开）"
-                    : "⚙ 高级设置：游戏管控 · 摄像头检测（点此收起）");
+                    ? "⚙ 展开高级设置（游戏管控 · 摄像头检测）▾"
+                    : "⚙ 收起高级设置 ▴");
         });
         box().addView(advToggle);
         // ── 摄像头检测（2.9.52：抽成独立菜单页 + 收费功能）────────
@@ -1131,8 +1187,11 @@ public class MainActivity extends Activity {
         if (tabBar != null && tabBar.goBack()) {
             return;
         }
-        // 场景 C：已在首栏 → 退到后台而不是销毁（下次点图标回来还是原页面）
-        moveTaskToBack(true);
+        // 场景 C：已在首栏 → 回到闯关首页（3.9.22：家长反馈「返回直接退出程序了」）。
+        // 原实现是 moveTaskToBack(true) 退到后台，家长一脸懵；现在明确回 KidsHomeActivity。
+        // KidsHomeActivity 是 singleTask，会把栈里它之上的 MainActivity 清掉，正好回到闯关页。
+        startActivity(new Intent(this, KidsHomeActivity.class));
+        finish();
     }
 
     @Override

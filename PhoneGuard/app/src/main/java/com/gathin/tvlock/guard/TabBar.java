@@ -33,11 +33,11 @@ public final class TabBar {
     public static final int TAB_APP = 2;
     public static final int TAB_DIAG = 3;
 
-    // 3.9.19 家长端重构（方案A 任务域切分）：看(概览)→管(管控)→连(设备)→设(我的)。
+    // 3.9.22：家长反馈「概览/管控」太抽象看不懂——改成一眼就明白的功能词。
     // 索引不变，仅改栏名，避免碰 refresh() 里 29 处 page 引用。
-    public static final String[] LABELS = {"概览", "管控", "我的", "设备"};
-    /** 每个 tab 用一个简单几何图形当图标（不用图片资源，避免多套密度）。 */
-    private static final String[] ICONS = {"▤", "⚙", "▣", "⚕"};
+    public static final String[] LABELS = {"今日", "设置", "账号", "设备"};
+    /** 图标用 emoji（比 ▤⚙ 单符号直白），无需图片资源。 */
+    private static final String[] ICONS = {"📊", "🛠", "👤", "📺"};
 
     private final Context ctx;
     private final LinearLayout root;
@@ -80,13 +80,13 @@ public final class TabBar {
 
             TextView icon = new TextView(ctx);
             icon.setText(ICONS[i]);
-            icon.setTextSize(17);
+            icon.setTextSize(20);
             icon.setGravity(Gravity.CENTER);
             item.addView(icon);
 
             TextView label = new TextView(ctx);
             label.setText(LABELS[i]);
-            label.setTextSize(11);
+            label.setTextSize(13);
             label.setGravity(Gravity.CENTER);
             label.setPadding(0, Ui.dp(ctx, 2), 0, 0);
             item.addView(label);

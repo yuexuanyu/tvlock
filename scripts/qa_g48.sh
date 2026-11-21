@@ -139,8 +139,8 @@ for line in body.split("\n"):
         out.setdefault(cur, []).append(h.group(1))
 want = {
     # 3.9.19 方案A 任务域切分：概览/管控/我的/设备（索引不变，仅语义重排）
-    "TAB_DATA": {"详细状态"},                                          # 概览
-    "TAB_CONFIG": {"规则","免打扰","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},  # 管控
+    "TAB_DATA": {"详细状态","免打扰"},                                  # 今日（免打扰 3.9.22 迁入）
+    "TAB_CONFIG": {"规则","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},         # 设置（免打扰迁出）
     "TAB_APP": {"账号","题库","关于","说明"},                            # 我的（题库迁入）
     "TAB_DIAG": {"自检（为什么不提醒）","权限","远程管理"},                # 设备（远程管理迁入）
 }
@@ -151,7 +151,7 @@ for k, v in want.items():
 sys.exit(0)
 PYEOF
 grep -q "不需要历史" "$M" 2>/dev/null; ! grep -q 'Ui.header(this, "答题记录")' "$M" && ok "已移除答题记录" || no "答题记录仍在"
-grep -q 'LABELS = {"概览", "管控", "我的", "设备"}' "$G/TabBar.java" && ok "方案A栏目名 概览/管控/我的/设备" || no "栏目名未改"
+grep -q 'LABELS = {"今日", "设置", "账号", "设备"}' "$G/TabBar.java" && ok "栏目名 今日/设置/账号/设备" || no "栏目名未改"
 [ -f PhoneGuard/app/src/main/assets/privacy.txt ] && ok "隐私政策随包" || no "缺 privacy.txt"
 grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
 
@@ -162,7 +162,7 @@ has "$G/GuardState.java" "markLocalEdit" && ok "本地修改时间戳" || no "�
 has "$G/ConfigSync.java" "remoteRev <= GuardState.configRev(ctx)" && ok "配置按 rev 做 LWW（不再靠时间窗猜）" || no "配置仲裁仍不可靠"
 has "$G/GuardState.java" "backToPreviousApp" && ok "放行后回原应用" || no "放行后露桌面"
 has "$G/GuardService.java" "setReturnPkg" && ok "弹页前记住前台" || no "未记住前台"
-has "$G/MainActivity.java" "moveTaskToBack" && ok "首栏返回到后台" || no "首栏返回仍销毁"
+has "$G/MainActivity.java" "startActivity(new Intent(this, KidsHomeActivity.class))" && ok "首栏返回闯关页" || no "首栏返回未回闯关页"
 
 echo "── 2.3.7 四栏挂载 / 图标 ──"
 has "$G/MainActivity.java" "pageScroller" && ok "四栏各自持有 ScrollView" || no "仍靠 getParent 反推"
