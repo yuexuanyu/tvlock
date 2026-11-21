@@ -94,6 +94,8 @@ public class ChallengeGameActivity extends Activity {
     /** 当前题是否书写题（决定 showQuestion/judge/submit 走文本分支）。 */
     private boolean writeMode;
     private String writeQtype = "choice";
+    /** 3.9.18：闯关 BGM + 答对/答错音效（像消消乐）。家长可关、尊重系统静音。 */
+    private ChallengeAudio audio;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,6 +260,9 @@ public class ChallengeGameActivity extends Activity {
             });
         }
 
+        // 3.9.18：进闯关起背景音乐（家长可关、系统静音则不响）
+        audio = new ChallengeAudio(this);
+        audio.start();
         startChallenge();
     }
 
@@ -266,12 +271,24 @@ public class ChallengeGameActivity extends Activity {
         super.onResume();
         // 2.9.68：闯关进行中 —— 豁免强制答题锁，但护眼/休息不受影响
         ChallengeGate.onEnter();
+        if (audio != null) audio.resume();
     }
 
     @Override
     protected void onPause() {
         ChallengeGate.onExit();          // 离开闯关立刻恢复所有管控
+        if (audio != null) audio.pause();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // 3.9.18：闯关页销毁必须释放播放器，绝不留后台常驻音乐
+        if (audio != null) {
+            audio.release();
+            audio = null;
+        }
+        super.onDestroy();
     }
 
     private void startChallenge() {
@@ -730,12 +747,14 @@ public class ChallengeGameActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (okf) {
+                    if (audio != null) audio.playCorrect();   // 3.9.18：答对音效
                     KidsUi.pop(clicked);
                     combo++;
                     hideTeachPanel();
                     Toast.makeText(this, "答对了！", Toast.LENGTH_SHORT).show();
                     postAutoNext();
                 } else {
+                    if (audio != null) audio.playWrong();     // 3.9.18：答错音效
                     KidsUi.shake(clicked);
                     combo = 0;
                     heartsLeft = Math.max(0, heartsLeft - 1);
@@ -821,6 +840,7 @@ public class ChallengeGameActivity extends Activity {
                     return;
                 }
                 if (okf) {
+                    if (audio != null) audio.playCorrect();   // 3.9.18：答对音效
                     KidsUi.pop(clicked);
                     combo++;
                     hideTeachPanel();
@@ -828,6 +848,7 @@ public class ChallengeGameActivity extends Activity {
                     // 2.9.70：答对直接走，不用额外点按钮
                     postAutoNext();
                 } else {
+                    if (audio != null) audio.playWrong();     // 3.9.18：答错音效
                     KidsUi.shake(clicked);
                     combo = 0;
                     // 扣一颗护心

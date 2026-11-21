@@ -43,6 +43,8 @@ public final class GuardState {
     private static final String K_BLOCK_SETTINGS = "block_settings_when_locked";
     /** 合规 P0：是否允许孩子出现在公开排行榜。默认关，须家长在家长模式显式开启。 */
     private static final String K_LEADERBOARD_OPT_IN = "leaderboard_opt_in";
+    /** 3.9.18：闯关背景音乐+答对答错音效（像消消乐），家长可关。默认开。 */
+    private static final String K_CHALLENGE_MUSIC = "challenge_music";
     private static final String K_REST_EVERY = "rest_every_minutes";
     private static final String K_REST_MINUTES = "rest_minutes";
     private static final String K_USED_MS = "used_ms";
@@ -901,6 +903,15 @@ public final class GuardState {
 
     public static void setLeaderboardOptIn(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_LEADERBOARD_OPT_IN, on).apply();
+    }
+
+    /** 3.9.18：闯关音乐开关，默认开。关了 BGM 与答对/答错音效都不发。 */
+    public static boolean challengeMusic(Context ctx) {
+        return prefs(ctx).getBoolean(K_CHALLENGE_MUSIC, true);
+    }
+
+    public static void setChallengeMusic(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_CHALLENGE_MUSIC, on).apply();
     }
 
     /**

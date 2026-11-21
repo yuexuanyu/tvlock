@@ -1753,6 +1753,23 @@ public class MainActivity extends Activity {
                     card.addView(blockSw);
                 }
 
+                // 3.9.18：闯关背景音乐 + 答对/答错音效（孩子提议，像消消乐）。
+                // 默认开，尊重系统静音，家长可一键关。
+                {
+                    Switch musicSw = new Switch(this);
+                    musicSw.setText("闯关音乐（背景音乐+答对答错音效）");
+                    musicSw.setTextSize(14);
+                    musicSw.setChecked(GuardState.challengeMusic(this));
+                    musicSw.setOnCheckedChangeListener((b, on) -> {
+                        GuardState.setChallengeMusic(this, on);
+                        Toast.makeText(this, on ? "已开启：闯关时有背景音乐和答对/答错音效"
+                                        : "已关闭：闯关静音，只保留震动与文字反馈",
+                                Toast.LENGTH_SHORT).show();
+                    });
+                    musicSw.setPadding(0, dp(6), 0, dp(8));
+                    card.addView(musicSw);
+                }
+
                 addScheduleCard(card);
             }
 

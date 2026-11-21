@@ -1,6 +1,6 @@
 # 当前进度快照（自动生成，供接手的模型快速接手）
 
-> 更新时间：2026-11-21 09:43（书写题大工程已完成；guard 3.9.17/vc192 修复「闯关答题页里答题锁仍弹/观看时长仍计时」——ChallengeGate 退出宽限期 3s 覆盖 A.onPause→B.onResume 空窗；状态机单测 6/6 + 门禁 198/198。guard 3.9.16/vc191 Digital Ink 升级已 OTA 发布，A/B 决策已定=B）
+> 更新时间：2026-11-21 10:11（新增**闯关音乐**（孩子提议"像消消乐"）：guard 3.9.18/vc193 加轻快 BGM 循环 + 答对/答错音效，Mixkit Free License 免署名可商用素材打包 res/raw 完全离线；家长可关、尊重系统静音；真机 audioflinger 铁证 BGM 在播放。guard 3.9.17/vc192 闯关计时 bug 已 OTA 发布并核验）
 > 用途：本会话多次因模型路由切换中断，此文件保证任何模型读完即可接着做。
 
 ## 零之前、书写题大工程（进行中，goal goal-888c810e… round5/30）
@@ -48,7 +48,14 @@
   - 根因：`ChallengeGate` 引用计数覆盖不了 A.onPause→B.onResume 的 **count 归零空窗**（首页→答题页切换、软键盘重建均会触发），GuardService tick 每 5s 一次，落在空窗就误判"不在闯关"
   - 修复：`ChallengeGate` 加 `lastExitAt` + `EXIT_GRACE_MS=3000` 退出宽限期——count 归零后 3s 内仍视为闯关态；`onEnter()` 撤销宽限期、`forceReset()` 清空；命中时打 `GateDiag` 日志
   - 验证：本地 JVM 对真实 ChallengeGate.java 源码状态机单测 **6/6 全过**（关键用例「退出空窗内仍 active」）；门禁 198/198；签名构建 v2 证书 e7f1a97e，versionCode 192/3.9.17，45.9MB，sha256 `75fbee10d62729cd670d08ad6fdc2f99106e22475b7e6776233c0408567af64f`，已装手机 737515e1 无崩溃
-- **待做**：①guard 3.9.17 OTA 发布 + git commit + STATUS 定稿；②真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（需用户配合）；③答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
+- **guard 3.9.17 / vc192 已完成**：OTA 发布 sha256 `75fbee10d62729cd670d08ad6fdc2f99106e22475b7e6776233c0408567af64f`，latest?channel=guard 返回 192/3.9.17 ✓；commit d18af8a 已 push
+- **闯关音乐（guard 3.9.18 / vc193，孩子提议"像消消乐那种"，本轮新功能）**：
+  - 素材：Mixkit Free License（免署名、可商用、可 modify/distribute，来源 https://mixkit.co/license/ web_search 证实 "no attribution required"+"used in both commercial projects"）；三 mp3 打包 `res/raw/` 完全离线无网络请求：`challenge_bgm.mp3`（music id=91 裁 30s，首尾 0.6s afade，单声道 64kbps，240KB）、`challenge_correct.mp3`（sfx id=212 win，12KB）、`challenge_wrong.mp3`（sfx id=954 error，10KB）
+  - 新增 `ChallengeAudio.java`：MediaPlayer 循环 BGM(音量0.35) + SoundPool 预载答对/答错音效；`audible()` 尊重系统静音（RINGER_MODE_SILENT 或媒体音量0 不播）；生命周期 onCreate.start / onResume.resume / onPause.pause / onDestroy.release，绝不留后台常驻
+  - `ChallengeGameActivity` 四分支接入：选择题+书写题的答对分支 `audio.playCorrect()`、答错分支 `audio.playWrong()`；`GuardState` 加 `K_CHALLENGE_MUSIC` + `challengeMusic()`（默认开）/`setChallengeMusic()`；`MainActivity` 家长设置加 Switch「闯关音乐（背景音乐+答对答错音效）」
+  - 版本 3.9.18/vc193，v2 证书 e7f1a97e，46,158,076 字节，sha256 `7a8f83df2d169e4abd853aa16fab567174c7cd74ab42caff05a5b64f499c4be3`，门禁 198/198，已装手机 737515e1
+  - **真机铁证**：进闯关页 logcat `AudioTrack start(650) packageName: com.ts.guard` + `AudioTrack::setVolume L:0.350000 R:0.350000`（正是 BGM 音量）+ `music_offload_avg_bit_rate=64000`（正是转码码率）+ `NuPlayerDecoderBase audioStartDecPassThrough` → BGM 确实在播；无崩溃。注：我无法真实试听，音色待用户确认
+- **待做**：①guard 3.9.18 OTA 发布 + git commit；②请用户试听确认音色是否合适（BGM 是否太吵/音效是否刺耳）；③真实人手写笔迹（非 adb 模拟）Digital Ink 识别准确率验证（需用户配合）；④答题锁配额耗尽是测试账户环境问题（非代码），如需连续测试可临时调高测试账户配额；用户已决定「暂不加其他科目，先做精语文英语」
 
 ## 零、3.9.14 现状（最新）
 
