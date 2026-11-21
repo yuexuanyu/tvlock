@@ -2321,6 +2321,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_teacher_details()
         if p == "/api/v1/practices/mine":
             return self.api_practices_mine()
+        if p == "/api/v1/mistakes":
+            return self.api_mistakes()
         if p == "/api/v1/teacher/students":
             return self.api_teacher_students()
         # 2.9.68：AI 直连配置（key 脱敏返回）
@@ -2939,6 +2941,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.admin_question_delete()
         if p == "/admin/questions/import":
             return self.admin_questions_import()
+        if p == "/admin/rename":
+            return self.admin_rename()
         return self._json(404, {"error": "not found"})
 
     # ---------- 2.2.5 题库管理 ----------
@@ -2991,6 +2995,105 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(items, list):
             return self._json(400, {"error": "需要 JSON 数组"})
         return self._json(200, STORE.import_questions(items))
+
+    def admin_rename(self):
+        """改名：登录账号名 + 孩子档案昵称（X-Admin-Token）。
+
+        body: {old_username, new_username?, new_nickname?}
+        - 登录会话 sessions 按 account_id 存，与 username 无关，改名不踢在线。
+        - 只改指定字段；new_username 撞号返回 409。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 64 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "不是合法 JSON"})
+        old = str(b.get("old_username") or "").strip()
+        new_u = str(b.get("new_username") or "").strip()
+        new_nick = str(b.get("new_nickname") or "").strip()
+        if not old:
+            return self._json(400, {"error": "缺 old_username"})
+        if not new_u and not new_nick:
+            return self._json(400, {"error": "new_username / new_nickname 至少给一个"})
+        if new_u and not re.fullmatch(r"[A-Za-z0-9_.-]{2,32}", new_u):
+            return self._json(400, {"error": "新账号名只能是 2-32 位字母数字下划线点横线"})
+        if new_nick and (len(new_nick) > 12 or re.search(r"[<>&\"'/]", new_nick)):
+            return self._json(400, {"error": "昵称 1-12 字，不能含特殊字符"})
+        with STORE.conn() as c:
+            acc = c.execute("SELECT id FROM accounts WHERE username=?", (old,)).fetchone()
+            if acc is None:
+                return self._json(404, {"error": "账号不存在"})
+            aid = acc["id"]
+            if new_u and new_u != old:
+                dup = c.execute("SELECT id FROM accounts WHERE username=?", (new_u,)).fetchone()
+                if dup is not None:
+                    return self._json(409, {"error": "新账号名已被占用"})
+                c.execute("UPDATE accounts SET username=? WHERE id=?", (new_u, aid))
+            kids = c.execute("SELECT id, nickname FROM child_profiles WHERE account_id=?",
+                             (aid,)).fetchall()
+            if new_nick:
+                for kid in kids:
+                    c.execute("UPDATE child_profiles SET nickname=?, updated=? WHERE id=?",
+                              (new_nick, int(time.time()), kid["id"]))
+        return self._json(200, {"ok": True, "old_username": old,
+                                "new_username": new_u or old,
+                                "new_nickname": new_nick or None,
+                                "child_count": len(kids)})
+
+    def api_mistakes(self):
+        """错题本（X-Account-Token）：列出本账号下所有孩子做错的题。
+
+        query: child_id? subject? limit?（默认 100，上限 500）
+        返回 {count, items:[{qid,stem,kp,subject,grade,chosen,correct,child_id,at}]}
+        孩子端/家长端都能调，数据范围锁死在本账号的 child_profiles。
+        """
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        con = STORE._conn()
+        try:
+            cids = [r["id"] for r in con.execute(
+                "SELECT id FROM child_profiles WHERE account_id=?",
+                (me["account_id"],)).fetchall()]
+            if not cids:
+                return self._json(200, {"ok": True, "count": 0, "items": []})
+            want_cid = (q.get("child_id") or [""])[0].strip()
+            if want_cid:
+                try:
+                    want_cid = int(want_cid)
+                except ValueError:
+                    return self._json(400, {"error": "child_id 必须是整数"})
+                cids = [c for c in cids if c == want_cid]
+                if not cids:
+                    return self._json(200, {"ok": True, "count": 0, "items": []})
+            ph = ",".join("?" for _ in cids)
+            where = ["child_id IN (" + ph + ")", "is_correct=0"]
+            args = list(cids)
+            subj = (q.get("subject") or [""])[0].strip()
+            if subj:
+                where.append("subject=?")
+                args.append(subj)
+            try:
+                limit = min(500, max(1, int((q.get("limit") or ["100"])[0])))
+            except ValueError:
+                limit = 100
+            args.append(limit)
+            sql = ("SELECT qid, stem_snapshot, kp, subject, grade, chosen_text, correct_text, "
+                   "child_id, answered_at FROM challenge_answer_details WHERE " +
+                   " AND ".join(where) + " ORDER BY answered_at DESC LIMIT ?")
+            rows = con.execute(sql, args).fetchall()
+        finally:
+            con.close()
+        items = [{"qid": r["qid"], "stem": r["stem_snapshot"] or "",
+                  "kp": r["kp"] or "", "subject": r["subject"], "grade": r["grade"],
+                  "chosen": r["chosen_text"] or "", "correct": r["correct_text"] or "",
+                  "child_id": r["child_id"], "at": r["answered_at"]} for r in rows]
+        return self._json(200, {"ok": True, "count": len(items), "items": items})
 
     def page_teacher_quiz(self, query):
         """老师出题可视化页面（手机浏览器 friendly，纯原生 JS，无框架）。"""

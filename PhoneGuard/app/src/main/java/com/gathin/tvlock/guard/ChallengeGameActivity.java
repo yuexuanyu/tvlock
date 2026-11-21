@@ -377,7 +377,8 @@ public class ChallengeGameActivity extends Activity {
         // 2.9.70：切题时收起上一题的教学面板、还原进度文案
         hideTeachPanel();
         if (progressHint != null) {
-            progressHint.setText(retryPending ? "再想一想，重来一次这道题"
+            // 3.9.26：freshDeal=false 就是答错后的重做，用重做提示更准确
+            progressHint.setText(!freshDeal ? "再想一想，重来一次这道题"
                     : "选好就自动进入下一题");
         }
         answeredThis = false;
@@ -702,6 +703,32 @@ public class ChallengeGameActivity extends Activity {
     }
 
     /**
+     * 3.9.26：答错后的统一重做调度（选择题 + 书写题共用）。
+     * 用户原话："错了的题固定解答页3秒，然后再让孩子回答一次，对了才能下一题"。
+     * 解答面板此刻已展开（showTeachPanel / showWriteTeachPanel），先让孩子看满
+     * 3 秒，再收起答案、重排选项/清画板重做同一道；答对才前进。
+     * 重做上限 3 次，仍错就放行——服务端已把每次答错写进 challenge_answer_details，
+     * 错题本（/api/v1/mistakes）天然能查到，不用客户端另存。
+     */
+    private void scheduleRetry() {
+        retryCount++;
+        if (GuardState.retryOnWrong(this) && retryCount <= 3) {
+            retryPending = true;
+            retryHandler.removeCallbacksAndMessages(null);
+            retryHandler.postDelayed(() -> {
+                if (retryPending && !isFinishing() && !isDestroyed()) {
+                    retryPending = false;
+                    reshuffleCurrent();   // 选择题重排选项；书写题 dealOrder 为空直接跳过
+                    showQuestion(false);  // 重建题：hideTeachPanel 收起答案、清文本/画板
+                }
+            }, 3000L);   // 解答页固定看 3 秒
+        } else {
+            // 重做 3 次仍错（或家长关掉重练）：放行，错题已被服务端记录
+            postAutoNext();
+        }
+    }
+
+    /**
      * 3.9.11：书写题即时判分。与选择题 judgeAnswer 完全对称，只是把 choice 换成
      * 文本 answer 交给服务端 /api/v1/challenge/answer；服务端回 right_text（正确答案），
      * 教学面板直接用它，不用客户端猜。判分口径服务端统一，客户端无法伪造。
@@ -760,11 +787,11 @@ public class ChallengeGameActivity extends Activity {
                     heartsLeft = Math.max(0, heartsLeft - 1);
                     updateHearts();
                     showWriteTeachPanel(index, submitted, rt);
-                    // 3.9.14：书写题答错后不重练同一题。教学面板已给出正确答案
-                    // （服务端 right_text），紧接着重问＝孩子直接照抄，默写「检验
-                    // 会不会写」的初衷失效。语文默写/英语拼写都不重考同一道，
-                    // 记忆曲线隔天再测才是真检验。护心照扣、解析照看，只是翻篇。
-                    postAutoNext();
+                    // 3.9.26：按用户新要求，书写题答错也重做——解答页看满 3 秒后
+                    // showQuestion(false) 会重建打字框/画板并清掉旧答案，孩子凭记忆
+                    // 再写一遍（app 已收起教学面板，无法照抄），答对才下一题。
+                    // 护心照扣、服务端照记错题；最多重做 3 次仍错则放行。
+                    scheduleRetry();
                 }
                 if (comboView != null) {
                     if (combo >= 2) {
@@ -866,24 +893,9 @@ public class ChallengeGameActivity extends Activity {
                         }
                     }
                     showTeachPanel(index, choice, r);
-                    // 3.9.6：答错立即重练 —— 同组内换个选项顺序再问一遍，
-                    // 直到答对才往前走。教学面板已经把正确答案说清楚了，
-                    // 孩子看完立刻重做，记得住；选项重排避免死记位置。
-                    retryCount++;
-                    if (GuardState.retryOnWrong(this) && retryCount <= 3) {
-                        retryPending = true;
-                        reshuffleCurrent();
-                        retryHandler.removeCallbacksAndMessages(null);
-                        retryHandler.postDelayed(() -> {
-                            if (retryPending && !isFinishing() && !isDestroyed()) {
-                                retryPending = false;
-                                showQuestion(false);
-                            }
-                        }, 3500L);   // 留出时间读完教学面板再重来
-                    } else {
-                        // 3.9.0：关掉重练时沿用旧节奏，每日练习不因护心用完而中止
-                        postAutoNext();
-                    }
+                    // 3.9.26：答错 → 解答页看满 3 秒 → 收起答案重排选项重做，
+                    // 答对才下一题；最多重做 3 次仍错则放行（服务端已记错题本）。
+                    scheduleRetry();
                 }
                 if (comboView != null) {
                     if (combo >= 2) {
@@ -1021,6 +1033,7 @@ public class ChallengeGameActivity extends Activity {
                     finish();
                     startActivity(new android.content.Intent(this, KidsRankActivity.class));
                 })
+                .setNegativeButton("📕 我的错题本", (d, w) -> showMistakes())
                 .show();
 
         // 过关时星星依次点亮（纯代码动画，尊重系统"减少动画"设置）
@@ -1029,6 +1042,82 @@ public class ChallengeGameActivity extends Activity {
             starView.animate().alpha(1f).setDuration(400).start();
             KidsUi.pop(title);
         }
+    }
+
+    /**
+     * 3.9.26：孩子端错题本。拉服务端 /api/v1/mistakes（记每一次答错，含重做前的），
+     * 让孩子和家长都能回看"我错过的题"。网络失败给明确提示，不静默。
+     */
+    private void showMistakes() {
+        Toast.makeText(this, "正在加载错题本…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String body = null;
+            try {
+                body = ConfigSync.challengeGet(this, "/api/v1/mistakes?limit=100");
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "错题本加载失败：" + msg,
+                        Toast.LENGTH_LONG).show());
+                return;
+            }
+            final String resp = body;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int pad = Ui.dp(this, 16);
+                box.setPadding(pad, pad, pad, pad);
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(resp);
+                    org.json.JSONArray items = o.optJSONArray("items");
+                    TextView head = new TextView(this);
+                    head.setText("📕 我的错题本（共 " + o.optInt("count", 0) + " 道）");
+                    head.setTextSize(18);
+                    head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    head.setTextColor(KidsUi.INK);
+                    box.addView(head);
+                    if (items == null || items.length() == 0) {
+                        TextView empty = new TextView(this);
+                        empty.setText("还没有错题，继续加油！🌟");
+                        empty.setTextSize(15);
+                        empty.setTextColor(KidsUi.MUTED);
+                        empty.setPadding(0, Ui.dp(this, 16), 0, 0);
+                        box.addView(empty);
+                    } else {
+                        for (int i = 0; i < items.length(); i++) {
+                            org.json.JSONObject it = items.optJSONObject(i);
+                            if (it == null) continue;
+                            TextView row = new TextView(this);
+                            String line = (i + 1) + ". [" + it.optString("subject", "")
+                                    + "·" + it.optString("grade", "") + "] "
+                                    + it.optString("stem", "");
+                            line += "\n     你答：" + it.optString("chosen", "—")
+                                    + "　正确：" + it.optString("correct", "—");
+                            String kp = it.optString("kp", "");
+                            if (!kp.isEmpty()) line += "\n     知识点：" + kp;
+                            row.setText(line);
+                            row.setTextSize(14);
+                            row.setTextColor(KidsUi.INK);
+                            row.setLineSpacing(Ui.dp(this, 2), 1f);
+                            row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+                            box.addView(row);
+                        }
+                    }
+                } catch (Exception e) {
+                    TextView err = new TextView(this);
+                    err.setText("错题本数据异常，稍后再试");
+                    err.setTextSize(15);
+                    box.addView(err);
+                }
+                sv.addView(box);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("错题本")
+                        .setView(sv)
+                        .setPositiveButton("知道了", null)
+                        .show();
+            });
+        }, "show-mistakes").start();
     }
 
     private void submit() {
