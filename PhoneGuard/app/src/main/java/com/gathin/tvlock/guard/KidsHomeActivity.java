@@ -49,7 +49,6 @@ public class KidsHomeActivity extends Activity {
     private FrameLayout frame;
     private ScrollView sv;
     private LinearLayout dockBar;
-    private Button parentFab;   // 3.9.23：右上角 ⚙️ 家长设置入口（从底部 dock 移出，一眼能找到）
     private TextView pendingTitle;
     private TextView doneTitle;
     private LinearLayout doneBox;
@@ -179,22 +178,37 @@ public class KidsHomeActivity extends Activity {
      */
     private void addLoginStrip(boolean toolMode) {
         boolean logged = ConfigSync.loggedIn(this);
-        TextView bar = new TextView(this);
-        bar.setTextSize(toolMode ? 13 : 14);
-        bar.setTextColor(logged ? KidsUi.MUTED : KidsUi.BAD_TXT);
-        bar.setPadding(KidsUi.dp(this, 12), KidsUi.dp(this, logged ? 6 : 10),
-                KidsUi.dp(this, 12), KidsUi.dp(this, logged ? 6 : 10));
-        if (logged) {
-            bar.setText("👤 已登录：" + ConfigSync.user(this));
-        } else {
-            bar.setText("⚠️ 家长请先登录账号（闯关成绩和排行榜需要）→ 点这里");
-            bar.setBackground(Ui.round(0xFFFFE9E9, 12, this));
-            bar.setOnClickListener(v -> {
-                // 直接进家长模式登录，不绕口令：家长模式下"我的"页有登录入口，
-                // 但输口令也是一道坎。这里改为直接弹登录对话框。
-                showDirectLoginDialog();
-            });
+        // 3.9.25：整行改成「账号信息 + 右侧⚙️小圆按钮」。家长入口不再悬浮在
+        // frame 右上角（会压住英雄卡片的圆角/光晕），而是并进这条状态栏，好看且不挡角。
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(KidsUi.dp(this, 12), KidsUi.dp(this, 8),
+                KidsUi.dp(this, 8), KidsUi.dp(this, 8));
+        bar.setBackground(Ui.round(logged ? 0xFFF0F6FF : 0xFFFFE9E9, 12, this));
+
+        TextView txt = new TextView(this);
+        txt.setTextSize(toolMode ? 13 : 14);
+        txt.setTextColor(logged ? KidsUi.MUTED : KidsUi.BAD_TXT);
+        txt.setText(logged ? "👤 已登录：" + ConfigSync.user(this)
+                : "⚠️ 家长请先登录账号（成绩和排行榜需要）");
+        txt.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (!logged) {
+            txt.setOnClickListener(v -> showDirectLoginDialog());
         }
+        bar.addView(txt);
+
+        TextView gear = new TextView(this);
+        gear.setText("⚙️");
+        gear.setTextSize(18);
+        gear.setGravity(Gravity.CENTER);
+        int gs = KidsUi.dp(this, 36);
+        gear.setBackground(Ui.round(KidsUi.INK, 18, this));
+        gear.setTextColor(Color.WHITE);
+        gear.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)));
+        bar.addView(gear, new LinearLayout.LayoutParams(gs, gs));
+
         root.addView(bar);
     }
 
@@ -344,9 +358,6 @@ public class KidsHomeActivity extends Activity {
     private void buildUi() {
         root.removeAllViews();
         root.setBackgroundColor(KidsUi.PAGE);
-
-        // 3.9.23：右上角 ⚙️ 家长设置入口（游戏/工具两种模式都有，一眼能找到）
-        buildParentFab();
 
         // 2.9.69：年龄分档 —— 小(1-3年级)游戏模式，大(4-6年级)工具模式。
         // 参考另一位家长做的「小橘子的学习工作台」：大孩子要"自己的计划、自己勾"，
@@ -513,7 +524,11 @@ public class KidsHomeActivity extends Activity {
         dockBar.setElevation(Ui.dp(this, 6));
 
         Button gb1 = KidsUi.softPill(this, "👤 档案", 48, v -> showProfileDialog());
-        Button gb2 = KidsUi.softPill(this, "🏫 我的老师", 48,
+        // 3.9.25：「我的老师」改「班级」——绑了老师就显示班级号（code_title），
+        // 没绑显示「班级」，点进去还是绑定/查看班级的对话框。
+        String cls = boundToTeacher && !teacherName.isEmpty() ? teacherName : "班级";
+        if (cls.length() > 10) cls = cls.substring(0, 10);
+        Button gb2 = KidsUi.softPill(this, "🏫 " + cls, 48,
                 v -> showBindTeacherDialog());
         Button gb3 = KidsUi.softPill(this, "🏆 排行榜", 48, v ->
                 startActivity(new Intent(this, KidsRankActivity.class)));
@@ -531,34 +546,6 @@ public class KidsHomeActivity extends Activity {
                     FrameLayout.LayoutParams.WRAP_CONTENT);
             dp.gravity = android.view.Gravity.BOTTOM;
             frame.addView(dockBar, dp);
-        }
-    }
-
-    /**
-     * 3.9.23：右上角 ⚙️ 家长设置——悬浮在 frame 顶部右侧，不在 ScrollView 里，
-     * 滚到底部也在；圆形深蓝底+白字，一眼能认出是设置。游戏/工具两种模式共用。
-     * buildUi() 每次都会调，先摘旧实例防叠加。
-     */
-    private void buildParentFab() {
-        if (parentFab != null && parentFab.getParent() != null) {
-            ((ViewGroup) parentFab.getParent()).removeView(parentFab);
-        }
-        parentFab = new Button(this);
-        parentFab.setText("⚙️");
-        parentFab.setTextSize(20);
-        parentFab.setAllCaps(false);
-        parentFab.setTextColor(Color.WHITE);
-        int fabSize = Ui.dp(this, 52);
-        parentFab.setBackground(Ui.round(KidsUi.INK, 26, this));   // 圆形
-        parentFab.setElevation(Ui.dp(this, 8));
-        parentFab.setOnClickListener(v ->
-                startActivity(new Intent(this, MainActivity.class)));
-        if (frame != null) {
-            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(fabSize, fabSize);
-            fp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
-            fp.topMargin = Ui.dp(this, 12);
-            fp.rightMargin = Ui.dp(this, 12);
-            frame.addView(parentFab, fp);
         }
     }
 
@@ -688,67 +675,91 @@ public class KidsHomeActivity extends Activity {
         box.addView(nameEd);
 
         TextView avTitle = new TextView(this);
-        avTitle.setText("挑个头像：");
+        avTitle.setText("① 挑个头像");
         avTitle.setTextSize(14);
         avTitle.setTextColor(Ui.SUB);
         box.addView(avTitle);
 
+        // 3.9.25：头像/年级改为多行网格 + 分区标题 + 滚动容器。
+        // 原来 16 个头像挤一行、6 个年级挤一行，每格太窄"啥也看不到"。
         final int[] chosen = {Math.max(0, indexOfAvatar(avatarId))};
+        final android.widget.TextView[] avatarViews = new android.widget.TextView[EMOJIS.length];
         LinearLayout avatars = new LinearLayout(this);
-        avatars.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < EMOJIS.length; i++) {
-            final int idx = i;
-            TextView e = new TextView(this);
-            e.setText(EMOJIS[i]);
-            e.setTextSize(26);
-            e.setGravity(Gravity.CENTER);
-            e.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-            e.setBackground(Ui.round(i == chosen[0] ? Ui.PRIMARY : Ui.SOFT, 12, this));
-            e.setOnClickListener(v -> {
-                chosen[0] = idx;
-                for (int j = 0; j < avatars.getChildCount(); j++) {
-                    avatars.getChildAt(j).setBackground(
-                            Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, Ui.dp(this, 48), 1f);
-            lp.rightMargin = Ui.dp(this, 2);
-            avatars.addView(e, lp);
+        avatars.setOrientation(LinearLayout.VERTICAL);
+        final int AV_COLS = 4;
+        for (int row = 0; row < (EMOJIS.length + AV_COLS - 1) / AV_COLS; row++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < AV_COLS; col++) {
+                final int idx = row * AV_COLS + col;
+                if (idx >= EMOJIS.length) break;
+                TextView e = new TextView(this);
+                avatarViews[idx] = e;
+                e.setText(EMOJIS[idx]);
+                e.setTextSize(30);
+                e.setGravity(Gravity.CENTER);
+                e.setBackground(Ui.round(idx == chosen[0] ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                e.setOnClickListener(v -> {
+                    chosen[0] = idx;
+                    for (int j = 0; j < avatarViews.length; j++) {
+                        avatarViews[j].setBackground(
+                                Ui.round(j == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                    }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 56), 1f);
+                lp.rightMargin = Ui.dp(this, 6);
+                lp.bottomMargin = Ui.dp(this, 6);
+                line.addView(e, lp);
+            }
+            avatars.addView(line, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         box.addView(avatars);
 
         TextView gTitle = new TextView(this);
-        gTitle.setText("选择年级：");
-        gTitle.setTextSize(14);
-        gTitle.setTextColor(Ui.SUB);
+        gTitle.setText("② 选择年级");
+        gTitle.setTextSize(15);
+        gTitle.setTextColor(Ui.PRIMARY);
+        gTitle.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 6));
         box.addView(gTitle);
+        final Button[] gradeViews = new Button[GRADES.length];
         LinearLayout grades = new LinearLayout(this);
-        grades.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < GRADES.length; i++) {
-            final Button b = Ui.chip(this, GRADES[i], grade.equals(GRADES[i]), null);
-            b.setTag(grade.equals(GRADES[i]) ? "sel" : "");
-            b.setOnClickListener(v -> {
-                // 2.9.69：原来只给自己打 sel 标记、不清其他项，
-                // 导致选了两个年级后读到的还是旧值（档案不生效）。
-                for (int k = 0; k < grades.getChildCount(); k++) {
-                    android.view.View c = grades.getChildAt(k);
-                    boolean me = (c == v);
-                    c.setTag(me ? "sel" : "");
-                    c.setBackground(Ui.round(me ? Ui.PRIMARY : Ui.SOFT, 12, this));
-                    if (c instanceof android.widget.TextView) {
-                        ((android.widget.TextView) c).setTextColor(
-                                me ? android.graphics.Color.WHITE : Ui.INK);
+        grades.setOrientation(LinearLayout.VERTICAL);
+        final int G_COLS = 3;
+        for (int row = 0; row < (GRADES.length + G_COLS - 1) / G_COLS; row++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < G_COLS; col++) {
+                final int idx = row * G_COLS + col;
+                if (idx >= GRADES.length) break;
+                boolean sel = grade.equals(GRADES[idx]);
+                Button b = Ui.chip(this, GRADES[idx], sel, null);
+                gradeViews[idx] = b;
+                b.setTag(sel ? "sel" : "");
+                b.setOnClickListener(v -> {
+                    for (int k = 0; k < gradeViews.length; k++) {
+                        boolean me = (k == idx);
+                        gradeViews[k].setTag(me ? "sel" : "");
+                        gradeViews[k].setBackground(Ui.round(me ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                        gradeViews[k].setTextColor(me ? android.graphics.Color.WHITE : Ui.INK);
                     }
-                }
-            });
-            grades.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f);
+                lp.rightMargin = Ui.dp(this, 6);
+                lp.bottomMargin = Ui.dp(this, 6);
+                line.addView(b, lp);
+            }
+            grades.addView(line, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         box.addView(grades);
 
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(box);
+
         new android.app.AlertDialog.Builder(this)
                 .setTitle("我的档案")
-                .setView(box)
+                .setView(scroll)
                 .setPositiveButton("保存", (d, w) -> {
                     String n = nameEd.getText().toString().trim();
                     if (n.isEmpty()) {
@@ -757,8 +768,9 @@ public class KidsHomeActivity extends Activity {
                     }
                     nickname = n;
                     avatarId = AVATAR_IDS[chosen[0]];
-                    for (int i = 0; i < grades.getChildCount(); i++) {
-                        if ("sel".equals(grades.getChildAt(i).getTag())) {
+                    // 3.9.25：年级改成网格后遍历按钮数组（原来遍历 LinearLayout 子项会拿到"行"容器）。
+                    for (int i = 0; i < gradeViews.length; i++) {
+                        if ("sel".equals(gradeViews[i].getTag())) {
                             grade = GRADES[i];
                             break;
                         }

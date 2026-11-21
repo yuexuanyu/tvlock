@@ -2699,26 +2699,50 @@ public class MainActivity extends Activity {
             refresh();
             return;
         }
-        String[] items = {"30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
-        new AlertDialog.Builder(this)
-                .setTitle("免打扰多久")
-                .setItems(items, (d, w) -> {
-                    int minutes;
-                    switch (w) {
-                        case 0: minutes = 30; break;
-                        case 1: minutes = 60; break;
-                        case 2: minutes = 180; break;
-                        default:
-                            java.util.Calendar c = java.util.Calendar.getInstance();
-                            int left = 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
-                                    + c.get(java.util.Calendar.MINUTE));
-                            minutes = Math.max(1, left);
-                    }
-                    GuardState.pauseFor(this, minutes);
-                    refresh();
-                    Toast.makeText(this, "已开启免打扰 " + minutes + " 分钟", Toast.LENGTH_SHORT).show();
-                })
-                .show();
+        // 3.9.25：真机发现的同类缺陷——AlertDialog.setItems 在答题锁叠加场景下
+        // 只渲染标题、列表项不显示（与 3.9.24 的豁免弹窗同因）。改用自定义
+        // LinearLayout 按钮列表，每项文字/高度/点击自控，稳。
+        String[] labels = {"30 分钟", "1 小时", "3 小时", "今天剩下的时间"};
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.WHITE);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+        TextView ttl = new TextView(this);
+        ttl.setText("免打扰多久");
+        ttl.setTextSize(20);
+        ttl.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        ttl.setTextColor(Ui.INK);
+        ttl.setPadding(0, 0, 0, Ui.dp(this, 12));
+        box.addView(ttl);
+        for (int i = 0; i < labels.length; i++) {
+            final int w = i;
+            Button opt = Ui.primary(this, labels[i], v -> {
+                int minutes;
+                switch (w) {
+                    case 0: minutes = 30; break;
+                    case 1: minutes = 60; break;
+                    case 2: minutes = 180; break;
+                    default:
+                        java.util.Calendar c = java.util.Calendar.getInstance();
+                        int left = 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
+                                + c.get(java.util.Calendar.MINUTE));
+                        minutes = Math.max(1, left);
+                }
+                GuardState.pauseFor(this, minutes);
+                refresh();
+                Toast.makeText(this, "已开启免打扰 " + minutes + " 分钟", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+            lp.bottomMargin = Ui.dp(this, 8);
+            opt.setLayoutParams(lp);
+            box.addView(opt);
+        }
+        dlg.setContentView(box);
+        dlg.show();
     }
 
     /** 设置 / 修改自定义家长口令（4~6 位数字）；留空则清除，恢复时间动态口令。 */
