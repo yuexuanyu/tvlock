@@ -368,6 +368,15 @@ has "$SRV" "def remote_data_allowed" && ok "远程数据双条件判定" || no "
 has "$SRV" "allow_detail" && ok "设备明细按授权裁剪" || no "未付费仍返回设备明细"
 grep -q "FEATURES = " "$SRV" && ok "功能清单在服务端" || no "缺功能清单"
 
+echo "── 4.0.2 题目级记忆 + 排队题修正 + 权限自检引导 ──"
+has "$SRV" "Q_RIGHT_GAP_DAYS = 10" && ok "题目级记忆：答对10天不重复" || no "缺答对10天记忆间隔"
+has "$SRV" "Q_WRONG_GAP_DAYS = 3" && ok "题目级记忆：答错3天后再练" || no "缺答错3天记忆间隔"
+has "$SRV" "def _bump_qmastery" && ok "题目级记忆回写函数" || no "缺 q_mastery 回写"
+has "$SRV" "CREATE TABLE IF NOT EXISTS q_mastery" && ok "q_mastery 表" || no "缺 q_mastery 表"
+has "$SRV" "fix_queue_answer" && ok "排队题答案幂等修正" || no "缺排队题修正"
+grep -q "promptMissingPermissions" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "进家长模式主动提示缺失权限" || no "缺权限自检主动引导"
+grep -q "perm_nudge_vc" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "权限引导每版本一次（防烦扰）" || no "权限引导无节流"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

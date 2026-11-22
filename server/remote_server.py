@@ -429,6 +429,21 @@ CREATE TABLE IF NOT EXISTS kp_mastery (
     due_at     INTEGER DEFAULT 0,      -- 下次该复习的时间（unix 秒）
     PRIMARY KEY (child_id, subject, grade, kp)
 );
+-- 4.0.2：题目级记忆（答对 10 天内不重复、答错 3 天后再练到答对为止）。
+-- 与 kp_mastery（知识点级）并存：kp 管难度曲线，q 管「这道题最近做没做过」。
+CREATE TABLE IF NOT EXISTS q_mastery (
+    child_id   INTEGER NOT NULL,
+    qid        TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    grade      TEXT NOT NULL,
+    right_cnt  INTEGER NOT NULL DEFAULT 0,
+    wrong_cnt  INTEGER NOT NULL DEFAULT 0,
+    last_right INTEGER DEFAULT 0,
+    last_wrong INTEGER DEFAULT 0,
+    due_at     INTEGER DEFAULT 0,      -- 下次可做时间（unix 秒）
+    PRIMARY KEY (child_id, qid)
+);
+CREATE INDEX IF NOT EXISTS idx_qm_due ON q_mastery(child_id, subject, grade, due_at);
 CREATE TABLE IF NOT EXISTS leaderboard_stats (
     child_id     INTEGER NOT NULL,
     grade        TEXT NOT NULL,
@@ -568,6 +583,9 @@ DAILY_RECENT = 7          # 70% 最近学的
 DAILY_REVIEW = 3          # 30% 以前学的
 # 记忆盒间隔（天）：答对升一盒，答错回 0 盒
 BOX_GAP_DAYS = [1, 2, 4, 7, 15, 30]
+# 4.0.2：题目级记忆间隔（天）。答对 10 天内不重复；答错 3 天后再练，直到答对。
+Q_RIGHT_GAP_DAYS = 10
+Q_WRONG_GAP_DAYS = 3
 
 
 def _local_day(ts=None):
@@ -614,6 +632,51 @@ def _bump_mastery(child_id, subject, grade, kp, ok, locked=False):
         return
     with STORE.lock, STORE.conn() as c:
         _bump_mastery_row(c, child_id, subject, grade, kp, ok, now)
+
+
+def _bump_qmastery_row(c, child_id, qid, subject, grade, ok, now):
+    """4.0.2：题目级记忆。答对→10 天内不再出现；答错→3 天后再练。
+
+    与 kp_mastery 并存：kp 管难度，q 管「这道题孩子最近做没做过/对没对」。
+    答错不清除历史 right_cnt——反复答错仍保持 due_at=now+3 天，直到答对。
+    """
+    if not qid:
+        return
+    due = now + (Q_RIGHT_GAP_DAYS if ok else Q_WRONG_GAP_DAYS) * 86400
+    row = c.execute("SELECT 1 FROM q_mastery WHERE child_id=? AND qid=?",
+                    (child_id, qid)).fetchone()
+    if row is None:
+        c.execute("INSERT INTO q_mastery"
+                  "(child_id,qid,subject,grade,right_cnt,wrong_cnt,last_right,last_wrong,due_at) "
+                  "VALUES(?,?,?,?,?,?,?,?,?)",
+                  (child_id, qid, subject, grade,
+                   1 if ok else 0, 0 if ok else 1,
+                   now if ok else 0, 0 if ok else now, due))
+    elif ok:
+        c.execute("UPDATE q_mastery SET right_cnt=right_cnt+1, last_right=?, due_at=?, "
+                  "subject=?, grade=? WHERE child_id=? AND qid=?",
+                  (now, due, subject, grade, child_id, qid))
+    else:
+        c.execute("UPDATE q_mastery SET wrong_cnt=wrong_cnt+1, last_wrong=?, due_at=?, "
+                  "subject=?, grade=? WHERE child_id=? AND qid=?",
+                  (now, due, subject, grade, child_id, qid))
+
+
+def _bump_qmastery(child_id, qid, subject, grade, ok, locked=False):
+    """4.0.2：题目级记忆回写。locked=True 表示调用方已持 STORE.lock。"""
+    if not qid:
+        return
+    now = int(time.time())
+    if locked:
+        c = STORE._conn()
+        try:
+            _bump_qmastery_row(c, child_id, qid, subject, grade, ok, now)
+            c.commit()
+        finally:
+            c.close()
+        return
+    with STORE.lock, STORE.conn() as c:
+        _bump_qmastery_row(c, child_id, qid, subject, grade, ok, now)
 
 
 # ── 3.9.2：加练池参数 ────────────────────────────────────
@@ -1522,6 +1585,35 @@ class Store:
                 c.execute("ALTER TABLE challenge_sessions ADD COLUMN answer_texts TEXT")
             if "qtypes" not in sess_cols:
                 c.execute("ALTER TABLE challenge_sessions ADD COLUMN qtypes TEXT")
+
+            # 4.0.1：修复「排队做操，前面X人共Y人排第几」历史错题。
+            # 老数据把 answer 误填成「总数-前面」（应该是「前面+1」）。
+            # 只改 answer 下标、不动选项，选项里本来就含正确答案；用 meta 标记幂等。
+            if not c.execute("SELECT 1 FROM meta WHERE key='fix_queue_answer'").fetchone():
+                qpat = re.compile(r"前面有\s*(\d+)\s*个人.*一共\s*(\d+)\s*个人.*排第几")
+                nfix = 0
+                for q in c.execute(
+                        "SELECT qid, stem, options, answer FROM questions "
+                        "WHERE stem LIKE '%排第几%'").fetchall():
+                    m = qpat.search(q["stem"] or "")
+                    if not m:
+                        continue
+                    correct = str(int(m.group(1)) + 1)  # 排第几 = 前面人数+1，与总数无关
+                    try:
+                        opts = json.loads(q["options"] or "[]")
+                    except Exception:
+                        continue
+                    opts = [str(o) for o in opts]
+                    if correct not in opts:
+                        continue
+                    new_ans = opts.index(correct)
+                    if new_ans != (q["answer"] or 0):
+                        c.execute("UPDATE questions SET answer=? WHERE qid=?",
+                                  (new_ans, q["qid"]))
+                        nfix += 1
+                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fix_queue_answer',?)",
+                          (str(nfix),))
+                print("[fix] 排队题答案修正 %d 道" % nfix, flush=True)
 
     # ---------- 账号 ----------
     def account_count(self):
@@ -3913,9 +4005,30 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             sc = kp_due_score(r, now_ts)
             if sc > 0:
                 wrong_kps[r["kp"]] = sc
-        # 老师布置的关卡仍走指定题目（practice_id 分支在上面已覆盖 rows）
-        if practice_id:
-            pass
+        # 4.0.2：题目级记忆——过滤掉还没到期的题。
+        # 答对后 10 天内、答错后 3 天内不再出现；到期（含从未做过）的题才进池。
+        # 只有普通闯关套用；老师布置的关卡按指定题目全做，不受记忆锁限制。
+        # 池子太小时（剩不到 4 题）兜底：按 due_at 升序（最接近到期的先出）补足，
+        # 避免孩子无题可做。
+        if not practice_id:
+            con = STORE._conn()
+            try:
+                qm = con.execute(
+                    "SELECT qid, due_at FROM q_mastery "
+                    "WHERE child_id=? AND subject=? AND grade=?",
+                    (child["id"], subject, grade)).fetchall()
+            finally:
+                con.close()
+            due_map = {r["qid"]: (r["due_at"] or 0) for r in qm}
+            fresh = [q for q in rows if due_map.get(q["qid"], 0) <= now_ts]
+            if len(fresh) >= DAILY_TOTAL:
+                rows = fresh
+            else:
+                # 到期题不够一天的量：用最接近到期的「锁定期」题补足，
+                # 保证孩子每天有满额题做，同时优先消化最快解锁的那些。
+                locked = sorted([q for q in rows if due_map.get(q["qid"], 0) > now_ts],
+                                key=lambda q: due_map.get(q["qid"], 0))
+                rows = fresh + locked[:max(0, DAILY_TOTAL - len(fresh))]
         import random
         # 老师布置的关卡：按布置顺序全做，不套记忆曲线
         if practice_id:
@@ -4243,6 +4356,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                            sess["grade"], _local_day(), qid))
         if kp:
             _bump_mastery(sess["child_id"], sess["subject"], sess["grade"], kp, bool(ok))
+        # 4.0.2：题目级记忆——即时判分也回写（答对10天隐藏/答错3天后再练）
+        try:
+            _bump_qmastery(sess["child_id"], qid, sess["subject"], sess["grade"], bool(ok))
+        except Exception as e:
+            print("[qmastery] answer bump failed: %s" % str(e)[:120], flush=True)
         # 3.9.2：加练池 —— 答错累计触发、答对扣减。
         # 注意这里在事务外单独开连接（answer 端点不在 STORE.lock 里），
         # 自己负责关闭，不复用外层 c，避免和正在进行的提交抢锁。
@@ -4521,10 +4639,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             print("[mastery] bump failed: %s" % str(e)[:120], flush=True)
         try:
             for qid_s, is_ok in locals().get('_debt_after_submit') or []:
-                # 加练池已在交卷事务内一次性结算，这里不再重复扣减
-                pass
+                # 4.0.2：题目级记忆按最终对错回写（答对10天隐藏/答错3天后再练）。
+                # 与 answer 端点的即时回写用同一口径，重复写同一 qid 只会把 due_at
+                # 推到同一天并累加计数，不会冲突。
+                _bump_qmastery(sess["child_id"], qid_s, sess["subject"], sess["grade"], is_ok)
         except Exception as e:
-            print("[practice] submit bump failed: %s" % str(e)[:120], flush=True)
+            print("[qmastery] submit bump failed: %s" % str(e)[:120], flush=True)
         # 3.9.2：把剩余加练数带回去，孩子端可显示「还有 N 道加练」
         owed_now = 0
         try:

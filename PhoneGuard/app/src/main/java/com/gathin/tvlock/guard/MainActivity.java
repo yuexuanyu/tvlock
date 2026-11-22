@@ -296,6 +296,13 @@ public class MainActivity extends Activity {
         if (GuardState.enabled(this)) {
             try { startServiceCompat(); } catch (Throwable ignored) { }
         }
+        // 4.0.2：首次进入家长模式，主动列出缺失权限引导去开（每个版本一次）。
+        // 延迟几秒，等豁免时长弹窗先处理完，避免两个弹窗抢焦点。
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            if (!isFinishing() && entered) {
+                promptMissingPermissions();
+            }
+        }, 3500L);
     }
 
     /**
@@ -2481,6 +2488,122 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
     }
+
+    /**
+     * 4.0.2：进家长模式时主动自检，把所有「缺失且影响功能」的权限一次列清。
+     *
+     * <p>家长原话：「每次新装后把所有权限都开一次，每次都缺好几个权限；功能不能
+     * 正常使用时，在已经进程序就要提醒缺什么权限、引导去配置」。原来的做法把
+     * 自检埋在「设备」栏里，家长根本找不到；悬浮窗丢了又只有一条单独提示。
+     * 这里进入家长模式后把全部可跳转的缺失权限一次列出，每项一键直达设置页。
+     *
+     * <p>防弹窗循环：static 节流，同一进程首启只弹一次；用户去配置再回来，
+     * 若仍有缺失且距上次超过 30 秒才再提示（给系统设置生效留时间）。
+     */
+    private void promptMissingPermissions() {
+        // 依赖 SelfCheck 的判定（单一真源），只取「红 + 有跳转入口」的权限项
+        final java.util.List<SelfCheck.Item> missing = new java.util.ArrayList<>();
+        try {
+            for (SelfCheck.Item it : SelfCheck.run(this)) {
+                if (!it.ok && it.action != null && !it.action.isEmpty()) {
+                    missing.add(it);
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (missing.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (permNudgeShown && now - permNudgeAt < 30_000L) {
+            return;
+        }
+        // 每个版本只主动弹一次（新装/升级后第一次进家长模式），避免天天烦家长。
+        // 功能真出问题时仍有 warnIfOverlayLost 与「设备」栏自检兜底。
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("guard", MODE_PRIVATE);
+            int vc = BuildConfig.VERSION_CODE;
+            if (sp.getInt("perm_nudge_vc", 0) == vc) {
+                return;
+            }
+            sp.edit().putInt("perm_nudge_vc", vc).apply();
+        } catch (Throwable ignored) {
+        }
+        permNudgeShown = true;
+        permNudgeAt = now;
+        // 若其中包含悬浮窗，顺带标记 warnIfOverlayLost，避免 onResume 再弹一次重复的
+        for (SelfCheck.Item it : missing) {
+            if (SelfCheck.A_OVERLAY.equals(it.action)) {
+                overlayWarned = true;
+                overlayWarnAt = now;
+            }
+        }
+
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.WHITE);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText("先开好这些权限，功能才正常");
+        title.setTextSize(19);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(Ui.INK);
+        title.setPadding(0, 0, 0, Ui.dp(this, 4));
+        box.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("检测到 " + missing.size() + " 项权限没开，功能会不正常。点每一项去开启，开完回来会自动更新。");
+        sub.setTextSize(13);
+        sub.setTextColor(P_SUB);
+        sub.setPadding(0, 0, 0, Ui.dp(this, 12));
+        box.addView(sub);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        for (final SelfCheck.Item it : missing) {
+            Button row = Ui.primary(this, "去开启｜" + it.name, v -> {
+                try {
+                    SelfCheck.open(MainActivity.this, it.action);
+                } catch (Throwable ignored) {
+                    Toast.makeText(MainActivity.this, "打不开设置页，请手动到系统设置里开启",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Ui.dp(this, 8);
+            row.setLayoutParams(lp);
+            list.addView(row);
+            TextView detail = new TextView(this);
+            detail.setText(it.detail);
+            detail.setTextSize(12);
+            detail.setTextColor(Ui.BAD_TXT);
+            detail.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 10));
+            list.addView(detail);
+        }
+        sv.addView(list, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button done = Ui.ghost(this, "我知道了，稍后再开", v -> dlg.dismiss());
+        box.addView(done, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlg.setContentView(box);
+        try {
+            dlg.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 4.0.2：权限引导节流（static，防 Activity 重建/弹窗返回导致重复弹）。 */
+    private static boolean permNudgeShown = false;
+    private static long permNudgeAt = 0L;
 
     /** 直接查 SYSTEM_ALERT_WINDOW 的 appops 是否 allow（MIUI 上比 canDrawOverlays 更准）。 */
     /**
