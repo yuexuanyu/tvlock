@@ -1,6 +1,20 @@
 ---
 name: tvlock-teacher-quiz
+display_name: 答题锁老师出题助手
+display_name_en: TVLock Teacher Quiz Maker
 description: 答题锁（TVLock）老师专用出题助手。当老师需要给孩子出练习题、生成闯关关卡、按知识点/年级/科目批量出题，或要按教材真实单元出题时使用。支持两种出题模式：①直接按知识点出题 ②先下载国家中小学智慧教育平台真实教材，再按教材单元出题（更贴合孩子课本）。触发词：出题、练习题、闯关、知识点出题、给孩子出题、答题锁出题、布置练习、按教材出题、按单元出题、下载教材、电子教材、人教版、外研版、北师大版、统编版。
+description_zh: 小学老师专用出题助手：说一句话，按知识点或按国家智慧教育平台教材单元生成练习题、自校验答案，并给出一条导入命令直接变成孩子端的闯关关卡。
+description_en: A quiz-maker for primary-school teachers. Describe a topic or textbook unit in one sentence; it generates checked questions and a one-line import command that turns them into challenges in the TVLock app.
+examples_zh:
+- "出5道三年级数学两位数乘法题"
+- "按统编版语文五年级上册第四单元出5道题"
+- "帮我给孩子布置一组英语颜色单词的练习题"
+examples_en:
+- "Generate 5 two-digit multiplication questions for grade 3"
+- "Create 5 questions from Unit 4 of the grade-5 Chinese textbook"
+- "Make a practice set of English colour words for my child"
+version: 1.0.0
+author: "答题锁 / 知守"
 ---
 
 # 答题锁 · 老师出题助手

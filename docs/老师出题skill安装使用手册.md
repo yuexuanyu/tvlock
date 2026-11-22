@@ -3,7 +3,7 @@
 > 适用对象：给孩子用「答题锁 / 知守」的老师（或家长）。
 > 这个 Skill 装在 **WorkBuddy** 里，作用是：你说一句话，它按教材或知识点生成练习题、自校验答案、给出一条导入命令；执行那条命令，题目就变成孩子端「老师布置的关卡」。
 > 服务端地址：`https://erazer-msfv41qq.tail77240e.ts.net`
-> 更新时间：2026-11-22
+> 更新时间：2026-11-22（新增「九、发布到 WorkBuddy 官方技能市场」——给想把它分享给所有老师的作者）
 
 ---
 
@@ -201,9 +201,39 @@ https://erazer-msfv41qq.tail77240e.ts.net/teacher/quiz?token=<你的admin token>
 
 ---
 
+## 九、发布到 WorkBuddy 官方技能市场（作者操作，普通老师可跳过）
+
+想把「答题锁老师出题助手」分享给**全国所有 WorkBuddy 用户**、让老师在客户端「技能市场」里直接搜到安装，走腾讯官方的 **WorkBuddy 开放平台**（`https://open.workbuddy.cn/`，腾讯云备案，纯国内，可实名认证个人发布）：
+
+### 9.1 准备工作（作者本人做，agent 无法代登录/代人脸）
+1. 打开 `https://open.workbuddy.cn/`，用 WorkBuddy/QQ/微信账号登录。
+2. 首次发布需**实名认证**：个人认证只要中国大陆二代身份证 + 本人实名手机 + 邮箱 + 手机人脸，无需营业执照。一个身份证全平台只能认证一个个人主体。若走企业认证才需要营业执照。
+3. 认证通过后到「设置 → 开发者信息」填一个开发者昵称，才能发布资产。
+
+### 9.2 上传技能包
+1. 左侧菜单进「发布管理」→「技能」→「添加技能 / 创建技能」。
+2. 上传技能包 zip：**`skills/tvlock-teacher-quiz.zip`**（本仓库已备好，解压第一层是 `tvlock-teacher-quiz/SKILL.md`，frontmatter 已按开放平台要求补齐 display_name/display_name_en/description_zh/description_en/version/author/examples 等字段）。
+   - 需要重新打包：`cd 仓库根目录 && python3 -c "import zipfile; z=zipfile.ZipFile('skills/tvlock-teacher-quiz.zip','w',zipfile.ZIP_DEFLATED); z.write('skills/tvlock-teacher-quiz/SKILL.md','tvlock-teacher-quiz/SKILL.md'); z.close()"`
+3. 平台自动解析 zip 生成技能 ID。若解析失败：对照官方文档 https://open.workbuddy.cn/docs/skill 的「技能基础结构」检查 SKILL.md；仍不行发邮件 `openworkbuddy@tencent.com` 或扫开放平台首页社群二维码。
+4. 填市场展示信息：展示名「答题锁老师出题助手」、分类（教育/效率）、头像、服务类目（1–5 个）、中英文简介（frontmatter 里已写好，可直接用）。
+5. 提交审核。审核通过后，全国用户在 WorkBuddy 客户端「专家·技能·连接器 → 技能 → 技能市场」搜「答题锁」或「老师出题」即可安装。
+
+### 9.3 注意
+- **不要走 ClawHub / clawhub.ai**（那是 OpenClaw 的国际站，国内网络常打不开、且不是 WorkBuddy 官方市场）；也不要指望 CodeBuddy 官方市场（那是腾讯审核制仓库，个人 skill 不直接收）。国内可搜索安装的唯一正确渠道 = WorkBuddy 开放平台。
+- 国区镜像 `cn.clawhub-mirror.com` 是只读的，不能发布。
+- 发布是**作者实名认证后的网页操作**，本手册和 zip 只帮你把材料准备齐；真正上传要点人脸、填身份证，只能作者本人完成。
+
+### 9.4 官方链接
+- 开放平台：<https://open.workbuddy.cn/>
+- Skill 规范：<https://open.workbuddy.cn/docs/skill>
+- 入驻/实名认证指南：<https://open.workbuddy.cn/docs/onboarding>
+
+---
+
 ## 附：一句话速查
 
 - 装：`~/.workbuddy/skills/tvlock-teacher-quiz/SKILL.md`，重启 WorkBuddy。
 - 用：「出5道三年级数学乘法题」/「按统编版语文五上第四单元出5道题」。
 - 导入：复制它给的 curl，填 admin token，终端执行。
 - 看题：孩子端首页「老师布置的关卡」；或用网页 `/teacher/quiz?token=...`。
+- 发布到全国市场（作者）：`open.workbuddy.cn` 实名认证 → 上传 `skills/tvlock-teacher-quiz.zip` → 审核通过后老师在技能市场搜「答题锁」安装。详见第九节。
