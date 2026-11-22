@@ -376,6 +376,7 @@ has "$SRV" "CREATE TABLE IF NOT EXISTS q_mastery" && ok "q_mastery 表" || no "�
 has "$SRV" "fix_queue_answer" && ok "排队题答案幂等修正" || no "缺排队题修正"
 grep -q "promptMissingPermissions" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "进家长模式主动提示缺失权限" || no "缺权限自检主动引导"
 grep -q "perm_nudge_vc" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "权限引导每版本一次（防烦扰）" || no "权限引导无节流"
+has "$SRV" "fix_queue_expl" && ok "排队题解析幂等修正（答案对了解析也要对）" || no "排队题解析仍错"
 
 echo
 echo "通过 $pass / 失败 $fail"

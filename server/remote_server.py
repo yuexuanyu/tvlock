@@ -1615,6 +1615,31 @@ class Store:
                           (str(nfix),))
                 print("[fix] 排队题答案修正 %d 道" % nfix, flush=True)
 
+            # 4.0.3：上一轮只改了 answer 下标、没改解析，104 道排队题的解析仍写着
+            # 「前面 8 人，第 8+1=2 个」这类算式错误（算成了「总数-前面」）。
+            # 答案对了但解析自相矛盾，孩子看讲解会困惑。用新 meta 标记幂等重写解析。
+            if not c.execute("SELECT 1 FROM meta WHERE key='fix_queue_expl'").fetchone():
+                # qpat 可能未定义（老库已带 fix_queue_answer 标记时上面那段不会执行），这里独立定义
+                qpat = re.compile(r"前面有\s*(\d+)\s*个人.*一共\s*(\d+)\s*个人.*排第几")
+                nexp = 0
+                for q in c.execute(
+                        "SELECT qid, stem, explanation FROM questions "
+                        "WHERE stem LIKE '%排第几%'").fetchall():
+                    m = qpat.search(q["stem"] or "")
+                    if not m:
+                        continue
+                    front = int(m.group(1))
+                    right = front + 1
+                    correct_expl = ("前面有 %d 人，小明就排在第 %d + 1 = %d 位"
+                                    "（与这一队一共多少人无关）。" % (front, front, right))
+                    if correct_expl != (q["explanation"] or ""):
+                        c.execute("UPDATE questions SET explanation=? WHERE qid=?",
+                                  (correct_expl, q["qid"]))
+                        nexp += 1
+                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fix_queue_expl',?)",
+                          (str(nexp),))
+                print("[fix] 排队题解析修正 %d 道" % nexp, flush=True)
+
     # ---------- 账号 ----------
     def account_count(self):
         with self.lock, self.conn() as c:
