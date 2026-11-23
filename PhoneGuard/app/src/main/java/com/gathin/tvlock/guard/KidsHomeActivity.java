@@ -100,7 +100,8 @@ public class KidsHomeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         frame.addView(sv, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(frame);
+        // 3.9.33 平板/横屏：内容限宽居中，手机竖屏不受影响
+        setContentView(KidsUi.isWide(this) ? KidsUi.adaptiveFrame(this, frame) : frame);
 
         loadProfile();
         buildUi();
@@ -628,7 +629,7 @@ public class KidsHomeActivity extends Activity {
         android.widget.EditText codeEd = new android.widget.EditText(this);
         codeEd.setHint("8 位班级码");
         codeEd.setSingleLine(true);
-        new android.app.AlertDialog.Builder(this)
+        { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                 .setTitle("绑定老师")
                 .setMessage("输入老师给你的班级码，老师就能看到你的答题情况、给你布置练习。")
                 .setView(codeEd)
@@ -659,7 +660,8 @@ public class KidsHomeActivity extends Activity {
                     }, "bind-teacher").start();
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+ThemeKit.apply(_tk, this); _tk.show(); }
     }
 
     private void showProfileDialog() {
@@ -757,7 +759,7 @@ public class KidsHomeActivity extends Activity {
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(box);
 
-        new android.app.AlertDialog.Builder(this)
+        { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                 .setTitle("我的档案")
                 .setView(scroll)
                 .setPositiveButton("保存", (d, w) -> {
@@ -785,7 +787,8 @@ public class KidsHomeActivity extends Activity {
                     syncProfileToServer();
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+ThemeKit.apply(_tk, this); _tk.show(); }
     }
 
     /**

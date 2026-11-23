@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2.9.69：手机默认锁竖屏（内容按竖排设计、儿童单手握持）。 -->
+<!-- 3.9.33：手机也允许横屏（用户要求手机/平板横竖屏都要适配）。
+     横屏时内容由 KidsUi.adaptiveFrame 限宽 640dp 居中，不会拉散。 -->
 <resources>
-    <bool name="allow_landscape">false</bool>
+    <bool name="allow_landscape">true</bool>
 </resources>

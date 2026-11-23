@@ -444,6 +444,21 @@ CREATE TABLE IF NOT EXISTS q_mastery (
     PRIMARY KEY (child_id, qid)
 );
 CREATE INDEX IF NOT EXISTS idx_qm_due ON q_mastery(child_id, subject, grade, due_at);
+-- 4.0.5：知识点三分状态（薄弱/不稳/掌握）——只做标记，不改任何判分口径。
+-- 口径：答错一次标不稳；同知识点再错（含确认题）标薄弱；连对 2 次恢复掌握。
+-- 与 kp_mastery（难度曲线）完全分离，学情看板（阶段D）读这张表。
+CREATE TABLE IF NOT EXISTS kp_status (
+    child_id     INTEGER NOT NULL,
+    subject      TEXT NOT NULL,
+    grade        TEXT NOT NULL,
+    kp           TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'unmeasured',  -- unmeasured/unsteady/weak/mastered
+    wrong_streak INTEGER NOT NULL DEFAULT 0,
+    right_streak INTEGER NOT NULL DEFAULT 0,
+    updated      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (child_id, subject, grade, kp)
+);
+CREATE INDEX IF NOT EXISTS idx_kps_status ON kp_status(child_id, subject, status);
 CREATE TABLE IF NOT EXISTS leaderboard_stats (
     child_id     INTEGER NOT NULL,
     grade        TEXT NOT NULL,
@@ -677,6 +692,60 @@ def _bump_qmastery(child_id, qid, subject, grade, ok, locked=False):
         return
     with STORE.lock, STORE.conn() as c:
         _bump_qmastery_row(c, child_id, qid, subject, grade, ok, now)
+
+
+# ── 4.0.5：知识点三分状态（只标记，不改判分）────────────
+# 口径：答错一次→不稳；同知识点再错（含确认题）→薄弱；连对 MASTER_STREAK 次→掌握。
+KP_MASTER_STREAK = 2          # 连对几次恢复「已掌握」，集中在此便于调整
+KP_STATUS_WEAK = "weak"
+KP_STATUS_UNSTEADY = "unsteady"
+KP_STATUS_MASTERED = "mastered"
+KP_STATUS_UNMEASURED = "unmeasured"
+
+
+def _bump_kp_status_row(c, child_id, subject, grade, kp, ok, now):
+    """只改标记层：三分状态与连对/连错计数，不触碰 kp_mastery 难度曲线。"""
+    if not kp:
+        return
+    row = c.execute("SELECT status, wrong_streak, right_streak FROM kp_status "
+                    "WHERE child_id=? AND subject=? AND grade=? AND kp=?",
+                    (child_id, subject, grade, kp)).fetchone()
+    if row is None:
+        st = KP_STATUS_MASTERED if ok else KP_STATUS_UNSTEADY
+        c.execute("INSERT INTO kp_status"
+                  "(child_id,subject,grade,kp,status,wrong_streak,right_streak,updated) "
+                  "VALUES(?,?,?,?,?,?,?,?)",
+                  (child_id, subject, grade, kp, st,
+                   0 if ok else 1, 1 if ok else 0, now))
+        return
+    w = row["wrong_streak"] or 0
+    r = row["right_streak"] or 0
+    st = row["status"] or KP_STATUS_UNMEASURED
+    if ok:
+        r += 1
+        w = 0
+        if r >= KP_MASTER_STREAK:
+            st = KP_STATUS_MASTERED
+        # 只错一次就答对：保持原状态（不稳仍不稳，直到连对达标）
+    else:
+        w += 1
+        r = 0
+        # 再错一次（含确认题）→薄弱；第一次错→不稳
+        st = KP_STATUS_WEAK if w >= 2 else KP_STATUS_UNSTEADY
+    c.execute("UPDATE kp_status SET status=?, wrong_streak=?, right_streak=?, updated=? "
+              "WHERE child_id=? AND subject=? AND grade=? AND kp=?",
+              (st, w, r, now, child_id, subject, grade, kp))
+
+
+def _bump_kp_status(child_id, subject, grade, kp, ok):
+    """4.0.5：判分后多写一个标记；异常吞掉，绝不影响判分主链。"""
+    if not kp:
+        return
+    try:
+        with STORE.lock, STORE.conn() as c:
+            _bump_kp_status_row(c, child_id, subject, grade, kp, ok, int(time.time()))
+    except Exception as e:
+        print("[kp_status] bump failed: %s" % str(e)[:120], flush=True)
 
 
 # ── 3.9.2：加练池参数 ────────────────────────────────────
@@ -1674,6 +1743,29 @@ class Store:
                           (str(nexp),))
                 print("[fix] 排队题解析修正 %d 道" % nexp, flush=True)
 
+            # 4.0.7：一次性回填——从历史错题明细初始化 kp_status，避免学情看板刚上线全空。
+            # 口径保守：有答错记录标「不稳」，不臆造「薄弱」（那需要确认题的二次错误证据）。
+            # 用 meta 标记幂等，只跑一次；此后全靠判分链路增量维护。
+            if not c.execute("SELECT 1 FROM meta WHERE key='kp_status_backfill'").fetchone():
+                nback = 0
+                try:
+                    rows = c.execute(
+                        "SELECT DISTINCT child_id, subject, grade, kp "
+                        "FROM challenge_answer_details "
+                        "WHERE is_correct=0 AND kp IS NOT NULL AND kp<>''").fetchall()
+                    for r in rows:
+                        c.execute("INSERT OR IGNORE INTO kp_status"
+                                  "(child_id,subject,grade,kp,status,wrong_streak,right_streak,updated) "
+                                  "VALUES(?,?,?,?,?,1,0,?)",
+                                  (r["child_id"], r["subject"], r["grade"], r["kp"],
+                                   "unsteady", int(time.time())))
+                        nback += 1
+                except Exception as e:
+                    print("[kp_status] backfill skipped: %s" % str(e)[:100], flush=True)
+                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('kp_status_backfill',?)",
+                          (str(nback),))
+                print("[fix] 三分学情历史回填 %d 条" % nback, flush=True)
+
     # ---------- 账号 ----------
     def account_count(self):
         with self.lock, self.conn() as c:
@@ -2474,6 +2566,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_practices_mine()
         if p == "/api/v1/mistakes":
             return self.api_mistakes()
+        # 4.0.7：三分学情（薄弱/不稳/掌握），家长端白话掌握清单读这里
+        if p == "/api/v1/learning-status":
+            return self.api_learning_status()
         if p == "/api/v1/teacher/students":
             return self.api_teacher_students()
         # 2.9.68：AI 直连配置（key 脱敏返回）
@@ -2488,6 +2583,15 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.68：老师出题可视化页面（手机浏览器可用）
         if p == "/teacher/quiz":
             return self.page_teacher_quiz(u.query)
+        # 4.0.8：闯关网页版（电脑/平板浏览器也能闯关，不用装 APK）
+        if p == "/quiz":
+            return self.page_challenge_web()
+        # 4.0.8：家长端学情网页版（掌握三分/错题本/排行榜）
+        if p == "/report":
+            return self.page_parent_report()
+        # 4.0.8：未上架 APK 安装教程页（商店还在审核，先让家长自己装）
+        if p == "/install":
+            return self.page_install_guide()
 
         # 2.1.14：扫码入口。家长扫 → 直接进管理端；未绑定 → 设账号即绑定。
         if p.startswith("/q/"):
@@ -3017,6 +3121,9 @@ class Handler(BaseHTTPRequestHandler):
         # 4.0.4：答错后按同知识点换一道新题重练（点「知道了」触发）
         if p == "/api/v1/challenge/next_same_kp":
             return self.api_challenge_next_same_kp()
+        # 4.0.6：手机端「我不会/没学过」自助信号（记错题本+不稳标记，不算作答、不卡死）
+        if p == "/api/v1/challenge/skip":
+            return self.api_challenge_skip()
         if p == "/api/v1/child/profile":
             return self.api_child_profile()
         if p == "/api/v1/challenge/config":
@@ -3224,7 +3331,7 @@ class Handler(BaseHTTPRequestHandler):
         返回 {count, items:[{qid,stem,kp,subject,grade,chosen,correct,child_id,at}]}
         孩子端/家长端都能调，数据范围锁死在本账号的 child_profiles。
         """
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         q = parse_qs(urlparse(self.path).query)
@@ -3267,6 +3374,61 @@ class Handler(BaseHTTPRequestHandler):
                   "chosen": r["chosen_text"] or "", "correct": r["correct_text"] or "",
                   "child_id": r["child_id"], "at": r["answered_at"]} for r in rows]
         return self._json(200, {"ok": True, "count": len(items), "items": items})
+
+    def api_learning_status(self):
+        """4.0.7：知识点三分学情（X-Account-Token）。
+
+        query: child_id? subject?  返回按科目分组的薄弱/不稳/掌握清单（白话标签）。
+        数据来自 kp_status（阶段B的标记层），与判分口径完全分离。
+        """
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        con = STORE._conn()
+        try:
+            cids = [r["id"] for r in con.execute(
+                "SELECT id FROM child_profiles WHERE account_id=?",
+                (me["account_id"],)).fetchall()]
+            want_cid = (q.get("child_id") or [""])[0].strip()
+            if want_cid:
+                try:
+                    want_cid = int(want_cid)
+                except ValueError:
+                    return self._json(400, {"error": "child_id 必须是整数"})
+                cids = [c for c in cids if c == want_cid]
+            if not cids:
+                return self._json(200, {"ok": True, "groups": [], "total": {}})
+            ph = ",".join("?" for _ in cids)
+            args = list(cids)
+            where = ["child_id IN (" + ph + ")"]
+            subj = (q.get("subject") or [""])[0].strip()
+            if subj:
+                where.append("subject=?")
+                args.append(subj)
+            rows = con.execute(
+                "SELECT subject, status, kp FROM kp_status WHERE " + " AND ".join(where) +
+                " ORDER BY subject, status, kp", args).fetchall()
+        finally:
+            con.close()
+        label = {"weak": "薄弱", "unsteady": "还不稳", "mastered": "已掌握",
+                 "unmeasured": "还没测"}
+        groups = {}
+        total = {"weak": 0, "unsteady": 0, "mastered": 0, "unmeasured": 0}
+        for r in rows:
+            g = groups.setdefault(r["subject"], {"weak": [], "unsteady": [],
+                                                  "mastered": [], "unmeasured": []})
+            st = r["status"] if r["status"] in total else "unmeasured"
+            g[st].append(r["kp"])
+            total[st] += 1
+        out = []
+        for sub in sorted(groups):
+            g = groups[sub]
+            out.append({"subject": sub,
+                        "weak": g["weak"], "unsteady": g["unsteady"],
+                        "mastered": g["mastered"], "unmeasured": g["unmeasured"]})
+        return self._json(200, {"ok": True, "groups": out, "labels": label,
+                                "total": total})
 
     def page_teacher_quiz(self, query):
         """老师出题可视化页面（手机浏览器 friendly，纯原生 JS，无框架）。"""
@@ -3668,6 +3830,74 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                              % (tok, SESSION_DAYS * 86400))
 
     # ── 2.1.14 扫码：一个二维码，两种人扫 ──────────────────────────
+    def page_challenge_web(self):
+        """闯关网页版（4.0.8）：孩子用电脑/平板浏览器也能闯关，不用装 APK。
+
+        <p>鉴权走登录 Cookie（`_api_account2` 已让闯关接口兼容），所以浏览器
+        登录后直接就能用；页面本身只是把 App 的答题流程搬到网页上，
+        **判分仍然只在服务端**，网页拿不到答案。
+        """
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        con = STORE._conn()
+        try:
+            kids = con.execute(
+                "SELECT id,nickname,avatar_id,grade FROM child_profiles "
+                "WHERE account_id=? ORDER BY id", (me["account_id"],)).fetchall()
+        finally:
+            con.close()
+        kids_js = json.dumps([{"id": r["id"], "nickname": r["nickname"],
+                               "avatar": r["avatar_id"], "grade": r["grade"]}
+                              for r in kids], ensure_ascii=False)
+        html = WEB_CHALLENGE.replace("__KIDS__", kids_js)
+        return self._html(200, html)
+
+    def page_parent_report(self):
+        """家长端学情网页版（4.0.8）：浏览器里直接看孩子掌握情况/错题/榜单。
+
+        <p>数据全走已有 API（learning-status / mistakes / leaderboard），
+        页面只是渲染，没有第二套判分或统计口径。
+        """
+        me = self._me()
+        if me is None:
+            return self._redirect("/")
+        con = STORE._conn()
+        try:
+            kid = con.execute(
+                "SELECT nickname,grade FROM child_profiles WHERE account_id=? "
+                "ORDER BY id LIMIT 1", (me["account_id"],)).fetchone()
+        finally:
+            con.close()
+        grade = kid["grade"] if kid else "三年级"
+        nick = esc(kid["nickname"]) if kid else "孩子"
+        html = (PAGE_PARENT_REPORT
+                .replace("__GRADE__", json.dumps(grade, ensure_ascii=False))
+                .replace("__NICK__", nick))
+        return self._html(200, html)
+
+    def page_install_guide(self):
+        """未上架 APK 安装教程页（4.0.8）：给不会装 APK 的家长看。
+
+        <p>国内应用商店上架周期长，先让家长能自己装：把步骤写清楚，
+        下载链接指向服务端自己的 /dl/，不依赖任何商店。
+        下载按钮用**当前真实版本号**拼 URL —— 固定名 latest.apk 是不存在的，
+        写死会让家长点到一个 404。
+        """
+        guard = STORE.get_app_release("guard") or {}
+        tv = STORE.get_app_release("tv") or {}
+        def btn(rel, label, cls="btn"):
+            url = rel.get("url") or ""
+            if not url:
+                return ('<div class="warn">这台服务器的 %s 还没有可下载版本。</div>' % label)
+            name = rel.get("version_name") or ""
+            return ('<a class="%s" href="%s">⬇️ %s%s</a>'
+                    % (cls, esc(url), label, ("　v" + name) if name else ""))
+        html = (PAGE_INSTALL_GUIDE
+                .replace("{{GUARD_BTN}}", btn(guard, "下载知守（安卓手机）"))
+                .replace("{{TV_BTN}}", btn(tv, "下载知守电视端（电视/盒子）", "btn ghost")))
+        return self._html(200, html)
+
     def page_q(self, token):
         """扫电视上的二维码进来。
 
@@ -3948,7 +4178,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
 
     def api_challenge_start(self):
         """服务端出题：选题、选项洗牌、答案只留服务端。"""
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         n = int(self.headers.get("Content-Length") or 0)
@@ -4266,7 +4496,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         <p>数据来源：challenge_results 按 created 顺序映射关号，
         每关取历史最高星；当前关 = 已过 + 1；更后的关锁定。
         """
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         q = parse_qs(urlparse(self.path).query)
@@ -4316,7 +4546,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
 
     def api_challenge_daily(self):
         """3.9.0：今日练习进度 + 待复习知识点。"""
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         q = parse_qs(urlparse(self.path).query)
@@ -4367,7 +4597,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         <p>返回值刻意**不包含正确答案文本**（只在答错时返回 right 下标），
         防止有人逐题试探刷出答案。
         """
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         n = int(self.headers.get("Content-Length") or 0)
@@ -4442,6 +4672,9 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             _bump_qmastery(sess["child_id"], qid, sess["subject"], sess["grade"], bool(ok))
         except Exception as e:
             print("[qmastery] answer bump failed: %s" % str(e)[:120], flush=True)
+        # 4.0.5：三分标记（只标记、不改判分口径；异常不影响主链）
+        if kp:
+            _bump_kp_status(sess["child_id"], sess["subject"], sess["grade"], kp, bool(ok))
         # 3.9.2：加练池 —— 答错累计触发、答对扣减。
         # 注意这里在事务外单独开连接（answer 端点不在 STORE.lock 里），
         # 自己负责关闭，不复用外层 c，避免和正在进行的提交抢锁。
@@ -4472,7 +4705,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         阶段已写，错题本（/api/v1/mistakes）照样能看到那道做错的题。
         """
         import random
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         n = int(self.headers.get("Content-Length") or 0)
@@ -4575,11 +4808,72 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       "answer_key=?, answer_texts=?, qtypes=? WHERE token=?",
                       (json.dumps(qids), json.dumps(orders), json.dumps(keys),
                        json.dumps(atxts), json.dumps(qtypes), tok))
-        return self._json(200, {"ok": True, "question": out_q})
+        # 4.0.5：confirm 标记——告诉客户端这是「同知识点确认题」。
+        # 三分口径：这道题再答错会走 _bump_kp_status 的 wrong_streak>=2 → 薄弱；
+        # 答对只把连对计数 +1（不足 2 次仍保持不稳），符合「答对仅标不稳」。
+        return self._json(200, {"ok": True, "question": out_q, "confirm": True})
+
+    def api_challenge_skip(self):
+        """4.0.6：手机端「我不会 / 没学过」自助信号（电视端早有、手机端补上）。
+
+        孩子主动说不会时：
+        - 写一条 is_correct=0 的作答明细进错题本（chosen_text 记为「我不会」/「没学过」）；
+        - 知识点三分标为「不稳」（与答错同口径，供阶段D学情看板统计）；
+        - **不算答对也不加练池扣减**，但绝不卡死——客户端收到 ok 后进下一题。
+        """
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        tok = (b.get("token") or "").strip()
+        qid = (b.get("qid") or "").strip()
+        kind = (b.get("kind") or "dontknow").strip()  # dontknow / notlearned
+        if not tok or not qid:
+            return self._json(400, {"error": "bad params"})
+        label = "没学过" if kind == "notlearned" else "我不会"
+        with STORE.lock, STORE.conn() as c:
+            sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?",
+                             (tok,)).fetchone()
+            if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
+                return self._json(400, {"error": "会话无效或已过期"})
+            if not self._child_of(me["account_id"], sess["child_id"]):
+                return self._json(403, {"error": "无权作答"})
+            qids = json.loads(sess["qids"])
+            if qid not in qids:
+                return self._json(400, {"error": "题目不属于本次会话"})
+            idx = qids.index(qid)
+            qrow = c.execute("SELECT stem,kp,options,answer FROM questions WHERE qid=?",
+                             (qid,)).fetchone()
+            kp = (qrow["kp"] or "") if qrow else ""
+            correct_text = ""
+            if qrow:
+                try:
+                    opts = json.loads(qrow["options"])
+                    ai = qrow["answer"]
+                    correct_text = opts[ai] if isinstance(ai, int) and 0 <= ai < len(opts) else ""
+                except Exception:
+                    pass
+            c.execute("INSERT INTO challenge_answer_details"
+                      "(session_token,child_id,grade,subject,qid,q_index,stem_snapshot,kp,"
+                      "chosen_index,chosen_text,correct_index,correct_text,is_correct,elapsed_ms,answered_at)"
+                      " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)",
+                      (tok, sess["child_id"], sess["grade"], sess["subject"], qid, idx,
+                       (qrow["stem"] if qrow else "") or "", kp, -1, label,
+                       -1, correct_text, int(time.time())))
+        # 三分标不稳（独立连接，异常不影响主链）
+        if kp:
+            _bump_kp_status(sess["child_id"], sess["subject"], sess["grade"], kp, False)
+        return self._json(200, {"ok": True, "label": label})
 
     def api_challenge_submit(self):
         """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         n = int(self.headers.get("Content-Length") or 0)
@@ -5341,7 +5635,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
 
     def api_practices_mine(self):
         """孩子查老师布置给自己的关卡（X-Account-Token 登录）。"""
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         con = STORE._conn()
@@ -5432,7 +5726,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
 
     def api_leaderboard(self):
         """双榜：levels / accuracy，按年级科目分榜，含我的名次。"""
-        me = self._api_account()
+        me = self._api_account2()
         if me is None:
             return self._json(401, {"error": "login required"})
         q = parse_qs(urlparse(self.path).query)
@@ -5530,6 +5824,24 @@ document.getElementById('d').addEventListener('submit', async (e) => {
     def _api_account(self):
         """手机 App 用 X-Account-Token 头带会话，不用 Cookie。"""
         return STORE.session((self.headers.get("X-Account-Token") or "").strip())
+
+    def _api_account2(self):
+        """网页版也能用的账号解析：优先 X-Account-Token，其次登录 Cookie。
+
+        <p>App 走 header（无 Cookie），网页版走 Cookie —— 同一套 API 两边都能用，
+        网页版就不用再造一份接口。
+        """
+        me = self._api_account()
+        if me is not None:
+            return me
+        try:
+            return STORE.session(self._cookie("s"))
+        except Exception:
+            return None
+
+    def _wants_html(self):
+        """浏览器直连（Accept 含 text/html）时，401 应该跳登录页而不是吐 JSON。"""
+        return "text/html" in (self.headers.get("Accept") or "")
 
     def api_register(self):
         """手机端注册账号（JSON API）。返回 token + account，前端直接登录。
@@ -6007,6 +6319,443 @@ def _page(title, body):
             % (title, CSS, body))
 
 
+WEB_CHALLENGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>闯关 · 知守</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#EAF3FF;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#3A4A66}
+.wrap{max-width:640px;margin:0 auto;padding:16px 16px 96px}
+.card{background:#fff;border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 2px 12px #1a2b440f}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.brand{font-size:13px;font-weight:700;color:#2563BE}
+h1{font-size:20px;margin:6px 0 12px}
+.sub{color:#667795;font-size:14px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px;font-size:17px;font-weight:600;cursor:pointer;margin:8px 0;background:#2563BE;color:#fff}
+.btn:active{background:#1E4F9C}
+.btn.ghost{background:#E8F1FF;color:#1E4F9C}
+.btn:disabled{opacity:.5}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.opt{background:#fff;border:2px solid #D9E6FB;border-radius:14px;padding:18px 10px;font-size:19px;font-weight:600;text-align:center;cursor:pointer;min-height:64px;display:flex;align-items:center;justify-content:center}
+.opt:active{border-color:#2563BE}
+.opt.ok{border-color:#4FD1A0;background:#EAFBF4;color:#1F7A5C}
+.opt.bad{border-color:#FF8F9C;background:#FFF0F1;color:#B3323F}
+.opt.one{grid-column:span 2}
+.stem{font-size:21px;font-weight:600;line-height:1.6;margin:8px 0 4px}
+.prog{display:flex;gap:6px;align-items:center;margin:6px 0 14px}
+.dot{width:9px;height:9px;border-radius:50%;background:#D9E6FB}
+.dot.on{background:#2563BE}
+.teach{background:#FFF9EA;border-radius:14px;padding:16px;margin:12px 0;border:1px solid #FFE9B8}
+.teach .lab{font-size:13px;color:#8a6d2f;font-weight:700;margin-bottom:4px}
+.teach .txt{font-size:16px;line-height:1.75;white-space:pre-line}
+.sel{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.chip{padding:10px 16px;border-radius:12px;background:#E8F1FF;color:#1E4F9C;font-weight:600;cursor:pointer;border:2px solid transparent}
+.chip.on{border-color:#2563BE;background:#fff}
+.small{font-size:13px;color:#667795}
+.center{text-align:center}
+.hide{display:none}
+input[type=text]{width:100%;padding:14px;font-size:18px;border:2px solid #D9E6FB;border-radius:12px}
+.big{font-size:44px;font-weight:700;color:#2563BE;text-align:center;margin:8px 0}
+</style></head><body><div class="wrap">
+
+<div id="s0">
+  <div class="top"><div class="brand">知守 · 网页版</div></div>
+  <div class="card">
+    <h1>🏃 出发闯关</h1>
+    <div class="sub">用电脑或平板也能练，进度和手机上打通。</div>
+    <div id="kidBox"></div>
+    <div class="small" style="margin-top:14px">选择科目</div>
+    <div class="sel" id="subjBox"></div>
+    <button class="btn" onclick="start()">🚀 开始闯关</button>
+  </div>
+</div>
+
+<div id="s1" class="hide">
+  <div class="top"><div class="brand">知守 · 网页版</div><div class="small" id="counter"></div></div>
+  <div class="prog" id="dots"></div>
+  <div class="card">
+    <div class="stem" id="stem"></div>
+    <div id="answerBox"></div>
+  </div>
+  <div id="teachBox" class="hide"></div>
+  <button class="btn ghost hide" id="nextBtn" onclick="nextQ()">下一题 →</button>
+  <button class="btn hide" id="knowBtn" onclick="knowRetry()">知道了，再练一道 →</button>
+</div>
+
+<div id="s2" class="hide">
+  <div class="card center">
+    <div class="big" id="score"></div>
+    <div class="sub" id="scoreNote"></div>
+    <button class="btn" onclick="location.reload()">再来一轮</button>
+    <button class="btn ghost" onclick="location.href='/home'">回家长端</button>
+  </div>
+</div>
+
+</div>
+<script>
+var KIDS = __KIDS__;
+var SUBJECTS = ["数学","语文","英语"];
+var pick = {kid: KIDS.length ? KIDS[0].id : 0, subject: "数学"};
+var S = null;      // start 响应
+var idx = 0;       // 当前题号
+var answered = false;
+var submitList = [];  // {qid, choice} 或 {qid, answer}
+var rightCount = 0;
+
+function el(id){ return document.getElementById(id); }
+
+function renderPick(){
+  var kb = el('kidBox');
+  kb.innerHTML = '';
+  if(!KIDS.length){
+    kb.innerHTML = '<div class="small">还没有孩子档案，先到 <a href="/home">家长端</a> 建一个。</div>';
+    return;
+  }
+  var d = document.createElement('div'); d.className='sel';
+  KIDS.forEach(function(k){
+    var c = document.createElement('div');
+    c.className = 'chip' + (k.id===pick.kid ? ' on':'');
+    c.textContent = (k.nickname||'小朋友') + ' · ' + (k.grade||'');
+    c.onclick = function(){ pick.kid = k.id; renderPick(); };
+    d.appendChild(c);
+  });
+  el('kidBox').innerHTML = '<div class="small">选孩子</div>';
+  el('kidBox').appendChild(d);
+
+  var sb = el('subjBox');
+  sb.innerHTML = '';
+  SUBJECTS.forEach(function(s){
+    var c = document.createElement('div');
+    c.className = 'chip' + (s===pick.subject ? ' on':'');
+    c.textContent = s;
+    c.onclick = function(){ pick.subject = s; renderPick(); };
+    sb.appendChild(c);
+  });
+}
+
+function post(url, body){
+  return fetch(url, {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(function(r){ return r.json().then(function(j){ j.__status=r.status; return j; }); });
+}
+
+function start(){
+  if(!pick.kid){ alert('先建一个孩子档案'); return; }
+  el('s0').classList.add('hide');
+  el('s1').classList.remove('hide');
+  el('stem').textContent = '加载中…';
+  post('/api/v1/challenge/start', {child_id: pick.kid, subject: pick.subject})
+  .then(function(j){
+    if(j.error){ alert(j.error); el('s0').classList.remove('hide'); el('s1').classList.add('hide'); return; }
+    S = j; idx = 0; submitList = []; rightCount = 0;
+    renderQ();
+  }).catch(function(e){ alert('网络错误：'+e); });
+}
+
+function renderQ(){
+  answered = false;
+  var q = S.questions[idx];
+  el('teachBox').classList.add('hide');
+  el('knowBtn').classList.add('hide');
+  el('nextBtn').classList.add('hide');
+  el('counter').textContent = '第 ' + (idx+1) + ' / ' + S.questions.length + ' 题';
+  var d = el('dots'); d.innerHTML = '';
+  for(var i=0;i<S.questions.length;i++){
+    var x = document.createElement('div');
+    x.className = 'dot' + (i<=idx?' on':'');
+    d.appendChild(x);
+  }
+  el('stem').textContent = q.stem;
+  var box = el('answerBox'); box.innerHTML = '';
+  if(q.qtype === 'write_cn' || q.qtype === 'write_en'){
+    var inp = document.createElement('input');
+    inp.type='text'; inp.id='writeIn'; inp.placeholder = q.qtype==='write_en'?'把英文拼写打出来':'把字写出来（用键盘打字）';
+    inp.autocomplete='off';
+    box.appendChild(inp);
+    var b = document.createElement('button');
+    b.className='btn'; b.textContent='提交';
+    b.onclick=function(){ judgeWrite(); };
+    box.appendChild(b);
+    inp.addEventListener('keydown', function(e){ if(e.key==='Enter') judgeWrite(); });
+  } else {
+    var g = document.createElement('div');
+    g.className = 'opts' + (q.options.length===2 ? ' two':'');
+    q.options.forEach(function(o, i){
+      var c = document.createElement('div');
+      c.className = 'opt' + (q.options.length===2 && i===q.options.length-1 ? ' one':'');
+      if(q.options.length===2){ c.className='opt'; }
+      c.textContent = o;
+      c.onclick = (function(ii){ return function(){ judge(ii); }; })(i);
+      g.appendChild(c);
+    });
+    box.appendChild(g);
+  }
+}
+
+function judge(i){
+  if(answered) return;
+  answered = true;
+  var q = S.questions[idx];
+  post('/api/v1/challenge/answer', {token:S.token, qid:q.qid, choice:i})
+  .then(function(j){
+    if(j.error){ alert(j.error); answered=false; return; }
+    var opts = el('answerBox').querySelectorAll('.opt');
+    submitList.push({qid:q.qid, choice:i});
+    if(j.correct){
+      rightCount++;
+      opts[i].classList.add('ok');
+      setTimeout(nextQ, 700);
+    } else {
+      opts[i].classList.add('bad');
+      if(j.right >= 0 && opts[j.right]) opts[j.right].classList.add('ok');
+      showTeach(q, j.right >= 0 ? q.options[j.right] : '', q.options[i]);
+    }
+  });
+}
+
+function judgeWrite(){
+  if(answered) return;
+  var q = S.questions[idx];
+  var t = (el('writeIn').value || '').trim();
+  if(!t){ alert('先写点什么'); return; }
+  answered = true;
+  post('/api/v1/challenge/answer', {token:S.token, qid:q.qid, answer:t})
+  .then(function(j){
+    if(j.error){ alert(j.error); answered=false; return; }
+    submitList.push({qid:q.qid, answer:t});
+    if(j.correct){
+      rightCount++;
+      el('writeIn').disabled = true;
+      setTimeout(nextQ, 700);
+    } else {
+      el('writeIn').disabled = true;
+      showTeach(q, j.right_text || '', t);
+    }
+  });
+}
+
+function showTeach(q, rightText, chosen){
+  var tb = el('teachBox');
+  tb.classList.remove('hide');
+  var h = '<div class="card teach">';
+  h += '<div class="lab">你选了</div><div class="txt">' + esc(chosen) + '</div>';
+  h += '<div class="lab" style="margin-top:12px">正确答案是</div><div class="txt">' + esc(rightText || '（见讲解）') + '</div>';
+  if(q.explanation){
+    h += '<div class="lab" style="margin-top:12px">讲解</div><div class="txt">' + esc(q.explanation) + '</div>';
+  }
+  h += '</div>';
+  tb.innerHTML = h;
+  el('knowBtn').classList.remove('hide');
+}
+
+function knowRetry(){
+  var q = S.questions[idx];
+  el('knowBtn').disabled = true;
+  post('/api/v1/challenge/next_same_kp', {token:S.token, qid:q.qid})
+  .then(function(j){
+    el('knowBtn').disabled = false;
+    if(j.ok && j.question){
+      S.questions[idx] = j.question;   // 同一位置换成同知识点的新题
+      renderQ();
+    } else {
+      nextQ();
+    }
+  }).catch(function(){ el('knowBtn').disabled=false; nextQ(); });
+}
+
+function nextQ(){
+  if(idx >= S.questions.length - 1){ finish(); return; }
+  idx++; renderQ();
+}
+
+function finish(){
+  el('s1').classList.add('hide');
+  el('s2').classList.remove('hide');
+  post('/api/v1/challenge/submit', {token:S.token, answers:submitList})
+  .then(function(j){
+    if(j.error){ el('score').textContent='—'; el('scoreNote').textContent=j.error; return; }
+    el('score').textContent = (j.correct||0) + ' / ' + (j.total||0);
+    el('scoreNote').textContent = j.passed ? '🎉 过关了！' : '再做一轮会更好 💪';
+  }).catch(function(){ el('score').textContent='—'; el('scoreNote').textContent='交卷失败，检查网络'; });
+}
+
+function esc(s){
+  return String(s==null?'':s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+renderPick();
+</script></body></html>"""
+
+
+PAGE_INSTALL_GUIDE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>安装教程 · 知守</title>
+<style>
+body{margin:0;background:#EAF3FF;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#3A4A66}
+.wrap{max-width:640px;margin:0 auto;padding:16px 16px 60px}
+.card{background:#fff;border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 2px 12px #1a2b440f}
+h1{font-size:22px;margin:0 0 6px}h2{font-size:17px;margin:18px 0 6px;color:#2563BE}
+.sub{color:#667795;font-size:14px}
+.step{display:flex;gap:10px;margin:10px 0}
+.num{flex:0 0 26px;height:26px;border-radius:50%;background:#2563BE;color:#fff;font-weight:700;text-align:center;line-height:26px;font-size:14px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px;font-size:17px;font-weight:600;text-align:center;text-decoration:none;background:#2563BE;color:#fff;margin:10px 0}
+.btn.ghost{background:#E8F1FF;color:#1E4F9C}
+.warn{background:#FFF9EA;border-radius:12px;padding:12px;font-size:14px;color:#8a6d2f;border:1px solid #FFE9B8}
+code{background:#F1F5FC;padding:2px 6px;border-radius:6px;font-size:14px}
+</style></head><body><div class="wrap">
+<div class="card">
+<h1>📲 知守 · 安卓安装教程</h1>
+<div class="sub">应用商店还在审核，这里可以直接下载安装。整个过程 2 分钟。</div>
+</div>
+
+<div class="card">
+<h2>下载安装包</h2>
+{{GUARD_BTN}}
+{{TV_BTN}}
+<div class="sub">下载的是最新正式版，装上后会自动检查更新。</div>
+</div>
+
+<div class="card">
+<h2>手机安装步骤</h2>
+<div class="step"><div class="num">1</div><div>下载完成后，通知栏会提示「已下载」。点它打开。</div></div>
+<div class="step"><div class="num">2</div><div>手机会提示「禁止安装未知来源应用」→ 点<b>设置</b> → 打开<b>允许来自此来源</b> → 返回继续安装。</div></div>
+<div class="step"><div class="num">3</div><div>点<b>安装</b> → 等待完成 → 点<b>打开</b>。</div></div>
+<div class="step"><div class="num">4</div><div>首次打开会逐项要求权限，<b>每一项都要点允许</b>：无障碍、悬浮窗、使用情况访问、通知。少一项功能就会失效。</div></div>
+<div class="warn">如果装完提示「应用未安装」，通常是旧版签名不同 —— 先在设置里卸载旧的知守，再装这个。</div>
+</div>
+
+<div class="card">
+<h2>电视安装步骤</h2>
+<div class="step"><div class="num">1</div><div>电视上打开<b>设置 → 关于</b>，连点「版本号」7 次开启开发者模式。</div></div>
+<div class="step"><div class="num">2</div><div>回到设置 → 开发者选项 → 打开<b>USB 调试</b>（或「网络调试」）。</div></div>
+<div class="step"><div class="num">3</div><div>用 U 盘把下载的 APK 拷到电视，用电视上的文件管理器打开安装。</div></div>
+<div class="step"><div class="num">4</div><div>装好后打开知守电视端，屏幕上会出现<b>绑定二维码</b>，用手机扫一下就连上了。</div></div>
+</div>
+
+<div class="card">
+<h2>装不上 / 用不了？</h2>
+<div class="sub">
+• <b>点安装没反应</b>：检查是否开了「未知来源」权限。<br>
+• <b>答题锁不弹</b>：无障碍权限被系统回收了，去 设置 → 无障碍 → 知守，重新打开。<br>
+• <b>电视连不上</b>：确认电视和手机在同一个 Wi-Fi。<br>
+• <b>其他问题</b>：回 <a href="/home">家长端</a> 看「设备」栏的状态提示。
+</div>
+</div>
+
+<div class="card center">
+<a class="btn ghost" href="/home">← 回家长端</a>
+</div>
+</div></body></html>"""
+
+PAGE_PARENT_REPORT = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>孩子学情 · 知守</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#EAF3FF;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#3A4A66}
+.wrap{max-width:680px;margin:0 auto;padding:16px 16px 60px}
+.card{background:#fff;border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 2px 12px #1a2b440f}
+h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:16px 0 8px;color:#2563BE}
+.sub{color:#667795;font-size:14px}
+.kpi{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.kpi div{flex:1;min-width:100px;background:#F4F8FF;border-radius:12px;padding:12px;text-align:center}
+.kpi .n{font-size:22px;font-weight:700;color:#2563BE}
+.tag{display:inline-block;padding:3px 9px;border-radius:8px;font-size:13px;font-weight:600}
+.t-master{background:#EAFBF4;color:#1F7A5C}
+.t-unstable{background:#FFF9EA;color:#8a6d2f}
+.t-weak{background:#FFF0F1;color:#B3323F}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #EEF3FB;font-size:15px}
+.row:last-child{border-bottom:0}
+.q{font-size:14px;color:#44546f;line-height:1.6}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:14px;font-size:16px;font-weight:600;text-align:center;text-decoration:none;background:#E8F1FF;color:#1E4F9C;margin:8px 0}
+.empty{color:#667795;font-size:14px;text-align:center;padding:20px 0}
+</style></head><body><div class="wrap">
+<div class="card">
+<h1>📊 __NICK__ 的学情</h1>
+<div class="sub">三分法：答错一次算「还不稳」，同知识点再错算「薄弱」，连对两次才算「已经会了」。</div>
+<div class="kpi" id="kpi"></div>
+</div>
+<div class="card"><h2>掌握情况</h2><div id="kp"></div></div>
+<div class="card"><h2>最近做错的题</h2><div id="mis"></div></div>
+<div class="card"><h2>排行榜</h2><div id="board"></div></div>
+<a class="btn" href="/home">← 回家长端</a>
+<a class="btn" href="/quiz">🏃 打开闯关网页版</a>
+</div>
+<script>
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function get(u){return fetch(u,{credentials:'same-origin'}).then(function(r){return r.json();});}
+
+get('/api/v1/learning-status').then(function(j){
+  if(!j.ok){ document.getElementById('kp').innerHTML='<div class="empty">'+(j.error||'读取失败')+'</div>'; return; }
+  var t=j.total||{}, labels=j.labels||{};
+  document.getElementById('kpi').innerHTML =
+    '<div><div class="n">'+(t.mastered||0)+'</div><div class="sub">已经会了</div></div>'+
+    '<div><div class="n">'+(t.unsteady||0)+'</div><div class="sub">还不稳</div></div>'+
+    '<div><div class="n">'+(t.weak||0)+'</div><div class="sub">薄弱</div></div>';
+  var gs=j.groups||[];
+  if(!gs.length){ document.getElementById('kp').innerHTML='<div class="empty">还没有练习记录</div>'; return; }
+  var h='';
+  gs.forEach(function(g){
+    h+='<div style="margin:12px 0 4px;font-weight:600;color:#3A4A66">'+esc(g.subject)+'</div>';
+    [['weak','薄弱','t-weak'],['unsteady','还不稳','t-unstable'],['mastered','已经会了','t-master']].forEach(function(t){
+      (g[t[0]]||[]).forEach(function(kp){
+        h+='<div class="row"><span>'+esc(kp)+'</span><span class="tag '+t[2]+'">'+t[1]+'</span></div>';
+      });
+    });
+  });
+  document.getElementById('kp').innerHTML=h;
+}).catch(function(){ document.getElementById('kp').innerHTML='<div class="empty">网络错误</div>'; });
+
+get('/api/v1/mistakes').then(function(j){
+  var it=(j.items||[]).slice(0,12);
+  if(!it.length){ document.getElementById('mis').innerHTML='<div class="empty">最近没有错题，很好！</div>'; return; }
+  var h='';
+  it.forEach(function(m){
+    h+='<div style="padding:9px 0;border-bottom:1px solid #EEF3FB"><div class="q">'+esc(m.stem)+'</div>'+
+       '<div class="sub" style="font-size:13px">孩子选了「'+esc(m.chosen||'')+'」，正确是「'+esc(m.correct||'')+'」</div></div>';
+  });
+  document.getElementById('mis').innerHTML=h;
+}).catch(function(){ document.getElementById('mis').innerHTML='<div class="empty">网络错误</div>'; });
+
+// 榜单接口必须带 grade + subject（服务端强校验），这里按第一个孩子的年级查三个科目
+var SUBJ = ['数学','语文','英语'];
+var KID_GRADE = __GRADE__;
+function loadBoard(){
+  var g = KID_GRADE;
+  var all = [], done = 0;
+  document.getElementById('board').innerHTML = '<div class="empty">读取中…</div>';
+  SUBJ.forEach(function(su){
+    fetch('/api/v1/leaderboard?board=levels&grade=' + encodeURIComponent(g) +
+          '&subject=' + encodeURIComponent(su), {credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      (j.items||[]).forEach(function(it){ it.__subject = su; all.push(it); });
+    })
+    .catch(function(){})
+    .then(function(){
+      if(++done < SUBJ.length) return;
+      if(!all.length){
+        document.getElementById('board').innerHTML =
+          '<div class="empty">' + esc(g) + '还没有人上榜（需家长授权后才会公开）</div>';
+        return;
+      }
+      all.sort(function(a,b){ return (b.value||0)-(a.value||0); });
+      var h = '<div class="sub" style="font-size:13px">' + esc(g) +
+              ' · 按闯关数排名 · 只显示家长授权上榜的孩子</div>';
+      all.slice(0,10).forEach(function(r,i){
+        h += '<div class="row"><span>' + (i+1) + '. ' + esc(r.nickname||'') +
+             ' <span class="sub" style="font-size:12px">' + esc(r.__subject||'') + '</span></span>' +
+             '<span>' + esc(String(r.value||0)) + ' 关</span></div>';
+      });
+      document.getElementById('board').innerHTML = h;
+    });
+  });
+}
+loadBoard();
+</script></body></html>"""
+
 PAGE_LOGIN = _page("登录 · 电视看护", """
 <div class=top><h3>电视看护</h3></div>
 <div class=card>
@@ -6108,6 +6857,15 @@ PAGE_HOME = _page("我的设备 · 电视看护", """
 <span><a href=/bind>＋绑定新电视</a> · <a href=/logout>退出</a></span></div>
 {{SUB_BANNER}}
 {{PHONE_CARD}}
+<div class=card>
+  <h2>网页版（不用装 App）</h2>
+  <p style="color:#96aac8;font-size:13px;margin:4px 0 10px">孩子用电脑/平板也能闯关，进度和手机打通；家长在这里也能看学情。</p>
+  <div class=btns>
+    <a href="/quiz" style="flex:1"><button style="width:100%">🏃 闯关网页版</button></a>
+    <a href="/report" style="flex:1"><button style="width:100%;background:#3aab7d">📊 孩子学情</button></a>
+    <a href="/install" style="flex:1"><button style="width:100%;background:#2e7dd1">📲 安装教程</button></a>
+  </div>
+</div>
 {{CARDS}}
 <script>
 async function cmd(dev,op,args){
@@ -6124,6 +6882,15 @@ PAGE_HOME_EMPTY = _page("我的设备 · 电视看护", """
 <div class=top><h3>我的设备</h3><span><a href=/logout>退出</a></span></div>
 {{SUB_BANNER}}
 {{PHONE_CARD}}
+<div class=card>
+  <h2>网页版（不用装 App）</h2>
+  <p style="color:#96aac8;font-size:13px;margin:4px 0 10px">孩子用电脑/平板也能闯关，进度和手机打通；家长在这里也能看学情。</p>
+  <div class=btns>
+    <a href="/quiz" style="flex:1"><button style="width:100%">🏃 闯关网页版</button></a>
+    <a href="/report" style="flex:1"><button style="width:100%;background:#3aab7d">📊 孩子学情</button></a>
+    <a href="/install" style="flex:1"><button style="width:100%;background:#2e7dd1">📲 安装教程</button></a>
+  </div>
+</div>
 <div class=card>
   <p>还没有绑定电视。</p>
   <p style="color:#96aac8;font-size:13px">在电视「家长设置」页顶部找到 6 位绑定码，然后点下面的按钮。</p>

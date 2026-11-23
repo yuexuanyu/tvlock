@@ -45,6 +45,7 @@ public final class GuardState {
     private static final String K_LEADERBOARD_OPT_IN = "leaderboard_opt_in";
     /** 3.9.18：闯关背景音乐+答对答错音效（像消消乐），家长可关。默认开。 */
     private static final String K_CHALLENGE_MUSIC = "challenge_music";
+    private static final String K_EXPLAIN_TTS = "explain_tts";
     /** 闯关皮肤：用户选定的皮肤索引，-1 = 跟随章节自动（默认）。 */
     private static final String K_CHALLENGE_SKIN = "challenge_skin";
     private static final String K_REST_EVERY = "rest_every_minutes";
@@ -914,6 +915,15 @@ public final class GuardState {
 
     public static void setChallengeMusic(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(K_CHALLENGE_MUSIC, on).apply();
+    }
+
+    /** 分步讲解朗读开关（默认开）。 */
+    public static boolean explainTts(Context ctx) {
+        return prefs(ctx).getBoolean(K_EXPLAIN_TTS, true);
+    }
+
+    public static void setExplainTts(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_EXPLAIN_TTS, on).apply();
     }
 
     /**

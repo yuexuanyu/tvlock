@@ -14,10 +14,13 @@ import android.view.Gravity;
 import android.view.inputmethod.EditorInfo;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -95,6 +98,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ThemeKit.applyActivityBackground(this);
         // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
         GuardState.clearLegacyPin(this);
         // 2.9.68：真机自测入口。MIUI 的 Greezer 会拦截发给本应用的广播
@@ -664,6 +668,7 @@ public class MainActivity extends Activity {
         // 3.9.27：家长端也能看孩子错题（目标硬要求，孩子端零改动）。
         // 接口 /api/v1/mistakes 用账号 token 自动查本账号所有孩子的错题。
         box().addView(Ui.ghost(this, "📕 查看孩子错题本", v -> showParentMistakes()));
+        box().addView(Ui.ghost(this, "📊 学习掌握清单", v -> showLearningStatus()));
 
         // ── 账号（电视和手机同一份配置）──
         page = TabBar.TAB_APP;
@@ -923,6 +928,16 @@ public class MainActivity extends Activity {
         final LinearLayout adv = new LinearLayout(this);
         adv.setOrientation(LinearLayout.VERTICAL);
         // 3.9.22：家长反馈原来的普通文字「不像能点的」——改成实心主按钮 + 展开箭头
+        // ── 学习与防沉迷（3.9.33 从电视卡循环搬出：0 台电视也要能看到）──
+        {
+            LinearLayout lsCard = Ui.card(this);
+            LinearLayout lsBox = new LinearLayout(this);
+            lsBox.setOrientation(LinearLayout.VERTICAL);
+            lsCard.addView(lsBox);
+            addSettingsSection(lsBox);
+            box().addView(lsCard);
+        }
+
         final Button advToggle = Ui.primary(this, "⚙ 展开高级设置（游戏管控 · 摄像头检测）▾", v -> { });
         adv.setVisibility(View.GONE);
         advToggle.setOnClickListener(v -> {
@@ -1125,7 +1140,25 @@ public class MainActivity extends Activity {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT));
             return holder;
         }, TabBar.TAB_DATA);
-        setContentView(tabBar.view());
+        // 3.9.33 平板/横屏：家长端内容限宽居中，避免一行横跨整屏
+        View tabView = tabBar.view();
+        if (KidsUi.isWide(this)) {
+            FrameLayout wrap = new FrameLayout(this);
+            wrap.setBackgroundColor(Ui.BG);
+            int wDp = (int) (getResources().getDisplayMetrics().widthPixels
+                    / getResources().getDisplayMetrics().density);
+            int maxDp = wDp >= 900 ? 760 : 640;
+            int limit = (int) (maxDp * getResources().getDisplayMetrics().density);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    Math.min(getResources().getDisplayMetrics().widthPixels, limit),
+                    FrameLayout.LayoutParams.MATCH_PARENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+            tabView.setLayoutParams(lp);
+            wrap.addView(tabView);
+            setContentView(wrap);
+        } else {
+            setContentView(tabView);
+        }
         refresh();
     }
 
@@ -1655,6 +1688,226 @@ public class MainActivity extends Activity {
         }, "devices").start();
     }
 
+
+    /**
+     * 3.9.33：学习与防沉迷设置（赞时长/星级/重练/禁改设置/闯关音乐/讲解朗读/时段控制/界面主题）。
+     *
+     * <p>历史 bug：这一整块曾写在 {@code renderDevices()} 的电视卡循环里，
+     * 于是「账号下 0 台电视」的家长根本看不到这些设置（和榜单 Switch 同一个坑）。
+     * 现在抽成独立方法，由 buildUi 无条件调用。
+     */
+    private void addSettingsSection(LinearLayout card) {
+        // ── 3.9.2：赞时长模式开关 ────────────────────────
+        // StudyOnTV 的核心正反馈：答对赚时间，而不是"做完题还是只有 45 分钟"。
+        // 默认关（老用户行为不变），开后余额独立计算，答题时间不扣。
+        {
+            Switch earnSw = new Switch(this);
+            earnSw.setText("赞时长模式（答对赚时间）");
+            earnSw.setTextSize(14);
+            earnSw.setChecked(GuardState.earnMode(this));
+            earnSw.setOnCheckedChangeListener((b, on) -> {
+                GuardState.setEarnMode(this, on);
+                if (!on) {
+                    Toast.makeText(this, "已切回固定时长模式", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "已开启：答对题目往余额里加时间，每日上限 "
+                            + GuardState.earnCapMin(this) + " 分钟", Toast.LENGTH_LONG).show();
+                }
+                refresh();
+            });
+            earnSw.setPadding(0, dp(6), 0, dp(2));
+            card.addView(earnSw);
+
+            TextView earnHint = new TextView(this);
+            earnHint.setText("开启后：答题闯关不扣时间，答对按星级加时间"
+                    + "（默认 1 星 1 分钟 / 2 星 3 分钟 / 3 星 5 分钟），"
+                    + "余额用完才锁定。每日赚得上限可设 0 = 不限。");
+            earnHint.setTextSize(12);
+            earnHint.setTextColor(P_SUB);
+            earnHint.setPadding(0, 0, 0, dp(8));
+            card.addView(earnHint);
+
+            LinearLayout capRow = new LinearLayout(this);
+            capRow.setOrientation(LinearLayout.HORIZONTAL);
+            capRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView capLabel = new TextView(this);
+            capLabel.setText("每日赚得上限（分钟，0=不限）");
+            capLabel.setTextSize(13);
+            capLabel.setTextColor(Ui.INK);
+            capLabel.setPadding(0, dp(4), dp(10), dp(4));
+            capRow.addView(capLabel);
+            EditText capEdit = new EditText(this);
+            capEdit.setText(String.valueOf(GuardState.earnCapMin(this)));
+            capEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            capEdit.setTextSize(13);
+            capEdit.setSingleLine(true);
+            capEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
+            capRow.addView(capEdit);
+            capRow.addView(smallBtn("保存上限", () -> {
+                int v = 0;
+                try {
+                    v = Integer.parseInt(capEdit.getText().toString().trim());
+                } catch (Exception e) {
+                    v = 0;
+                }
+                GuardState.setEarnCapMin(this, v);
+                Toast.makeText(this, "上限已设为 " + (v <= 0 ? "不限" : v + " 分钟"),
+                        Toast.LENGTH_SHORT).show();
+            }));
+            card.addView(capRow);
+
+            // 3.9.3：星级差异化奖励 —— 1/2/3 星各值多少分钟（支持一位小数）
+            TextView starHint = new TextView(this);
+            starHint.setText("答得越准给得越多：3 星那局又快又准，1 星是磕磕绊绊蒙对的。");
+            starHint.setTextSize(12);
+            starHint.setTextColor(Ui.INK);
+            starHint.setPadding(0, dp(6), 0, dp(2));
+            card.addView(starHint);
+
+            EditText[] starEdits = new EditText[3];
+            String[] starNames = {"1 星", "2 星", "3 星"};
+            for (int si = 1; si <= 3; si++) {
+                LinearLayout starRow = new LinearLayout(this);
+                starRow.setOrientation(LinearLayout.HORIZONTAL);
+                starRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView starLabel = new TextView(this);
+                starLabel.setText(starNames[si - 1] + " 值多少分钟");
+                starLabel.setTextSize(13);
+                starLabel.setTextColor(Ui.INK);
+                starLabel.setPadding(0, dp(4), dp(10), dp(4));
+                starRow.addView(starLabel);
+                EditText starEdit = new EditText(this);
+                int tenths = GuardState.earnStarTenths(this, si);
+                starEdit.setText(String.format(java.util.Locale.US, "%.1f", tenths / 10.0));
+                starEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                        | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                starEdit.setTextSize(13);
+                starEdit.setSingleLine(true);
+                starEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
+                starRow.addView(starEdit);
+                starEdits[si - 1] = starEdit;
+                card.addView(starRow);
+            }
+            card.addView(smallBtn("保存星级奖励", () -> {
+                for (int si = 1; si <= 3; si++) {
+                    double v = 0;
+                    try {
+                        v = Double.parseDouble(
+                                starEdits[si - 1].getText().toString().trim());
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    int tenths = (int) Math.round(Math.max(0, v) * 10);
+                    GuardState.setEarnStarTenths(this, si, tenths);
+                }
+                Toast.makeText(this,
+                        "已保存：" + fmtStarRewardText(this), Toast.LENGTH_SHORT).show();
+            }));
+
+            // 3.9.6：答错立即重练（StudyOnTV 借鉴项）——答错不直接翻页，
+            // 换个选项顺序把同一题再问一遍，直到答对（最多 3 次）。
+            {
+                Switch retrySw = new Switch(this);
+                retrySw.setText("答错立即重练（同题换个顺序再做）");
+                retrySw.setTextSize(14);
+                retrySw.setChecked(GuardState.retryOnWrong(this));
+                retrySw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setRetryOnWrong(this, on);
+                    Toast.makeText(this, on ? "已开启：答错会换个选项顺序重来，直到答对"
+                            : "已关闭：答错按原节奏直接进入下一题", Toast.LENGTH_SHORT).show();
+                });
+                retrySw.setPadding(0, dp(6), 0, dp(8));
+                card.addView(retrySw);
+            }
+
+            // 3.9.7：锁定时禁止改系统设置（StudyOnTV 借鉴项）——
+            // 锁定态下孩子溜进设置关权限/卸载时，无障碍服务自动踢回桌面。
+            {
+                Switch blockSw = new Switch(this);
+                blockSw.setText("锁定时禁止改系统设置（防关权限/卸载）");
+                blockSw.setTextSize(14);
+                blockSw.setChecked(GuardState.blockSettingsWhenLocked(this));
+                blockSw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setBlockSettingsWhenLocked(this, on);
+                    Toast.makeText(this, on ? "已开启：锁定时间进设置会自动退出"
+                                    : "已关闭：锁定时间也能进系统设置",
+                            Toast.LENGTH_SHORT).show();
+                });
+                blockSw.setPadding(0, dp(6), 0, dp(8));
+                card.addView(blockSw);
+            }
+
+            // 3.9.18：闯关背景音乐 + 答对/答错音效（孩子提议，像消消乐）。
+            // 默认开，尊重系统静音，家长可一键关。
+            {
+                Switch musicSw = new Switch(this);
+                musicSw.setText("闯关音乐（背景音乐+答对答错音效）");
+                musicSw.setTextSize(14);
+                musicSw.setChecked(GuardState.challengeMusic(this));
+                musicSw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setChallengeMusic(this, on);
+                    Toast.makeText(this, on ? "已开启：闯关时有背景音乐和答对/答错音效"
+                                    : "已关闭：闯关静音，只保留震动与文字反馈",
+                            Toast.LENGTH_SHORT).show();
+                });
+                musicSw.setPadding(0, dp(6), 0, dp(8));
+                card.addView(musicSw);
+            }
+
+            // 6篇文章借鉴A：分步讲解朗读（给识字少的孩子念讲解，系统TTS+降级）
+            {
+                Switch ttsSw = new Switch(this);
+                ttsSw.setText("讲解朗读（念出错题的分步讲解）");
+                ttsSw.setTextSize(14);
+                ttsSw.setChecked(GuardState.explainTts(this));
+                ttsSw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setExplainTts(this, on);
+                    Toast.makeText(this, on ? "已开启：答错后讲解可点🔊朗读"
+                                    : "已关闭：讲解只显示文字",
+                            Toast.LENGTH_SHORT).show();
+                });
+                ttsSw.setPadding(0, dp(6), 0, dp(8));
+                card.addView(ttsSw);
+            }
+
+            // 界面主题：白色弹窗夜里太晃眼，允许按时间/系统自动切换或用家长指定
+            {
+                TextView themeTitle = Ui.title(this, "界面主题（弹窗不会白得晃眼）");
+                themeTitle.setPadding(0, dp(10), 0, dp(4));
+                card.addView(themeTitle);
+
+                final int curMode = ThemeKit.mode(this);
+                final String[] names = {"自动（白天浅色、夜间深色）", "始终浅色（白天）", "始终深色（夜间）"};
+                final RadioGroup tg = new RadioGroup(this);
+                tg.setOrientation(RadioGroup.VERTICAL);
+                for (int k = 0; k < names.length; k++) {
+                    RadioButton rb = new RadioButton(this);
+                    rb.setId(100 + k);
+                    rb.setText(names[k]);
+                    rb.setTextSize(14);
+                    rb.setChecked(k == curMode);
+                    final int m = k;
+                    rb.setOnClickListener(v -> {
+                        ThemeKit.setMode(this, m);
+                        Toast.makeText(this, "已切换：" + names[m] + "，重开应用后完全生效",
+                                Toast.LENGTH_SHORT).show();
+                        buildUi();
+                    });
+                    tg.addView(rb);
+                }
+                card.addView(tg);
+
+                TextView themeNote = Ui.note(this,
+                        "当前：" + (ThemeKit.isNight(this) ? "夜间深色" : "白天浅色")
+                                + "（19:30–06:30 自动视为夜间）");
+                themeNote.setPadding(0, dp(2), 0, dp(8));
+                card.addView(themeNote);
+            }
+
+            addScheduleCard(card);
+        }
+    }
+
     private void renderDevices(org.json.JSONObject r) {
         if (deviceBox == null || deviceSummary == null) {
             return;
@@ -1737,166 +1990,6 @@ public class MainActivity extends Activity {
             info.setTextColor(P_SUB);
             info.setPadding(0, dp(4), 0, dp(8));
             card.addView(info);
-
-            // ── 3.9.2：赞时长模式开关 ────────────────────────
-            // StudyOnTV 的核心正反馈：答对赚时间，而不是"做完题还是只有 45 分钟"。
-            // 默认关（老用户行为不变），开后余额独立计算，答题时间不扣。
-            {
-                Switch earnSw = new Switch(this);
-                earnSw.setText("赞时长模式（答对赚时间）");
-                earnSw.setTextSize(14);
-                earnSw.setChecked(GuardState.earnMode(this));
-                earnSw.setOnCheckedChangeListener((b, on) -> {
-                    GuardState.setEarnMode(this, on);
-                    if (!on) {
-                        Toast.makeText(this, "已切回固定时长模式", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(this, "已开启：答对题目往余额里加时间，每日上限 "
-                                + GuardState.earnCapMin(this) + " 分钟", Toast.LENGTH_LONG).show();
-                    }
-                    refresh();
-                });
-                earnSw.setPadding(0, dp(6), 0, dp(2));
-                card.addView(earnSw);
-
-                TextView earnHint = new TextView(this);
-                earnHint.setText("开启后：答题闯关不扣时间，答对按星级加时间"
-                        + "（默认 1 星 1 分钟 / 2 星 3 分钟 / 3 星 5 分钟），"
-                        + "余额用完才锁定。每日赚得上限可设 0 = 不限。");
-                earnHint.setTextSize(12);
-                earnHint.setTextColor(P_SUB);
-                earnHint.setPadding(0, 0, 0, dp(8));
-                card.addView(earnHint);
-
-                LinearLayout capRow = new LinearLayout(this);
-                capRow.setOrientation(LinearLayout.HORIZONTAL);
-                capRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                TextView capLabel = new TextView(this);
-                capLabel.setText("每日赚得上限（分钟，0=不限）");
-                capLabel.setTextSize(13);
-                capLabel.setTextColor(Ui.INK);
-                capLabel.setPadding(0, dp(4), dp(10), dp(4));
-                capRow.addView(capLabel);
-                EditText capEdit = new EditText(this);
-                capEdit.setText(String.valueOf(GuardState.earnCapMin(this)));
-                capEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-                capEdit.setTextSize(13);
-                capEdit.setSingleLine(true);
-                capEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
-                capRow.addView(capEdit);
-                capRow.addView(smallBtn("保存上限", () -> {
-                    int v = 0;
-                    try {
-                        v = Integer.parseInt(capEdit.getText().toString().trim());
-                    } catch (Exception e) {
-                        v = 0;
-                    }
-                    GuardState.setEarnCapMin(this, v);
-                    Toast.makeText(this, "上限已设为 " + (v <= 0 ? "不限" : v + " 分钟"),
-                            Toast.LENGTH_SHORT).show();
-                }));
-                card.addView(capRow);
-
-                // 3.9.3：星级差异化奖励 —— 1/2/3 星各值多少分钟（支持一位小数）
-                TextView starHint = new TextView(this);
-                starHint.setText("答得越准给得越多：3 星那局又快又准，1 星是磕磕绊绊蒙对的。");
-                starHint.setTextSize(12);
-                starHint.setTextColor(Ui.INK);
-                starHint.setPadding(0, dp(6), 0, dp(2));
-                card.addView(starHint);
-
-                EditText[] starEdits = new EditText[3];
-                String[] starNames = {"1 星", "2 星", "3 星"};
-                for (int si = 1; si <= 3; si++) {
-                    LinearLayout starRow = new LinearLayout(this);
-                    starRow.setOrientation(LinearLayout.HORIZONTAL);
-                    starRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                    TextView starLabel = new TextView(this);
-                    starLabel.setText(starNames[si - 1] + " 值多少分钟");
-                    starLabel.setTextSize(13);
-                    starLabel.setTextColor(Ui.INK);
-                    starLabel.setPadding(0, dp(4), dp(10), dp(4));
-                    starRow.addView(starLabel);
-                    EditText starEdit = new EditText(this);
-                    int tenths = GuardState.earnStarTenths(this, si);
-                    starEdit.setText(String.format(java.util.Locale.US, "%.1f", tenths / 10.0));
-                    starEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-                            | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-                    starEdit.setTextSize(13);
-                    starEdit.setSingleLine(true);
-                    starEdit.setPadding(dp(8), dp(4), dp(8), dp(4));
-                    starRow.addView(starEdit);
-                    starEdits[si - 1] = starEdit;
-                    card.addView(starRow);
-                }
-                card.addView(smallBtn("保存星级奖励", () -> {
-                    for (int si = 1; si <= 3; si++) {
-                        double v = 0;
-                        try {
-                            v = Double.parseDouble(
-                                    starEdits[si - 1].getText().toString().trim());
-                        } catch (Exception e) {
-                            continue;
-                        }
-                        int tenths = (int) Math.round(Math.max(0, v) * 10);
-                        GuardState.setEarnStarTenths(this, si, tenths);
-                    }
-                    Toast.makeText(this,
-                            "已保存：" + fmtStarRewardText(this), Toast.LENGTH_SHORT).show();
-                }));
-
-                // 3.9.6：答错立即重练（StudyOnTV 借鉴项）——答错不直接翻页，
-                // 换个选项顺序把同一题再问一遍，直到答对（最多 3 次）。
-                {
-                    Switch retrySw = new Switch(this);
-                    retrySw.setText("答错立即重练（同题换个顺序再做）");
-                    retrySw.setTextSize(14);
-                    retrySw.setChecked(GuardState.retryOnWrong(this));
-                    retrySw.setOnCheckedChangeListener((b, on) -> {
-                        GuardState.setRetryOnWrong(this, on);
-                        Toast.makeText(this, on ? "已开启：答错会换个选项顺序重来，直到答对"
-                                : "已关闭：答错按原节奏直接进入下一题", Toast.LENGTH_SHORT).show();
-                    });
-                    retrySw.setPadding(0, dp(6), 0, dp(8));
-                    card.addView(retrySw);
-                }
-
-                // 3.9.7：锁定时禁止改系统设置（StudyOnTV 借鉴项）——
-                // 锁定态下孩子溜进设置关权限/卸载时，无障碍服务自动踢回桌面。
-                {
-                    Switch blockSw = new Switch(this);
-                    blockSw.setText("锁定时禁止改系统设置（防关权限/卸载）");
-                    blockSw.setTextSize(14);
-                    blockSw.setChecked(GuardState.blockSettingsWhenLocked(this));
-                    blockSw.setOnCheckedChangeListener((b, on) -> {
-                        GuardState.setBlockSettingsWhenLocked(this, on);
-                        Toast.makeText(this, on ? "已开启：锁定时间进设置会自动退出"
-                                        : "已关闭：锁定时间也能进系统设置",
-                                Toast.LENGTH_SHORT).show();
-                    });
-                    blockSw.setPadding(0, dp(6), 0, dp(8));
-                    card.addView(blockSw);
-                }
-
-                // 3.9.18：闯关背景音乐 + 答对/答错音效（孩子提议，像消消乐）。
-                // 默认开，尊重系统静音，家长可一键关。
-                {
-                    Switch musicSw = new Switch(this);
-                    musicSw.setText("闯关音乐（背景音乐+答对答错音效）");
-                    musicSw.setTextSize(14);
-                    musicSw.setChecked(GuardState.challengeMusic(this));
-                    musicSw.setOnCheckedChangeListener((b, on) -> {
-                        GuardState.setChallengeMusic(this, on);
-                        Toast.makeText(this, on ? "已开启：闯关时有背景音乐和答对/答错音效"
-                                        : "已关闭：闯关静音，只保留震动与文字反馈",
-                                Toast.LENGTH_SHORT).show();
-                    });
-                    musicSw.setPadding(0, dp(6), 0, dp(8));
-                    card.addView(musicSw);
-                }
-
-                addScheduleCard(card);
-            }
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2890,6 +2983,109 @@ public class MainActivity extends Activity {
                         .show();
             });
         }, "show-parent-mistakes").start();
+    }
+
+    /**
+     * 3.9.32：学习掌握清单（家长端白话版）。
+     *
+     * <p>只显示「薄弱 / 还不稳 / 已经会了」三类，用家长看得懂的话，
+     * 不摆分数不摆百分比 —— 家长要的是「接下来该陪他练哪一块」。
+     */
+    private void showLearningStatus() {
+        Toast.makeText(this, "正在整理掌握情况…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String body;
+            try {
+                body = ConfigSync.challengeGet(this, "/api/v1/learning-status");
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "掌握清单加载失败：" + msg,
+                        Toast.LENGTH_LONG).show());
+                return;
+            }
+            final String resp = body;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                ScrollView sv = new ScrollView(this);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int pad = Ui.dp(this, 16);
+                box.setPadding(pad, pad, pad, pad);
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(resp);
+                    TextView head = new TextView(this);
+                    head.setText("📊 学习掌握清单");
+                    head.setTextSize(18);
+                    head.setTypeface(Typeface.DEFAULT_BOLD);
+                    head.setTextColor(Ui.INK);
+                    box.addView(head);
+                    TextView sub = new TextView(this);
+                    sub.setText("答错标「还不稳」，同知识点再错标「薄弱」，连对两次恢复「已经会了」");
+                    sub.setTextSize(12);
+                    sub.setTextColor(P_SUB);
+                    sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+                    box.addView(sub);
+
+                    org.json.JSONArray groups = o.optJSONArray("groups");
+                    if (groups == null || groups.length() == 0) {
+                        TextView empty = new TextView(this);
+                        empty.setText("还没有足够记录。孩子做过几轮题后这里就会有内容。");
+                        empty.setTextSize(15);
+                        empty.setTextColor(P_SUB);
+                        empty.setPadding(0, Ui.dp(this, 12), 0, 0);
+                        box.addView(empty);
+                    } else {
+                        for (int i = 0; i < groups.length(); i++) {
+                            org.json.JSONObject g = groups.optJSONObject(i);
+                            if (g == null) continue;
+                            addKpGroup(box, g);
+                        }
+                    }
+                } catch (Exception e) {
+                    TextView err = new TextView(this);
+                    err.setText("掌握清单数据异常，稍后再试");
+                    err.setTextSize(15);
+                    err.setTextColor(P_SUB);
+                    box.addView(err);
+                }
+                sv.addView(box);
+                new android.app.AlertDialog.Builder(this)
+                        .setView(sv)
+                        .setPositiveButton("知道了", null)
+                        .show();
+            });
+        }, "show-learning-status").start();
+    }
+
+    /** 一个科目下的三档知识点列表。 */
+    private void addKpGroup(LinearLayout box, org.json.JSONObject g) {
+        TextView title = new TextView(this);
+        title.setText(g.optString("subject", "") + " · " + g.optString("grade", ""));
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Ui.INK);
+        title.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 6));
+        box.addView(title);
+
+        addKpLine(box, "🔴 薄弱（要重点补）", g.optJSONArray("weak"), Ui.BAD_TXT);
+        addKpLine(box, "🟡 还不稳（再练几道）", g.optJSONArray("unsteady"), Ui.ORANGE_DEEP);
+        addKpLine(box, "🟢 已经会了", g.optJSONArray("mastered"), Ui.GOOD_TXT);
+    }
+
+    private void addKpLine(LinearLayout box, String label, org.json.JSONArray arr, int color) {
+        if (arr == null || arr.length() == 0) return;
+        TextView t = new TextView(this);
+        StringBuilder sb = new StringBuilder(label).append("（").append(arr.length()).append("）\n");
+        for (int i = 0; i < arr.length(); i++) {
+            if (i > 0) sb.append("、");
+            sb.append(arr.optString(i, ""));
+        }
+        t.setText(sb.toString());
+        t.setTextSize(14);
+        t.setTextColor(color);
+        t.setLineSpacing(Ui.dp(this, 2), 1f);
+        t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        box.addView(t);
     }
 
     private void showPauseMenu() {

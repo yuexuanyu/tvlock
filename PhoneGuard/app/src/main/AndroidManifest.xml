@@ -43,13 +43,13 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="知守"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
 
         <!-- 2.9.68：闯关打卡是程序主体，打开即进这里，无需家长验证 -->
         <activity
             android:name="com.gathin.tvlock.guard.KidsHomeActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -61,7 +61,7 @@
         <!-- 管控与配置：从闯关页「家长模式」进入，才走同意+口令门禁 -->
         <activity
             android:name="com.gathin.tvlock.guard.MainActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="true"
             android:launchMode="singleTask" />
 
@@ -88,7 +88,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar.Fullscreen" />
+            android:theme="@style/AppThemeFullscreen" />
 
         <!-- 2.9.0：无障碍服务——用于在横屏全屏/游戏等场景稳定顶起答题页。
              权限说明：只感知前台包名，不读取界面内容，不转发数据。 -->
@@ -162,24 +162,24 @@
         <!-- 2.9.68：儿童闯关 + 排行榜（KidsHomeActivity 已在顶部声明为 launcher） -->
         <activity
             android:name=".KidsRankActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="false"
             android:label="排行榜" />
         <activity
             android:name=".ChallengeMapActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="false"
             android:label="闯关地图" />
 
         <activity
             android:name=".ChallengeGameActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="false"
             android:label="闯关中" />
 
         <activity
             android:name=".MembershipActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:exported="false"
             android:label="会员中心" />
 

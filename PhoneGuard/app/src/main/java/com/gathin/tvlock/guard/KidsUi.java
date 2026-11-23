@@ -500,6 +500,44 @@ public final class KidsUi {
     }
 
     /** 答错抖动（不含爆炸，避免惩罚感）。 */
+    /**
+     * 3.9.33：平板/横屏自适应限宽。
+     *
+     * <p>手机竖屏铺满；平板或横屏时，如果内容仍然铺满整横屏，一行会长到
+     * 1000dp 以上，孩子读一行要横着扫半天。这里把内容限制在一个舒适的
+     * 阅读宽度并居中——竖屏手机不受影响（可用宽度本来就不超过上限）。
+     */
+    public static int adaptiveWidth(Context ctx) {
+        int w = ctx.getResources().getDisplayMetrics().widthPixels;
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int maxDp = isWide(ctx) ? 640 : 100000;
+        int limit = (int) (maxDp * density);
+        return Math.min(w, limit);
+    }
+
+    /** 当前是否处于「平板或横屏」——决定要不要限宽。 */
+    public static boolean isWide(Context ctx) {
+        try {
+            int wDp = (int) (ctx.getResources().getDisplayMetrics().widthPixels
+                    / ctx.getResources().getDisplayMetrics().density);
+            return wDp >= 600;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 给根容器套一层居中限宽，返回应被 setContentView 的 FrameLayout。 */
+    public static FrameLayout adaptiveFrame(Context ctx, View content) {
+        FrameLayout frame = new FrameLayout(ctx);
+        frame.setBackgroundColor(PAGE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                adaptiveWidth(ctx), FrameLayout.LayoutParams.MATCH_PARENT);
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+        content.setLayoutParams(lp);
+        frame.addView(content);
+        return frame;
+    }
+
     public static void shake(View v) {
         if (v == null || reduceMotion(v.getContext())) {
             return;

@@ -278,6 +278,12 @@ public final class RestOverlay {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                     PixelFormat.TRANSLUCENT);
+            // 3.9.33 横屏适配：刘海屏横过来时窗口会被裁掉一块，
+            // 让内容延伸进挖孔区，整屏才铺满（Android 9+ 才有该属性）。
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                wlp.layoutInDisplayCutoutMode = WindowManager.LayoutParams
+                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             wlp.gravity = Gravity.TOP | Gravity.START;
             wm.addView(box, wlp);
             root = box;

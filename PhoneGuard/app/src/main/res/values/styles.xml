@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  主题资源（白天档）。
+
+  设计意图：不改任何 Activity 的外观（仍继承 Theme.Material.Light.NoActionBar），
+  只重定义 alertDialogTheme —— 这样全工程 33 处 AlertDialog 一次性从「纯白 #FFFFFF」
+  换成「暖白 #FFF6E5」，解决用户反馈的「白色弹出来太晃眼」。
+  夜间档见 values-night/styles.xml（跟随系统深色时自动生效）；
+  若家长手动指定时段，则由 ThemeKit.apply() 在运行时再覆一层。
+-->
+<resources>
+
+    <!-- 暖白：与孩子端卡片同族，不再是刺眼的纯白 -->
+    <color name="app_dialog_bg">#FFF6E5</color>
+    <color name="app_dialog_txt">#1F3B73</color>
+    <color name="app_dialog_sub">#5B6B8C</color>
+    <color name="app_window_bg">#FFF6E5</color>
+    <color name="app_bar_bg">#FFF6E5</color>
+
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:alertDialogTheme">@style/AppDialogTheme</item>
+        <item name="android:windowBackground">@color/app_window_bg</item>
+        <item name="android:statusBarColor">@color/app_bar_bg</item>
+        <item name="android:navigationBarColor">@color/app_bar_bg</item>
+    </style>
+
+    <style name="AppThemeFullscreen" parent="@android:style/Theme.Material.Light.NoActionBar.Fullscreen">
+        <item name="android:alertDialogTheme">@style/AppDialogTheme</item>
+        <item name="android:windowBackground">@color/app_window_bg</item>
+    </style>
+
+    <!-- 系统对话框主题：只换底与字色，其余（排版/按钮/间距）保持系统默认 -->
+    <style name="AppDialogTheme" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorBackground">@color/app_dialog_bg</item>
+        <item name="android:windowBackground">@color/app_dialog_bg</item>
+        <item name="android:textColorPrimary">@color/app_dialog_txt</item>
+        <item name="android:textColorSecondary">@color/app_dialog_sub</item>
+    </style>
+
+</resources>

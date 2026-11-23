@@ -156,6 +156,12 @@ public final class QuizOverlay {
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
+            // 3.9.33 横屏适配：刘海屏横过来时窗口会被裁掉一块，
+            // 让内容延伸进挖孔区，整屏才铺满（Android 9+ 才有该属性）。
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams
+                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
         lp.gravity = Gravity.FILL;
         try {
             wm.addView(box, lp);
@@ -597,6 +603,18 @@ public final class QuizOverlay {
      * 窗口就一直 1200x2670，横屏时只占左边一半。
      * 现在用 Configuration.orientation（系统的方向配置，跟随真实旋转）。
      */
+    /** 状态栏高度（拿不到时按 24dp 估）。 */
+    private static int statusBarHeight(Context ctx) {
+        try {
+            int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+            if (id > 0) {
+                return ctx.getResources().getDimensionPixelSize(id);
+            }
+        } catch (Throwable ignored) {
+        }
+        return Ui.dp(ctx, 24);
+    }
+
     private static boolean isLandscape(Context app) {
         // 2.9.29：**优先用 Display.getRotation()**。
         // 真机坑：MIUI 固定 wm size=1200x2670（竖），Configuration.orientation
@@ -634,7 +652,10 @@ public final class QuizOverlay {
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setBackground(Ui.sky(app));
         box.setGravity(Gravity.CENTER);
-        box.setPadding(Ui.dp(app, 20), Ui.dp(app, 16), Ui.dp(app, 20), Ui.dp(app, 16));
+        // 3.9.33：窗口带 FLAG_LAYOUT_IN_SCREEN，横屏时内容会顶到状态栏下面，
+        // 这里把系统栏高度补成内边距，标题才不会和状态栏叠在一起。
+        int sbH = statusBarHeight(app);
+        box.setPadding(Ui.dp(app, 20), Ui.dp(app, 16) + sbH, Ui.dp(app, 20), Ui.dp(app, 16));
         box.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 

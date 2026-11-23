@@ -315,7 +315,7 @@ public class CameraGuardActivity extends Activity {
         final String body = (text == null || text.isEmpty())
                 ? "还没有摄像头诊断记录。\n先打开「启用摄像头提醒」，正常用一会儿再来。"
                 : text;
-        new android.app.AlertDialog.Builder(this)
+        { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                 .setTitle("摄像头诊断日志")
                 .setMessage(body)
                 .setPositiveButton("复制", (d, w) -> {
@@ -328,7 +328,8 @@ public class CameraGuardActivity extends Activity {
                     }
                 })
                 .setNegativeButton("关闭", null)
-                .show();
+                .create();
+ThemeKit.apply(_tk, this); _tk.show(); }
     }
 
     private String readDiagTail(int maxBytes) {

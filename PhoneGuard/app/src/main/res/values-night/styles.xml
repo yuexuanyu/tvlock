@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  夜间主题资源（Android 10+ 系统深色模式自动生效）。
+
+  夜间用深蓝底 #14203A 而不是纯黑：纯黑在 OLED 上切换时闪断明显，
+  深蓝更柔和且与深色状态栏衔接自然。文字 #E8EEF9 对比度约 13:1。
+-->
+<resources>
+
+    <color name="app_dialog_bg">#14203A</color>
+    <color name="app_dialog_txt">#E8EEF9</color>
+    <color name="app_dialog_sub">#A9B8D1</color>
+    <color name="app_window_bg">#0E1729</color>
+    <color name="app_bar_bg">#0E1729</color>
+
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:alertDialogTheme">@style/AppDialogTheme</item>
+        <item name="android:windowBackground">@color/app_window_bg</item>
+        <item name="android:statusBarColor">@color/app_bar_bg</item>
+        <item name="android:navigationBarColor">@color/app_bar_bg</item>
+    </style>
+
+    <style name="AppThemeFullscreen" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:alertDialogTheme">@style/AppDialogTheme</item>
+        <item name="android:windowBackground">@color/app_window_bg</item>
+    </style>
+
+    <style name="AppDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">@color/app_dialog_bg</item>
+        <item name="android:windowBackground">@color/app_dialog_bg</item>
+        <item name="android:textColorPrimary">@color/app_dialog_txt</item>
+        <item name="android:textColorSecondary">@color/app_dialog_sub</item>
+    </style>
+
+</resources>

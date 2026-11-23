@@ -80,7 +80,8 @@ public class KidsRankActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(sv);
+        // 3.9.33 平板/横屏：内容限宽居中
+        setContentView(KidsUi.isWide(this) ? KidsUi.adaptiveFrame(this, sv) : sv);
 
         TextView title = new TextView(this);
         title.setText("🏆 排行榜");

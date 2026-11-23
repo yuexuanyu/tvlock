@@ -89,6 +89,9 @@ public class ChallengeGameActivity extends Activity {
     private TextView teachHow;
     /* 5.x：分步讲解——explanation 按行拆成多步，点「下一步」逐步展开（Papermorph 式推演）。 */
     private Button explainNextBtn;
+    /* 3.9.32：分步讲解朗读（系统 TTS，无中文引擎时静默降级）。 */
+    private Button explainSpeakBtn;
+    private ExplainTts explainTts;
     private String[] explainSteps;
     private int explainStepIdx;
     // 4.0.4：答错停留解答页，点「知道了」才出同知识点新题（不再 3 秒自动重做同一道）
@@ -96,6 +99,9 @@ public class ChallengeGameActivity extends Activity {
     private String lastWrongAnswer;   // 上一道答错提交的内容，换题时写错题本用
     private String lastWrongCorrect;  // 上一道正确答案文本，换题时写错题本用
     private TextView progressHint;
+    /* 3.9.32：手机端补「我不会 / 没学过」自助信号（电视端早就有）。
+       孩子卡住时不该只能瞎猜 —— 猜出来的标记数据会把学情带偏。 */
+    private Button giveUpBtn;
     // 3.9.11 书写题：语文默写手写画板 + 英语拼写打字框（每次 showQuestion 重建）
     private HandwritingView writePad;
     private EditText writeInput;
@@ -150,7 +156,8 @@ public class ChallengeGameActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(sv);
+        // 3.9.33 平板/横屏：内容限宽居中
+        setContentView(KidsUi.isWide(this) ? KidsUi.adaptiveFrame(this, sv) : sv);
 
         // 横屏时：左栏（关卡标题+题干），右栏（选项+按钮）
         final LinearLayout leftCol = wide ? new LinearLayout(this)
@@ -254,6 +261,15 @@ public class ChallengeGameActivity extends Activity {
         enp.topMargin = Ui.dp(this, 6);
         teachPanel.addView(explainNextBtn, enp);
 
+        // 3.9.32：把当前这一步念出来（低识字孩子不用自己读长句）
+        explainSpeakBtn = KidsUi.primaryThemed(this, "🔊 朗读这一步",
+                ChapterTheme.gameMain(this, skinChapter()), v -> speakCurrentStep());
+        android.widget.LinearLayout.LayoutParams esp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        esp.topMargin = Ui.dp(this, 6);
+        teachPanel.addView(explainSpeakBtn, esp);
+
         // 4.0.4：解答页底部「知道了，再练一道」——点了才换同知识点新题重做
         teachKnowBtn = KidsUi.primaryThemed(this, "知道了，再练一道 →",
                 ChapterTheme.gameMain(this, skinChapter()), v -> onKnowAndRetry());
@@ -272,6 +288,19 @@ public class ChallengeGameActivity extends Activity {
         progressHint.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 4));
         oCol.addView(progressHint, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 3.9.32：不会就直说 —— 比乱猜更有信息量
+        giveUpBtn = new Button(this);
+        giveUpBtn.setText("😕 这题我不会 / 没学过");
+        giveUpBtn.setTextSize(13);
+        giveUpBtn.setAllCaps(false);
+        giveUpBtn.setTextColor(KidsUi.MUTED);
+        giveUpBtn.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        giveUpBtn.setOnClickListener(v -> showGiveUpDialog());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        glp.topMargin = Ui.dp(this, 2);
+        oCol.addView(giveUpBtn, glp);
 
         // 「下一题」按钮保留但默认隐藏：仅在网络判分失败时兜底使用
         // 2.9.70：点这个按钮只走兜底路径（网络失败时），正常流程不显示
@@ -305,6 +334,10 @@ public class ChallengeGameActivity extends Activity {
         // 3.9.18：进闯关背景音乐（家长可关、系统静音则不响）
         // 5问题④：起播时机后移到首题真正渲染后（见 showQuestion），避免加载中就放、误触发
         audio = new ChallengeAudio(this);
+        // 3.9.32：分步讲解朗读（家长可在「设置 → 讲解朗读」关掉）
+        if (GuardState.explainTts(this)) {
+            explainTts = new ExplainTts(this);
+        }
         startChallenge();
     }
 
@@ -320,6 +353,7 @@ public class ChallengeGameActivity extends Activity {
     @Override
     protected void onPause() {
         ChallengeGate.onExit();          // 离开闯关立刻恢复所有管控
+        if (explainTts != null) explainTts.stop();
         // 5问题④：离开即停（stop 而非 pause，避免后台常驻）
         if (audio != null) audio.stop();
         super.onPause();
@@ -329,6 +363,7 @@ public class ChallengeGameActivity extends Activity {
     @Override
     protected void onStop() {
         if (audio != null) audio.stop();
+        if (explainTts != null) explainTts.stop();
         super.onStop();
     }
 
@@ -338,6 +373,10 @@ public class ChallengeGameActivity extends Activity {
         if (audio != null) {
             audio.release();
             audio = null;
+        }
+        if (explainTts != null) {
+            explainTts.release();
+            explainTts = null;
         }
         super.onDestroy();
     }
@@ -433,6 +472,7 @@ public class ChallengeGameActivity extends Activity {
                     : "选好就自动进入下一题");
         }
         answeredThis = false;
+        if (giveUpBtn != null) giveUpBtn.setEnabled(true);
         // 2.9.69：闯关感 —— 关卡标题、宝石进度、连击
         if (levelTitle != null) {
             if (dailyMode) {
@@ -800,6 +840,9 @@ public class ChallengeGameActivity extends Activity {
             if (explainNextBtn != null) {
                 explainNextBtn.setVisibility(android.view.View.GONE);
             }
+            if (explainSpeakBtn != null) {
+                explainSpeakBtn.setVisibility(android.view.View.GONE);
+            }
             return;
         }
         if (explainStepIdx >= n) {
@@ -816,6 +859,22 @@ public class ChallengeGameActivity extends Activity {
                         : "✅ 讲解完了");
             }
         }
+        if (explainSpeakBtn != null) {
+            boolean canSpeak = explainTts != null && explainTts.enabled();
+            explainSpeakBtn.setVisibility(canSpeak ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+    }
+
+    /** 3.9.32：朗读当前这一步；设备没有中文 TTS 时给一条提示，不打断答题。 */
+    private void speakCurrentStep() {
+        if (explainTts == null || explainSteps == null
+                || explainStepIdx < 0 || explainStepIdx >= explainSteps.length) {
+            return;
+        }
+        String step = explainSteps[explainStepIdx];
+        if (!explainTts.speak(step)) {
+            Toast.makeText(this, "这台设备暂时不能朗读，看看上面的文字吧", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 点「下一步」推进讲解；到底后按钮变灰不再响应。 */
@@ -824,11 +883,57 @@ public class ChallengeGameActivity extends Activity {
             return;
         }
         explainStepIdx++;
+        if (explainTts != null) {
+            explainTts.stop();
+        }
         renderExplainStep();
         KidsUi.pop(teachHow);
     }
 
+    /** 3.9.32：「我不会 / 没学过」二选一，比让孩子瞎猜好。 */
+    private void showGiveUpDialog() {
+        if (answeredThis) return;
+        final String[] items = {"这题我不会做", "这个我还没学过", "再想想"};
+        final int[] pick = {-1};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("哪一步卡住了？")
+                .setItems(items, (d, w) -> pick[0] = w)
+                .setPositiveButton("确定", (d, w) -> {
+                    if (pick[0] == 0) doGiveUp("我不会");
+                    else if (pick[0] == 1) doGiveUp("没学过");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * 3.9.32：把「我不会 / 没学过」报给服务端记进学情，然后正常走到下一题。
+     * 与答错一样记 is_correct=0（知识点进「还不稳」），但不动 daily_practice 的题目级记忆。
+     */
+    private void doGiveUp(String kind) {
+        if (answeredThis || current < 0 || current >= questions.length()) return;
+        answeredThis = true;
+        final JSONObject q = questions.optJSONObject(current);
+        final String qid = q == null ? "" : q.optString("qid", "");
+        if (giveUpBtn != null) giveUpBtn.setEnabled(false);
+        new Thread(() -> {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("token", token);
+                req.put("qid", qid);
+                req.put("kind", kind);
+                ConfigSync.challengePost(this, "/api/v1/challenge/skip", req.toString());
+            } catch (Throwable ignored) {
+            }
+            runOnUiThread(() -> new android.os.Handler(getMainLooper())
+                    .postDelayed(this::advanceAfterAnswer, 700L));
+        }, "give-up").start();
+    }
+
     private void hideTeachPanel() {
+        if (explainTts != null) {
+            explainTts.stop();
+        }
         if (teachPanel != null) {
             teachPanel.setVisibility(android.view.View.GONE);
         }
@@ -1273,7 +1378,7 @@ public class ChallengeGameActivity extends Activity {
             }
         }
 
-        new android.app.AlertDialog.Builder(this)
+        { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                 .setView(box)
                 .setCancelable(false)
                 .setPositiveButton(passed ? "继续闯关" : "再试一次", (d, w) -> {
@@ -1292,7 +1397,8 @@ public class ChallengeGameActivity extends Activity {
                     startActivity(new android.content.Intent(this, KidsRankActivity.class));
                 })
                 .setNegativeButton("📕 我的错题本", (d, w) -> showMistakes())
-                .show();
+                .create();
+ThemeKit.apply(_tk, this); _tk.show(); }
 
         // 过关时星星依次点亮（纯代码动画，尊重系统"减少动画"设置）
         if (passed && !KidsUi.reduceMotion(this)) {
@@ -1369,11 +1475,12 @@ public class ChallengeGameActivity extends Activity {
                     box.addView(err);
                 }
                 sv.addView(box);
-                new android.app.AlertDialog.Builder(this)
+                { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                         .setTitle("错题本")
                         .setView(sv)
                         .setPositiveButton("知道了", null)
-                        .show();
+                        .create();
+ThemeKit.apply(_tk, this); _tk.show(); }
             });
         }, "show-mistakes").start();
     }

@@ -56,7 +56,8 @@ public class ChallengeMapActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(sv);
+        // 3.9.33 平板/横屏：内容限宽居中
+        setContentView(KidsUi.isWide(this) ? KidsUi.adaptiveFrame(this, sv) : sv);
 
         TextView t = new TextView(this);
         t.setText("🗺️ 闯关地图 · " + subject);
@@ -128,9 +129,10 @@ public class ChallengeMapActivity extends Activity {
     }
 
     private void render(String data) {
-        // 清掉旧章节（保留前 5 个固定控件：标题/提示/刷新按钮/皮肤按钮）
+        // 清掉旧章节（保留前 4 个固定控件：标题/提示/刷新按钮/皮肤按钮）
+        // 3.9.33 修正：这里曾写成 >5，多留了一个旧视图，刷新后勋章墙会重复一整行
         updateSkinLabel();
-        while (root.getChildCount() > 5) {
+        while (root.getChildCount() > 4) {
             root.removeViewAt(root.getChildCount() - 1);
         }
         if (data == null || data.isEmpty()) {

@@ -378,6 +378,72 @@ grep -q "promptMissingPermissions" PhoneGuard/app/src/main/java/com/gathin/tvloc
 grep -q "perm_nudge_vc" PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java && ok "权限引导每版本一次（防烦扰）" || no "权限引导无节流"
 has "$SRV" "fix_queue_expl" && ok "排队题解析幂等修正（答案对了解析也要对）" || no "排队题解析仍错"
 
+echo "── 6篇文章借鉴 A-D：TTS/三分标记/我不会信号/学情清单 ──"
+CG_MAIN="PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/ChallengeGameActivity.java"
+MA_MAIN="PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java"
+[ -f PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/ExplainTts.java ] && ok "分步讲解TTS朗读类存在" || no "缺讲解TTS类"
+grep -q "explainSpeakBtn" "$CG_MAIN" && ok "教学面板有朗读按钮" || no "缺朗读按钮"
+has "$SRV" "CREATE TABLE IF NOT EXISTS kp_status" && ok "三分状态表存在" || no "缺 kp_status 表"
+has "$SRV" "def _bump_kp_status" && ok "三分标记回写函数（只标记不改判分）" || no "缺三分标记回写"
+has "$SRV" "/api/v1/challenge/skip" && ok "我不会/没学过自助信号接口" || no "缺自助信号接口"
+grep -q "showGiveUpDialog" "$CG_MAIN" && ok "手机答题页有我不会入口" || no "缺我不会入口"
+has "$SRV" "/api/v1/learning-status" && ok "三分学情接口" || no "缺学情接口"
+grep -q "showLearningStatus" "$MA_MAIN" && ok "家长端掌握清单入口" || no "缺家长掌握清单"
+
+echo "── 3.9.33 主题自适应 + 设置块归位（不复现「白得晃眼」「0台电视看不到设置」）──"
+THEME="PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/ThemeKit.java"
+[ -f "$THEME" ] && ok "主题套件存在" || no "缺 ThemeKit"
+has "$THEME" "NIGHT_START_MIN" && ok "夜间时段可配置" || no "缺夜间时段"
+has "$THEME" "MODE_AUTO" && ok "支持自动/白天/夜间三档" || no "缺主题三档"
+[ -f PhoneGuard/app/src/main/res/values/styles.xml ] && ok "白天主题资源" || no "缺 values/styles.xml"
+[ -f PhoneGuard/app/src/main/res/values-night/styles.xml ] && ok "夜间主题资源（深色系统自动生效）" || no "缺 values-night/styles.xml"
+grep -q 'android:alertDialogTheme' PhoneGuard/app/src/main/res/values/styles.xml && ok "系统弹窗跟随主题（一次覆盖33处AlertDialog）" || no "弹窗未挂主题"
+grep -q 'android:theme="@style/AppTheme"' PhoneGuard/app/src/main/AndroidManifest.xml && ok "Manifest 指向主题（不再硬编码纯白）" || no "Manifest 仍硬编码 Light"
+! grep -q 'Theme.Material.Light' PhoneGuard/app/src/main/AndroidManifest.xml && ok "已无硬编码浅色主题" || no "仍有硬编码浅色"
+grep -q "界面主题（弹窗不会白得晃眼）" "$MA_MAIN" && ok "家长可切换主题" || no "缺主题开关"
+# 3.9.33：设置块必须在 buildUi 里、不能回到 renderDevices 的电视循环内
+python3 - "PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/MainActivity.java" <<'PYEND' && ok "学习与防沉迷设置不依赖电视数量" || no "设置块又回到电视循环里"
+import re, sys
+s = open(sys.argv[1], encoding='utf-8').read()
+def body(sig):
+    i = s.index(sig)
+    d = 0; started = False
+    for k in range(i, len(s)):
+        if s[k] == '{': d += 1; started = True
+        elif s[k] == '}':
+            d -= 1
+            if started and d == 0: return s[i:k]
+    return s[i:]
+bu = body("    private void buildUi()")
+rd = body("    private void renderDevices(")
+sys.exit(0 if ('学习与防沉迷' in bu and '学习与防沉迷' not in rd) else 1)
+PYEND
+has "$MA_MAIN" "ThemeKit.applyActivityBackground" && ok "窗口底色跟随主题（不闪白）" || no "缺窗口底色主题化"
+
+# ── 4.0.8 各端网页版（闯关 / 学情 / 安装教程）──
+SRV="server/remote_server.py"
+has "$SRV" "def page_challenge_web" && ok "闯关网页版页面方法存在" || no "缺 page_challenge_web"
+has "$SRV" "def page_parent_report" && ok "家长学情网页版存在" || no "缺 page_parent_report"
+has "$SRV" "def page_install_guide" && ok "安装教程页存在" || no "缺 page_install_guide"
+has "$SRV" "def _api_account2" && ok "网页版可用 Cookie 会话（_api_account2）" || no "缺 _api_account2，网页版调不通 API"
+has "$SRV" "WEB_CHALLENGE" && ok "闯关网页版模板存在" || no "缺 WEB_CHALLENGE 模板"
+has "$SRV" "PAGE_PARENT_REPORT" && ok "学情页模板存在" || no "缺 PAGE_PARENT_REPORT 模板"
+has "$SRV" "PAGE_INSTALL_GUIDE" && ok "安装教程模板存在" || no "缺 PAGE_INSTALL_GUIDE 模板"
+has "$SRV" '{{GUARD_BTN}}' && ok "安装页下载按钮按真实版本拼 URL（不写死 latest）" || no "安装页下载链接可能写死导致 404"
+has "$SRV" 'if p == "/quiz"' && ok "路由 /quiz 已注册" || no "缺 /quiz 路由"
+has "$SRV" 'if p == "/report"' && ok "路由 /report 已注册" || no "缺 /report 路由"
+has "$SRV" 'if p == "/install"' && ok "路由 /install 已注册" || no "缺 /install 路由"
+python3 - "$SRV" <<'PYEND' && ok "网页版页面都要求登录（未登录跳转）" || no "网页版未做登录守卫"
+import sys
+s=open(sys.argv[1],encoding='utf-8').read()
+for fn in ('def page_challenge_web','def page_parent_report'):
+    i=s.index(fn); seg=s[i:i+400]
+    if 'self._me()' not in seg or '_redirect("/")' not in seg:
+        sys.exit(1)
+sys.exit(0)
+PYEND
+has "$SRV" "// 榜单接口必须带 grade + subject" && ok "学情页榜单按年级+科目查询（服务端强校验）" || no "榜单可能漏传 grade/subject 导致 400"
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]
