@@ -25,7 +25,7 @@ import java.util.List;
 /**
  * 家长口令门禁 —— 全应用唯一的家长身份入口。
  *
- * <p><b>权威规则（docs/知识库-电视答题锁.md §三，与电视端同一套）：</b>
+ * <p><b>权威规则（docs/知识库-电视知守.md §三，与电视端同一套）：</b>
  * <ul>
  *   <li>口令 = 24 小时制「小时 + 分钟」之和，<b>把这个和的数字倒过来输入</b>
  *       （07:42 → 49 → 94；09:07 → 16 → 61；16:34 → 50 → 05；00:09 → 9 → 9）。</li>
@@ -55,7 +55,7 @@ public final class PinGate {
     private PinGate() {
     }
 
-    /** 锁定态配色（柔红，和答题锁的柔色系一致，不用刺眼的正红）。 */
+    /** 锁定态配色（柔红，和知守的柔色系一致，不用刺眼的正红）。 */
     private static final int LOCK_BG = Color.parseColor("#FFF0F2");
     private static final int LOCK_LINE = Color.parseColor("#FFD3D9");
 
@@ -141,13 +141,13 @@ public final class PinGate {
         box.setPadding(pad, Ui.dp(ctx, 20), pad, Ui.dp(ctx, 10));
         box.setBackground(Ui.round(Ui.CARD, 24, ctx));
 
-        // ── 品牌行：左「答题锁」右「家长验证」 ──
+        // ── 品牌行：左「知守」右「家长验证」 ──
         LinearLayout brandRow = new LinearLayout(ctx);
         brandRow.setOrientation(LinearLayout.HORIZONTAL);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView brand = new TextView(ctx);
-        brand.setText("答题锁");
+        brand.setText("知守儿童端");
         brand.setTextSize(12);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         brand.setTextColor(Ui.PRIMARY);
@@ -301,7 +301,7 @@ public final class PinGate {
         dlgRef[0] = dlg;
         // 2.6.7 真机修复：overlay 窗口在部分场景（休息页/答题页自身也是 overlay、
         // 或应用进程不在前台）会 show 失败且不抛异常，界面就停在占位页上，
-        // 家长看到的是「答题锁 / 家长验证中…」永久不动（真机截图复现）。
+        // 家长看到的是「知守 / 家长验证中…」永久不动（真机截图复现）。
         // 这里 show 之后显式校验，失败就退回「Activity 内建 dialog」重试一次。
         boolean shown;
         try {

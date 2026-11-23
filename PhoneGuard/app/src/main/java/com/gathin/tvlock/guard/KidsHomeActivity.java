@@ -23,7 +23,7 @@ import org.json.JSONObject;
  * 儿童闯关首页（2.9.68）。
  *
  * <p>孩子在这里取名字、挑头像、选年级和科目开始闯关，查看排行榜。
- * <b>关键约束</b>：闯关进行中，原有强制答题锁不生效（{@link ChallengeGate}），
+ * <b>关键约束</b>：闯关进行中，原有强制知守不生效（{@link ChallengeGate}），
  * 但护眼检测与休息计时照常进行。
  *
  * <p>成绩由服务端权威判分（本题选项洗牌、答案只在服务端），客户端不能伪造。
@@ -112,9 +112,9 @@ public class KidsHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         // 2.9.68：闯关首页也属于"闯关场景"——孩子在这里取名字、选科目、看排行，
-        // 都是学习行为，不该被强制答题锁打断。真机实测：不豁免时 QuizActivity
+        // 都是学习行为，不该被强制知守打断。真机实测：不豁免时 QuizActivity
         // 会直接盖住闯关首页，孩子根本进不去。
-        // 护眼检测与休息计时**不受影响**（ChallengeGate 只跳过答题锁与观看计时）。
+        // 护眼检测与休息计时**不受影响**（ChallengeGate 只跳过知守与观看计时）。
         ChallengeGate.onEnter();
     }
 

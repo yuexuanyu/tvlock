@@ -107,7 +107,7 @@ public final class GameWatcher {
         String a11y = QuizAccessibilityService.lastForegroundPkg();
         // 2.9.64：**必须排除自己的包名**。
         // 真机事故：答题 overlay 显示时，a11y 记下的是我们自己的包名（com.ts.guard），
-        // 等 overlay 关掉后这条记录还在 5 分钟窗口内 → 被当成"前台是答题锁"
+        // 等 overlay 关掉后这条记录还在 5 分钟窗口内 → 被当成"前台是知守"
         // → GuardService 认为家长界面在前台 → 到点永远不弹题。
         if (a11y != null && !a11y.isEmpty() && !isLauncher(a11y)
                 && !a11y.startsWith(ctx.getPackageName())
@@ -269,7 +269,7 @@ public final class GameWatcher {
     }
 
     /**
-     * 前台是不是「答题锁」自己（家长正在 App 里操作）。
+     * 前台是不是「知守」自己（家长正在 App 里操作）。
      *
      * <p>用途：家长打开 App 改设置时，不该被自己的答题页顶在前面 —— 他在 21:15 打开，
      * 屏幕上是「还差 3 道，4×8=?」，还得先点「家长免答题」再输口令，非常别扭。

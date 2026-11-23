@@ -26,7 +26,7 @@ import android.content.Intent;
  *
  * <p>配成 Device Owner 需要**设备已恢复出厂、且没有登录任何账号**，然后用
  * `adb shell dpm set-device-owner com.ts.guard/.GuardAdminReceiver` 一条命令完成。
- * 详见 scripts/provision_owner.sh 与 docs/34-手机端答题锁.md。
+ * 详见 scripts/provision_owner.sh 与 docs/34-手机端知守.md。
  */
 public class GuardAdminReceiver extends DeviceAdminReceiver {
 

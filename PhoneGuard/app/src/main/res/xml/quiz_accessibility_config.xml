@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  2.9.0：答题锁无障碍服务配置。
+  2.9.0：知守无障碍服务配置。
   只监听窗口状态变化（用于判断当前前台应用），不读取任何界面内容。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"

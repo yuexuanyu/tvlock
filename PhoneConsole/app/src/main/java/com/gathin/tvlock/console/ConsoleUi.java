@@ -418,7 +418,7 @@ public final class ConsoleUi {
     }
 
     /**
-     * 只读状态徽标（在线 / 离线 / 已装答题锁 / 剩余天数）。
+     * 只读状态徽标（在线 / 离线 / 已装知守电视端 / 剩余天数）。
      * 与 chip 的区别：不可点、更小、不参与布局权重。
      */
     public static TextView badge(Context c, String text, int fg, int bg) {

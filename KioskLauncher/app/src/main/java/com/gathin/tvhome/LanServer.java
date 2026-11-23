@@ -167,7 +167,7 @@ public class LanServer {
                 // 不含 PIN 算法，也不含任何管理数据。
                 return html("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                         + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                        + "<title>答题锁</title></head><body style=\"background:#0f1420;color:#eef2f8;"
+                        + "<title>知守电视端</title></head><body style=\"background:#0f1420;color:#eef2f8;"
                         + "font:16px/1.7 -apple-system,'PingFang SC',sans-serif;padding:32px\">"
                         + "<h2>请用电视上的完整地址打开</h2>"
                         + "<p>在电视「家长设置」里通过口令后可以看到「手机管理地址」，"

@@ -312,7 +312,7 @@ public class MainActivity extends Activity {
      */
     private void askExemptDuration() {
         try {
-            // 3.9.24：真机反馈 setItems 列表项在答题锁叠加场景下不渲染（只显示标题+说明）。
+            // 3.9.24：真机反馈 setItems 列表项在知守叠加场景下不渲染（只显示标题+说明）。
             // 改用自定义 LinearLayout 按钮列表——每一项的文字/高度/点击都自己控制，稳。
             final android.app.Dialog dlg = new android.app.Dialog(this);
             LinearLayout box = new LinearLayout(this);
@@ -603,7 +603,7 @@ public class MainActivity extends Activity {
         heroTop.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView heroTitle = new TextView(this);
-        heroTitle.setText("答题锁");
+        heroTitle.setText("知守家长端");
         heroTitle.setTextSize(20);
         heroTitle.setTypeface(Typeface.DEFAULT_BOLD);
         heroTitle.setTextColor(Ui.INK);
@@ -799,7 +799,7 @@ public class MainActivity extends Activity {
                     .setMessage("开启后，横屏看视频或玩游戏到点时，"
                             + "答题页能稳定弹出（Android 10 起普通应用无法从后台打开页面）。\n\n"
                             + "本服务只感知当前用哪个应用，不读取、不记录、不上传任何屏幕内容。"
-                            + "\n\n在接下来的系统设置页里找到「答题锁」并打开即可。")
+                            + "\n\n在接下来的系统设置页里找到「知守」并打开即可。")
                     .setPositiveButton("去开启", (d, w) -> {
                         try {
                             openSettingsInternal(new Intent(
@@ -1159,7 +1159,7 @@ public class MainActivity extends Activity {
      * 撤销家长模式：回到占位页并清掉 entered，下次进入必须重新验证。
      *
      * <p>2.7.5：本 App 内部跳转（如进相机��览页）**不撤销** —— 否则返回后
-     * 看到的是「答题锁 / 家长验证中…」占位页，把孩子/家长卡在一个没用的界面上。
+     * 看到的是「知守 / 家长验证中…」占位页，把孩子/家长卡在一个没用的界面上。
      * 「离开即失效」只针对切到别的 App。
      */
     private void revokeEntry() {
@@ -1177,7 +1177,7 @@ public class MainActivity extends Activity {
     /**
      * 2.9.31：跳系统设置页（授权）前标记"内部跳转"。
      * 这样离开时 revokeEntry() 不会撤销家长模式、返回后直接回到配置页，
-     * 而不是卡在"答题锁"占位页（用户实测"去开通知权限返回就卡住"）。
+     * 而不是卡在"知守"占位页（用户实测"去开通知权限返回就卡住"）。
      */
     private void openSettingsInternal(Intent intent) {
         MainActivityGate.enterInternal();
@@ -1197,7 +1197,7 @@ public class MainActivity extends Activity {
         box.setGravity(Gravity.CENTER);
         box.setBackgroundColor(Ui.BG);
         TextView name = new TextView(this);
-        name.setText("答题锁");
+        name.setText("知守家长端");
         name.setTextSize(20);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setTextColor(Ui.INK);
@@ -1305,7 +1305,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(this, KidsHomeActivity.class));
                     break;
                 case "challengegate": {
-                    // 调试：切换闯关豁免标记，验证答题锁被豁免但休息照常
+                    // 调试：切换闯关豁免标记，验证知守被豁免但休息照常
                     if (ChallengeGate.isActive()) {
                         ChallengeGate.onExit();
                     } else {
@@ -2366,7 +2366,7 @@ public class MainActivity extends Activity {
             // 2.9.69：原用 Ui.ORANGE(#FFB15C)+白字只有 1.80:1，改用深橙（白字 4.6:1）
             toggleBtn.setBackground(Ui.round(on ? Ui.ORANGE_DEEP : Ui.PRIMARY, Ui.R, this));
             toggleBtn.setTextColor(Color.WHITE);
-            toggleBtn.setText(on ? "关闭答题锁" : "开启答题锁");
+            toggleBtn.setText(on ? "关闭知守守护" : "开启知守守护");
         }
 
         if (gameSwitch != null) {
@@ -2473,7 +2473,7 @@ public class MainActivity extends Activity {
             overlayWarnAt = now;
             new android.app.AlertDialog.Builder(this)
                     .setTitle("需要重新开启悬浮窗权限")
-                    .setMessage("系统更新或重装应用后，答题锁需要「显示在其他应用上层」权限才能到点弹题。"
+                    .setMessage("系统更新或重装应用后，知守需要「显示在其他应用上层」权限才能到点弹题。"
                             + "\n\n不开启的话，孩子用手机时不会弹题、也不会弹休息。")
                     .setPositiveButton("去开启", (d, w) -> {
                         try {
@@ -2661,7 +2661,7 @@ public class MainActivity extends Activity {
             return;
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("答题锁 · 家长端\n");
+        sb.append("知守家长端\n");
         sb.append("版本 ").append(BuildConfig.VERSION_NAME)
                 .append("（").append(BuildConfig.VERSION_CODE).append("）\n");
         sb.append("包名 ").append(getPackageName()).append("\n");
@@ -2782,24 +2782,24 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         if (brand.contains("xiaomi") || brand.contains("redmi")) {
             sb.append("小米 / Redmi：\n")
-                    .append("1. 设置 → 应用设置 → 应用管理 → 答题锁 → 自启动：允许\n")
+                    .append("1. 设置 → 应用设置 → 应用管理 → 知守 → 自启动：允许\n")
                     .append("2. 同上 → 省电策略：无限制\n")
                     .append("3. 最近任务里下拉本应用卡片，加锁\n");
         } else if (brand.contains("huawei") || brand.contains("honor")) {
             sb.append("华为 / 荣耀：\n")
-                    .append("1. 设置 → 应用 → 应用启动管理 → 答题锁：手动管理，三项全开\n")
+                    .append("1. 设置 → 应用 → 应用启动管理 → 知守：手动管理，三项全开\n")
                     .append("2. 电池 → 更多电池设置 → 休眠时保持网络连接：始终\n");
         } else if (brand.contains("oppo") || brand.contains("vivo")) {
             sb.append("OPPO / vivo：\n")
-                    .append("1. 设置 → 电池 → 后台耗电管理 → 答题锁：允许后台运行\n")
+                    .append("1. 设置 → 电池 → 后台耗电管理 → 知守：允许后台运行\n")
                     .append("2. 设置 → 应用 → 自启动：允许\n");
         } else {
             sb.append("Android 通用：\n")
-                    .append("设置 → 应用 → 答题锁 → 电池 → 不受限制\n");
+                    .append("设置 → 应用 → 知守 → 电池 → 不受限制\n");
         }
         sb.append("\n当前守护服务：");
         long hb = GuardState.heartbeatAgoMs(this);
-        sb.append(hb < 0 ? "未启动（请先开启答题锁）"
+        sb.append(hb < 0 ? "未启动（请先开启知守守护）"
                 : (hb < 180_000L ? "运行中，正常" : "已停 " + (hb / 60_000L) + " 分钟，需要处理"));
         new android.app.AlertDialog.Builder(this)
                 .setTitle("开机自启动与保活")
@@ -2902,7 +2902,7 @@ public class MainActivity extends Activity {
             refresh();
             return;
         }
-        // 3.9.25：真机发现的同类缺陷——AlertDialog.setItems 在答题锁叠加场景下
+        // 3.9.25：真机发现的同类缺陷——AlertDialog.setItems 在知守叠加场景下
         // 只渲染标题、列表项不显示（与 3.9.24 的豁免弹窗同因）。改用自定义
         // LinearLayout 按钮列表，每项文字/高度/点击自控，稳。
         String[] labels = {"30 分钟", "1 小时", "3 小时", "今天剩下的时间"};

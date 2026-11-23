@@ -32,7 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * 电视答题锁 · 手机端运维助手（2.1.16）。
+ * 知守运维端 · 手机端运维助手（2.1.16）。
  *
  * <p>以前的「手机端」只是浏览器打开 /home 的网页，不是能装到手机上的应用。
  * 这个是真正的 Android 手机 APK，专给售后/运维用，解决三件事：
@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
         txt.addView(ConsoleUi.pageTitle(this, "运维助手"));
 
         TextView sub = new TextView(this);
-        sub.setText("电视答题锁 · 手机端");
+        sub.setText("知守运维端 · 手机端");
         sub.setTextSize(ConsoleUi.T_SUB);
         sub.setTextColor(ConsoleUi.SUB);
         sub.setPadding(0, ConsoleUi.dp(this, ConsoleUi.S1), 0, 0);
@@ -241,7 +241,7 @@ public class MainActivity extends Activity {
         LinearLayout card = ConsoleUi.card(this);
         card.addView(ConsoleUi.cardTitle(this, "① 给电视改造安装"));
         card.addView(ConsoleUi.cardSub(this,
-                "装答题锁、授权、接管 HOME 键、替换原厂桌面。手机和电视连同一个 WiFi，点一下自动完成。"));
+                "装知守电视端、授权、接管 HOME 键、替换原厂桌面。手机和电视连同一个 WiFi，点一下自动完成。"));
         card.addView(ConsoleUi.outline(this, "打开安装向导", v ->
                 startActivity(new Intent(this, TvDeployActivity.class))));
         root.addView(card);

@@ -20,7 +20,7 @@ import java.security.MessageDigest;
  * <p>红线：
  * <ul>
  *   <li>只在家长打开「距离与姿势提醒」时才下载，不做任何后台偷跑；</li>
- *   <li>下载失败不影响答题锁主功能；</li>
+ *   <li>下载失败不影响知守主功能；</li>
  *   <li>校验 sha256，不匹配就删（防劫持）；</li>
  *   <li>不覆盖已存在的有效模型。</li>
  * </ul>
@@ -75,7 +75,7 @@ final class ModelAsset {
                 downloading = false;
             }
             AppCrash.recordHandled(app,
-                    ok ? "模型下载完成" : "模型下载失败（不影响答题锁）", null);
+                    ok ? "模型下载完成" : "模型下载失败（不影响知守）", null);
             Log.i(TAG, ok ? "姿态模型已就绪" : "姿态模型下载失败");
         }, "model-dl").start();
     }

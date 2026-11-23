@@ -149,7 +149,7 @@ public final class Updater {
             android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
                     ? new android.app.Notification.Builder(ctx, ch)
                     : new android.app.Notification.Builder(ctx);
-            b.setContentTitle("答题锁有新版本 " + vn)
+            b.setContentTitle("知守有新版本 " + vn)
                     .setContentText("点这里更新，装上才有最新的修复")
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setAutoCancel(true)
@@ -587,7 +587,7 @@ public final class Updater {
         return true;
     }
 
-    /** 下载进度挂在常驻通知之外的单条通知上（不占用答题锁那条）。 */
+    /** 下载进度挂在常驻通知之外的单条通知上（不占用知守那条）。 */
     private static void notifyProgress(Activity act, String text, int pct) {
         // 3.9.22：同步刷新页面上的可见进度条（通知栏之外）
         updateProgress(act, text, pct);
@@ -605,7 +605,7 @@ public final class Updater {
             android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
                     ? new android.app.Notification.Builder(act, ch)
                     : new android.app.Notification.Builder(act);
-            b.setContentTitle("答题锁更新").setContentText(text)
+            b.setContentTitle("知守更新").setContentText(text)
                     .setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(pct >= 0)
                     .setOnlyAlertOnce(true);
             if (pct >= 0) {

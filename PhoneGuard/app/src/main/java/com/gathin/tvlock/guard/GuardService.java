@@ -107,14 +107,14 @@ public class GuardService extends Service {
         startTickerWatchdog();      // 2.9.14：独立看门狗，防 ticker 被 MIUI 冻结
         // 看门狗：国产 ROM（小米 MIUI 等）会杀后台服务，杀掉后计时就停了，孩子能一直刷抖音不弹题。
         // 用 AlarmManager 每 5 分钟把自己拉起来一次；系统杀进程时 onDestroy 不一定跑，
-        // 所以这里只挂不撤（撤的动作放在家长「关闭答题锁」时）。
+        // 所以这里只挂不撤（撤的动作放在家长「关闭知守守护」时）。
         scheduleWatchdog();
     }
 
     /**
      * 看门狗：注册一个周期性闹钟，到点若本服务不在就重新拉起。
      * 用 {@code getForegroundService} 而不是普通 {@code getService}，否则 Android 8+
-     * 在后台启动会抛异常。闹钟在家长「关闭答题锁」时由 {@link #cancelWatchdog} 撤掉。
+     * 在后台启动会抛异常。闹钟在家长「关闭知守守护」时由 {@link #cancelWatchdog} 撤掉。
      */
     private void scheduleWatchdog() {
         try {
@@ -151,7 +151,7 @@ public class GuardService extends Service {
         }
     }
 
-    /** 家长「关闭答题锁」时撤掉看门狗，否则会被闹钟反复拉起。 */
+    /** 家长「关闭知守守护」时撤掉看门狗，否则会被闹钟反复拉起。 */
     public static void cancelWatchdog(Context ctx) {
         try {
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
@@ -317,7 +317,7 @@ public class GuardService extends Service {
             // 掉线时写进家长自检页，让家长/售后不用连电脑就能发现
             if (!QuizAccessibilityService.isReady()) {
                 GuardState.setQuizFailReason(this,
-                        "无障碍服务已掉线：到设置 → 无障碍 → 答题锁，重新打开"
+                        "无障碍服务已掉线：到设置 → 无障碍 → 知守，重新打开"
                                 + "（重装 App 后必须手动重开）");
             }
         }
@@ -350,7 +350,7 @@ public class GuardService extends Service {
         GameWatcher.Info fgCheck = GameWatcher.foreground(this);
         if (GuardState.parentUiPaused(this)) {
             // 2.9.19：**UsageStats 在 MIUI PiP 下会骗人**（刚打开过 App 后，
-            // 它记的最近事件还是答题锁），光靠它判断"前台是不是我"会一直返回 true。
+            // 它记的最近事件还是知守），光靠它判断"前台是不是我"会一直返回 true。
             // 再加一条本地证据：MainActivityGate 记录自己的 Activity 是否真的 RESUMED。
             // 只有"UsageStats 说是我"**且**"我的 Activity 真的在前台"才算家长在配置。
             boolean usageSaysMine = fgCheck != null
@@ -383,17 +383,17 @@ public class GuardService extends Service {
                     : "免打扰中");
             return;
         }
-        // 2.9.68：**闯关进行中** —— 答题锁不弹、观看时长不累计，
+        // 2.9.68：**闯关进行中** —— 知守不弹、观看时长不累计，
         // 但**休息计时照常进行**（用户明确要求：闯关时护眼/休息仍生效）。
         // 因此这里只跳过"计时累计"和下面的"到点弹题"，绝不 return 掉休息分支。
         final boolean inChallenge = ChallengeGate.isActive();
         // 2.9.69：只要在闯关态就刷新心跳，避免孩子答一道难题超过10分钟
-        // 被误判为"僵尸标记"而突然弹出答题锁。
+        // 被误判为"僵尸标记"而突然弹出知守。
         if (inChallenge) {
             ChallengeGate.heartbeat();
         }
         if (inChallenge) {
-            noteSkip("闯关中，暂停答题锁（护眼继续）");
+            noteSkip("闯关中，暂停知守（护眼继续）");
         }
         if (pm != null && !pm.isInteractive()) {
             // 熄屏也算休息：连续熄屏 ≥5 分钟就把休息计时清零（孩子确实放下手机了）。
@@ -508,7 +508,7 @@ public class GuardService extends Service {
         }
 
         // 到点弹题（3 秒防抖，避免连续弹）
-        // 2.9.68：闯关中不弹答题锁（改成跳过整段），但休息分支在下面照常执行。
+        // 2.9.68：闯关中不弹知守（改成跳过整段），但休息分支在下面照常执行。
         // 3.9.2：挣时长模式下弹题判据用 quotaLeftMs（余额可能为 0，此时该锁），
         // 固定模式等价于原来的 leftMs。
         // 3.9.4：时段控制 —— MODE_LOCK_OUT 在「不允许的时段」直接锁，不看额度。
@@ -548,7 +548,7 @@ public class GuardService extends Service {
                 // 2.9.42：判断已完全移进 MainActivityGate.isParentUiReallyVisible()，
                 // 它只看本 App Activity 的生命周期 + 8 秒新鲜度，**不再读 UsageStats**。
                 // 真机事故根源就是读了 UsageStats：视频进小窗后手动切全屏时，
-                // UsageStats 仍返回答题锁包名，误判"家长在前台"→ 到点不弹题。
+                // UsageStats 仍返回知守包名，误判"家长在前台"→ 到点不弹题。
                 if (MainActivityGate.isParentUiReallyVisible()) {
                     Log.i("Guard", "家长界面在前台，本轮延后弹题");
                     return;
@@ -842,13 +842,13 @@ public class GuardService extends Service {
             return;
         }
         NotificationChannel ch = new NotificationChannel(
-                CH_ID, "答题锁 · 状态", NotificationManager.IMPORTANCE_LOW);
+                CH_ID, "知守 · 状态", NotificationManager.IMPORTANCE_LOW);
         ch.setDescription("常驻显示还剩多久答题 / 休息，不响不震");
         nm.createNotificationChannel(ch);
 
         // 提醒渠道必须 HIGH：LOW 渠道不会横幅弹出，只能下拉才看得见
         NotificationChannel alert = new NotificationChannel(
-                CH_ALERT, "答题锁 · 到点提醒", NotificationManager.IMPORTANCE_HIGH);
+                CH_ALERT, "知守 · 到点提醒", NotificationManager.IMPORTANCE_HIGH);
         alert.setDescription("到点答题、护眼休息时会直接弹出提醒");
         alert.enableVibration(true);
         alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -864,24 +864,24 @@ public class GuardService extends Service {
      */
     private String notiTitle() {
         if (ConsentSync.needsConsent(this)) {
-            return "答题锁 · 待同意隐私说明";
+            return "知守 · 待同意隐私说明";
         }
         if (!GuardState.enabled(this)) {
-            return "答题锁 · 已关闭";
+            return "知守 · 已关闭";
         }
         if (GuardState.paused(this)) {
-            return "答题锁 · 免打扰还剩 " + GuardState.pausedLeftMinutes(this) + " 分钟";
+            return "知守 · 免打扰还剩 " + GuardState.pausedLeftMinutes(this) + " 分钟";
         }
         if (pm != null && !pm.isInteractive()) {
-            return "答题锁 · 熄屏不计时";
+            return "知守 · 熄屏不计时";
         }
         if (QuizOverlay.isShowing()) {
-            return "答题锁 · 答题中";
+            return "知守 · 答题中";
         }
         if (RestOverlay.isShowing()) {
-            return "答题锁 · 正在休息";
+            return "知守 · 正在休息";
         }
-        return "答题锁 · 守护中";
+        return "知守 · 守护中";
     }
 
     /**
@@ -1039,7 +1039,7 @@ public class GuardService extends Service {
     /**
      * 用户从「最近任务」划掉 App 时，很多国产 ROM 会顺手停掉前台服务。
      * 这里不做任何「优雅退出」，只把看门狗重新挂一遍并让系统尽快重启自己 ——
-     * 答题锁是家长装的限制工具，被孩子划掉就失效是不能接受的。
+     * 知守是家长装的限制工具，被孩子划掉就失效是不能接受的。
      */
     @Override
     public void onTaskRemoved(Intent rootIntent) {

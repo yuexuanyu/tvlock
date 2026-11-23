@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 「给电视装好答题锁」—— 面向非技术用户的傻瓜界面。
+ * 「给电视装好知守电视端」—— 面向非技术用户的傻瓜界面。
  *
  * <p>用户不需要填任何东西：打开自动扫描，扫到的电视直接列成按钮，
  * 点一下就开始装（APK 已内置），装完自动完成授权/接管 HOME/停用原厂桌面。
@@ -88,7 +88,7 @@ public class TvDeployActivity extends Activity {
 
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
-        txt.addView(ConsoleUi.pageTitle(this, "给电视装答题锁"));
+        txt.addView(ConsoleUi.pageTitle(this, "给电视装知守电视端"));
 
         TextView sub = new TextView(this);
         sub.setText("手机和电视连同一个 WiFi，点一下自动装好");
@@ -290,7 +290,7 @@ public class TvDeployActivity extends Activity {
         setStatus("找到 " + hits.size() + " 台电视", "点下面任意一台开始安装", State.OK);
         for (LanScanner.Hit h : hits) {
             listBox.addView(deviceRow(h));
-            log("  " + h.ip + (h.isOurTv ? "（答题锁电视）" : ""));
+            log("  " + h.ip + (h.isOurTv ? "（知守电视端）" : ""));
         }
     }
 
@@ -298,7 +298,7 @@ public class TvDeployActivity extends Activity {
      * 一台电视一行：IP 用等宽字体（运维要照着念/对），右侧徽标区分「已装 / 未装」。
      *
      * <p>原来整行是一个灰蓝底 Button，文字里塞 emoji「📺」——emoji 在不同 ROM 上
-     * 尺寸和基线都不一致，而且「已装答题锁」和普通设备只靠底色深浅区分，色弱用户分不出。
+     * 尺寸和基线都不一致，而且「已装知守电视端」和普通设备只靠底色深浅区分，色弱用户分不出。
      */
     private View deviceRow(final LanScanner.Hit h) {
         LinearLayout row = new LinearLayout(this);
@@ -326,8 +326,8 @@ public class TvDeployActivity extends Activity {
 
         TextView meta = new TextView(this);
         meta.setText(h.isOurTv
-                ? "已装答题锁" + (h.model.isEmpty() ? "" : " · " + h.model)
-                : "开了调试的设备，未装答题锁");
+                ? "已装知守电视端" + (h.model.isEmpty() ? "" : " · " + h.model)
+                : "开了调试的设备，未装知守电视端");
         meta.setTextSize(ConsoleUi.T_CAP);
         meta.setTextColor(h.isOurTv ? ConsoleUi.GOOD : ConsoleUi.SUB);
         meta.setPadding(0, ConsoleUi.dp(this, 2), 0, 0);
@@ -415,7 +415,7 @@ public class TvDeployActivity extends Activity {
                 boolean ok = DeployFlow.run(adb, apk, this::log);
                 if (ok) {
                     runOnUiThread(() -> setStatus("装好了",
-                            "电视已可以正常使用，答题锁已在运行", State.OK));
+                            "电视已可以正常使用，知守电视端已在运行", State.OK));
                     log("===== 完成，电视已可以正常使用 =====");
                 } else {
                     runOnUiThread(() -> setStatus("安装有失败项",

@@ -255,7 +255,7 @@ public class QuizActivity extends Activity {
             topRow.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView brand = new TextView(this);
-            brand.setText("答题锁");
+            brand.setText("知守儿童端");
             brand.setTextSize(12);
             brand.setTypeface(Typeface.DEFAULT_BOLD);
             brand.setTextColor(Ui.PRIMARY);
@@ -559,6 +559,9 @@ public class QuizActivity extends Activity {
         GuardState.resumeMediaIfPaused(this);   // 2.9.8：答完后恢复播放
         Toast.makeText(this, "答对啦，可以继续使用", Toast.LENGTH_SHORT).show();
         finish();
+        // 5问题②：答对后回到被锁之前的应用（与家长 PIN 放行同口径）。
+        // 以前只 finish()，回退栈落到本任务页/桌面，孩子觉得"答完还停在知守"。
+        GuardState.backToPreviousApp(this);
     }
 
     /** 吞掉返回：答对才能走。 */

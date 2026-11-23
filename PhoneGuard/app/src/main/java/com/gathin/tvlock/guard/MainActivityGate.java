@@ -5,7 +5,7 @@ package com.gathin.tvlock.guard;
  *
  * <p>为什么需要：{@link GameWatcher#selfInForeground} 靠「最近使用时间」猜前台，
  * 视频 App 长时间停在前台、没有新的 MOVE_TO_FOREGROUND 事件时，
- * 会把它误判成「我们自己的 App 在前台」，于是答题锁到点静默跳过 ——
+ * 会把它误判成「我们自己的 App 在前台」，于是知守到点静默跳过 ——
  * 真机表现就是「看视频经常不弹题」。
  *
  * <p>2.6.2：改成**引用计数**。旧版是单个布尔量，只有 MainActivity 注册；
@@ -65,7 +65,7 @@ public final class MainActivityGate {
      * 2.9.42：本 App 是否真有「家长/调试」Activity 在前台。
      *
      * <p>**完全不依赖 UsageStats**。真机实测：视频进小窗后手动切全屏时，
-     * UsageStats 仍返回答题锁包名，导致误判"家长在前台"→ 到点延后弹题。
+     * UsageStats 仍返回知守包名，导致误判"家长在前台"→ 到点延后弹题。
      *
      * <p>现在只看两件事：
      * <ol>
@@ -101,7 +101,7 @@ public final class MainActivityGate {
      * 2.7.5：本 App 内部 Activity 之间跳转的计数。
      *
      * <p>为什么需要：家长在配置页点「打开检测预览」进 CameraPreviewActivity 后，
-     * MainActivity 会走 onUserLeaveHint → revokeEntry() → 变成「答题锁 / 家长验证中…」
+     * MainActivity 会走 onUserLeaveHint → revokeEntry() → 变成「知守 / 家长验证中…」
      * 占位页。等从预览页返回，看到的就是这个没用的页面（用户实测反馈）。
      * 而「离开即失效」的本意是防**切到别的 App**，不是防自己内部跳转。
      * 所以内部跳转期间不撤销家长模式。

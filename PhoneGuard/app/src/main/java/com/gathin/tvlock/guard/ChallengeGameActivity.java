@@ -18,7 +18,7 @@ import org.json.JSONObject;
 /**
  * 闯关游戏页（2.9.68）。
  *
- * <p>**关键约束**：进入本页 = 闯关进行中 —— 强制答题锁不弹、观看时长不累计，
+ * <p>**关键约束**：进入本页 = 闯关进行中 —— 强制知守不弹、观看时长不累计，
  * 但护眼检测与休息计时照常进行（通过 {@link ChallengeGate} 精确控制）。
  * 退出本页立即恢复所有管控。
  *
@@ -87,6 +87,10 @@ public class ChallengeGameActivity extends Activity {
     private TextView teachWrong;
     private TextView teachRight;
     private TextView teachHow;
+    // 4.0.4：答错停留解答页，点「知道了」才出同知识点新题（不再 3 秒自动重做同一道）
+    private Button teachKnowBtn;
+    private String lastWrongAnswer;   // 上一道答错提交的内容，换题时写错题本用
+    private String lastWrongCorrect;  // 上一道正确答案文本，换题时写错题本用
     private TextView progressHint;
     // 3.9.11 书写题：语文默写手写画板 + 英语拼写打字框（每次 showQuestion 重建）
     private HandwritingView writePad;
@@ -227,6 +231,14 @@ public class ChallengeGameActivity extends Activity {
         teachHow.setPadding(0, Ui.dp(this, 8), 0, 0);
         teachPanel.addView(teachHow);
 
+        // 4.0.4：解答页底部「知道了，再练一道」——点了才换同知识点新题重做
+        teachKnowBtn = Ui.primary(this, "知道了，再练一道 →", v -> onKnowAndRetry());
+        android.widget.LinearLayout.LayoutParams tkbp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
+        tkbp.topMargin = Ui.dp(this, 12);
+        teachPanel.addView(teachKnowBtn, tkbp);
+
         // 2.9.70：进度提示（选完自动进入下一题，不再需要手动点按钮）
         progressHint = new TextView(this);
         progressHint.setTextSize(13);
@@ -265,25 +277,34 @@ public class ChallengeGameActivity extends Activity {
             });
         }
 
-        // 3.9.18：进闯关起背景音乐（家长可关、系统静音则不响）
+        // 3.9.18：进闯关背景音乐（家长可关、系统静音则不响）
+        // 5问题④：起播时机后移到首题真正渲染后（见 showQuestion），避免加载中就放、误触发
         audio = new ChallengeAudio(this);
-        audio.start();
         startChallenge();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 2.9.68：闯关进行中 —— 豁免强制答题锁，但护眼/休息不受影响
+        // 2.9.68：闯关进行中 —— 豁免强制知守，但护眼/休息不受影响
         ChallengeGate.onEnter();
-        if (audio != null) audio.resume();
+        // 5问题④：只有本页还活着、且音乐确实在本局起过，才恢复；不再任意 resume 起播
+        if (audio != null && !isFinishing()) audio.resume();
     }
 
     @Override
     protected void onPause() {
         ChallengeGate.onExit();          // 离开闯关立刻恢复所有管控
-        if (audio != null) audio.pause();
+        // 5问题④：离开即停（stop 而非 pause，避免后台常驻）
+        if (audio != null) audio.stop();
         super.onPause();
+    }
+
+    /** 5问题④：部分 ROM 切 App 时 onPause 不回调，onStop 兜底彻底停音乐。 */
+    @Override
+    protected void onStop() {
+        if (audio != null) audio.stop();
+        super.onStop();
     }
 
     @Override
@@ -422,6 +443,11 @@ public class ChallengeGameActivity extends Activity {
             progressText.setText("第 " + (current + 1) + " / " + questions.length() + " 题");
         }
         qText.setText(q.optString("stem", ""));
+        // 5问题④：首题真正渲染后才起 BGM（题目数据已到达、不是加载中），
+        // 且每局只起一次（重做 current 不变/freshDeal=false 不会重复起播）。
+        if (audio != null && current == 0 && freshDeal) {
+            audio.start();
+        }
         optBox.removeAllViews();
         writePad = null;
         writeInput = null;
@@ -686,6 +712,9 @@ public class ChallengeGameActivity extends Activity {
                 rightText = opts.optString(rightIdx);
             }
         }
+        // 4.0.4：记下准确文本，点「知道了」换同知识点题时写错题本（选项已洗牌，坐标不能直接用）
+        lastWrongAnswer = chosenText;
+        lastWrongCorrect = rightText;
         // ① 为什么错：孩子选了什么、正确答案是什么
         teachWrong.setText("你选了「" + (chosenText.isEmpty() ? "—" : chosenText)
                 + "」，正确答案是「" + (rightText.isEmpty() ? "见下" : rightText) + "」");
@@ -774,20 +803,81 @@ public class ChallengeGameActivity extends Activity {
      */
     private void scheduleRetry() {
         retryCount++;
-        if (GuardState.retryOnWrong(this) && retryCount <= 3) {
-            retryPending = true;
-            retryHandler.removeCallbacksAndMessages(null);
-            retryHandler.postDelayed(() -> {
-                if (retryPending && !isFinishing() && !isDestroyed()) {
-                    retryPending = false;
-                    reshuffleCurrent();   // 选择题重排选项；书写题 dealOrder 为空直接跳过
-                    showQuestion(false);  // 重建题：hideTeachPanel 收起答案、清文本/画板
-                }
-            }, 3000L);   // 解答页固定看 3 秒
-        } else {
-            // 重做 3 次仍错（或家长关掉重练）：放行，错题已被服务端记录
-            postAutoNext();
+        // 4.0.4：不再 3 秒后自动重做同一道（孩子会记住选项位置）。
+        // 现在停留在解答页，等孩子自己点「知道了，再练一道」才换同知识点新题。
+        retryPending = true;
+        retryHandler.removeCallbacksAndMessages(null);   // 撤销旧的定时兜底
+        boolean canReplan = GuardState.retryOnWrong(this) && retryCount <= 3;
+        if (teachKnowBtn != null) {
+            teachKnowBtn.setText(canReplan ? "知道了，再练一道 →" : "知道了，继续下一题 →");
+            teachKnowBtn.setVisibility(android.view.View.VISIBLE);
         }
+        if (progressHint != null) {
+            progressHint.setText(canReplan
+                    ? "看懂解析后，点上面按钮再练一道同知识点的题"
+                    : "点上面按钮继续下一题");
+        }
+    }
+
+    /**
+     * 4.0.4：孩子点「知道了」——向服务端请求一道同知识点的新题替换当前题，
+     * 重新渲染让孩子再做；超过重做上限或没有备用题则放行。
+     */
+    private void onKnowAndRetry() {
+        final boolean canReplan = GuardState.retryOnWrong(this) && retryCount <= 3;
+        if (!canReplan) {
+            retryPending = false;
+            hideTeachPanel();
+            postAutoNext();
+            return;
+        }
+        if (teachKnowBtn != null) teachKnowBtn.setEnabled(false);
+        if (progressHint != null) progressHint.setText("正在找同知识点的题…");
+        final org.json.JSONObject cur = questions == null ? null : questions.optJSONObject(current);
+        final String curQid = cur == null ? "" : cur.optString("qid", "");
+        final String answerText = lastWrongAnswer;   // 上一道答错时孩子提交的内容（写错题本用）
+        new Thread(() -> {
+            org.json.JSONObject newQ = null;
+            try {
+                org.json.JSONObject req = new org.json.JSONObject();
+                req.put("token", token);
+                req.put("qid", curQid);
+                if (answerText != null) req.put("answer", answerText);
+                // 4.0.4：把孩子选的/正确答案文本带给服务端写错题本（选项已洗牌，下标不可直接用）
+                if (lastWrongAnswer != null) req.put("chosen_text", lastWrongAnswer);
+                if (lastWrongCorrect != null) req.put("correct_text", lastWrongCorrect);
+                String resp = ConfigSync.challengePost(this,
+                        "/api/v1/challenge/next_same_kp", req.toString());
+                org.json.JSONObject o = new org.json.JSONObject(resp);
+                if (o.optBoolean("ok", false)) newQ = o.optJSONObject("question");
+            } catch (Throwable ignored) {
+            }
+            final org.json.JSONObject replacement = newQ;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                retryPending = false;
+                if (teachKnowBtn != null) teachKnowBtn.setEnabled(true);
+                hideTeachPanel();
+                boolean replaced = false;
+                if (replacement != null && questions != null) {
+                    // 新题的选项已由服务端洗好，客户端映射重置为恒等
+                    try {
+                        questions.put(current, replacement);
+                        replaced = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (replaced) {
+                    if (choices != null && current < choices.length) choices[current] = -1;
+                    if (writeAnswers != null && current < writeAnswers.length) writeAnswers[current] = null;
+                    dealOrder = null;   // showQuestion(false) 会按新选项数重建恒等映射
+                } else {
+                    // 没有备用题 / 网络失败：沿用原重做路径（重排同一道），不卡住
+                    reshuffleCurrent();
+                }
+                showQuestion(false);
+            });
+        }, "next-same-kp").start();
     }
 
     /**
@@ -849,10 +939,10 @@ public class ChallengeGameActivity extends Activity {
                     heartsLeft = Math.max(0, heartsLeft - 1);
                     updateHearts();
                     showWriteTeachPanel(index, submitted, rt);
-                    // 3.9.26：按用户新要求，书写题答错也重做——解答页看满 3 秒后
-                    // showQuestion(false) 会重建打字框/画板并清掉旧答案，孩子凭记忆
-                    // 再写一遍（app 已收起教学面板，无法照抄），答对才下一题。
-                    // 护心照扣、服务端照记错题；最多重做 3 次仍错则放行。
+                    // 4.0.4：记下这次答错提交的内容，点「知道了」换题时写错题本用
+                    lastWrongAnswer = submitted;
+                    // 4.0.4：停留解答页，等孩子点「知道了，再练一道」才换同知识点新题
+                    // （不再 3 秒自动重做同一道）。护心照扣、服务端照记错题。
                     scheduleRetry();
                 }
                 if (comboView != null) {
@@ -874,6 +964,9 @@ public class ChallengeGameActivity extends Activity {
         org.json.JSONObject q = questions == null ? null : questions.optJSONObject(index);
         if (q == null) return;
         String right = rightText == null || rightText.isEmpty() ? "看解析" : rightText;
+        // 4.0.4：记下准确文本，点「知道了」换同知识点题时写错题本用
+        lastWrongAnswer = chosen;
+        lastWrongCorrect = rightText;
         teachWrong.setText("你写的是「" + (chosen.isEmpty() ? "—" : chosen) + "」");
         teachRight.setText("✅ 正确答案：" + right);
         String expl = q.optString("explanation", "").trim();

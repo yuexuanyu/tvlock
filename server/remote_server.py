@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-电视答题锁 · 远程看护服务端（单文件，纯标准库，SQLite，无第三方依赖）
+电视知守 · 远程看护服务端（单文件，纯标准库，SQLite，无第三方依赖）
 
 ════════════════════════════════════════════════════════════════════
 它是干什么的
@@ -2265,7 +2265,7 @@ PRIVACY_VERSION = "2026-11-09"
 # 又不至于无限累积。到期由 purge_expired_children_data() 清理（见本文件同名函数）。
 RETENTION_MONTHS = 12
 PRIVACY_TEXT = (
-    "我们（答题锁）为帮助家长管理孩子观看时长而收集少量儿童信息：年级、每日/累计使用时长、"
+    "我们（知守）为帮助家长管理孩子观看时长而收集少量儿童信息：年级、每日/累计使用时长、"
     "答题记录、游戏管控状态。用途：匹配题库、判断何时触发答题、统计节奏。数据经加密传输，"
     "自更新安装包做证书锁定校验。以上信息自产生之日起保存 " + str(RETENTION_MONTHS) + " 个月，"
     "到期自动删除；未满 14 周岁的信息仅在您（监护人）明示同意后处理。"
@@ -2980,6 +2980,9 @@ class Handler(BaseHTTPRequestHandler):
         # 2.9.69：单题即时判分（孩子答一题立刻知道对错，闯关感的核心）
         if p == "/api/v1/challenge/answer":
             return self.api_challenge_answer()
+        # 4.0.4：答错后按同知识点换一道新题重练（点「知道了」触发）
+        if p == "/api/v1/challenge/next_same_kp":
+            return self.api_challenge_next_same_kp()
         if p == "/api/v1/child/profile":
             return self.api_child_profile()
         if p == "/api/v1/challenge/config":
@@ -3219,7 +3222,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._html(403, "<h3>需要口令</h3><p>用 /teacher/quiz?token=你的口令 打开。</p>")
         html = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>老师出题 · 答题锁</title>
+<title>老师出题 · 知守</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f6fc;font:16px/1.6 -apple-system,"PingFang SC",sans-serif;color:#1a2b44}
 .wrap{max-width:760px;margin:0 auto;padding:16px}
@@ -3237,7 +3240,7 @@ button{border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:
 .hint{font-size:13px;color:#5b6b82}.msg{font-size:14px;margin:8px 0;color:#b3323f;min-height:20px}
 pre{background:#0f1826;color:#d7e3f5;padding:12px;border-radius:10px;overflow:auto;font-size:12px}
 </style></head><body><div class="wrap">
-<h1>🎓 老师出题 · 答题锁</h1>
+<h1>🎓 老师出题 · 知守</h1>
 <div class="card">
 <div class="row">
 <div><label>科目</label><select id="subject"><option>数学</option><option>语文</option><option>英语</option></select></div>
@@ -4405,6 +4408,121 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if right_text:
             resp["right_text"] = right_text
         return self._json(200, resp)
+
+    def api_challenge_next_same_kp(self):
+        """4.0.4：答错后按「同知识点换一道新题」重练。
+
+        用户原话：「答错后要停留在解答页，孩子点知道了，才再出同知识点的题」。
+        原 3.9.26 做法是 3 秒后自动重做同一道（只重排选项）——孩子记住了
+        答案位置，等于没练。现在改为：服务端抽一道**同 kp、没在本会话出现过
+        的新题**，替换当前位置并重新洗牌下发；原错题的作答与掌握度在 answer
+        阶段已写，错题本（/api/v1/mistakes）照样能看到那道做错的题。
+        """
+        import random
+        me = self._api_account()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8192:
+            return self._json(400, {"error": "bad length"})
+        try:
+            b = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        tok = (b.get("token") or "").strip()
+        qid = (b.get("qid") or "").strip()
+        if not tok or not qid:
+            return self._json(400, {"error": "bad params"})
+        with STORE.lock, STORE.conn() as c:
+            sess = c.execute("SELECT * FROM challenge_sessions WHERE token=?",
+                             (tok,)).fetchone()
+            if not sess or sess["status"] != "open" or sess["expires"] < int(time.time()):
+                return self._json(400, {"error": "会话无效或已过期"})
+            if not self._child_of(me["account_id"], sess["child_id"]):
+                return self._json(403, {"error": "无权作答"})
+            qids = json.loads(sess["qids"])
+            if qid not in qids:
+                return self._json(400, {"error": "题目不属于本次会话"})
+            idx = qids.index(qid)
+            wrong = c.execute("SELECT kp,stem,options,answer,answer_text,qtype "
+                              "FROM questions WHERE qid=?", (qid,)).fetchone()
+            kp = (wrong["kp"] or "") if wrong else ""
+            # 4.0.4：换题前先把这道做错的题写一条作答明细，保证错题本看得到
+            #（否则 qid 被替换后 submit 不再覆盖它，这次错误就丢了）。
+            # 客户端手上就有「洗牌后选项」的准确文本，优先用客户端传的；
+            # 数据库里的 options 是原始顺序，坐标系不同，只作回退。
+            client_chosen = str(b.get("chosen_text") or "")
+            client_correct = str(b.get("correct_text") or "")
+            if wrong:
+                wqtype = wrong["qtype"] or "choice"
+                if is_write_qtype(wqtype):
+                    chosen_text = client_chosen or str(b.get("answer") or b.get("text") or "")
+                    correct_text = client_correct or (wrong["answer_text"] or "")
+                    chosen_idx = -1
+                    correct_idx = -1
+                else:
+                    try:
+                        wopts = json.loads(wrong["options"])
+                    except Exception:
+                        wopts = []
+                    ch = b.get("choice")
+                    chosen_idx = ch if isinstance(ch, int) else -1
+                    ai = wrong["answer"] if isinstance(wrong["answer"], int) else -1
+                    correct_idx = ai
+                    chosen_text = client_chosen or (wopts[chosen_idx] if 0 <= chosen_idx < len(wopts) else "")
+                    correct_text = client_correct or (wopts[ai] if 0 <= ai < len(wopts) else "")
+                c.execute("INSERT INTO challenge_answer_details"
+                          "(session_token,child_id,grade,subject,qid,q_index,stem_snapshot,kp,"
+                          "chosen_index,chosen_text,correct_index,correct_text,is_correct,elapsed_ms,answered_at)"
+                          " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)",
+                          (tok, sess["child_id"], sess["grade"], sess["subject"], qid, idx,
+                           wrong["stem"] or "", kp, chosen_idx, chosen_text,
+                           correct_idx, correct_text, int(time.time())))
+            used = set(qids)              # 本会话出现过的全排除，避免换一道还见过
+            cand = []
+            if kp:
+                cand = c.execute(
+                    "SELECT * FROM questions WHERE kp=? AND subject=? AND grade=? "
+                    "AND enabled=1", (kp, sess["subject"], sess["grade"])).fetchall()
+                cand = [q for q in cand if q["qid"] not in used]
+            if not cand:
+                # 这个知识点没有备用题：告诉客户端，由它沿用原重做路径而不是卡死
+                return self._json(404, {"error": "这个知识点暂时没有备用题"})
+            now_ts = int(time.time())
+            due = {}
+            for r in c.execute("SELECT qid, due_at FROM q_mastery WHERE child_id=?",
+                               (sess["child_id"],)).fetchall():
+                due[r["qid"]] = r["due_at"] or 0
+            fresh = [q for q in cand if due.get(q["qid"], 0) <= now_ts]
+            pool = fresh if fresh else cand
+            q = random.choice(pool)
+            qt = q["qtype"] or "choice"
+            qtypes = json.loads(sess["qtypes"]) if sess["qtypes"] else ["choice"] * len(qids)
+            atxts = json.loads(sess["answer_texts"]) if sess["answer_texts"] else [""] * len(qids)
+            orders = json.loads(sess["option_order"])
+            keys = json.loads(sess["answer_key"])
+            if is_write_qtype(qt):
+                nopt, akey = [], -1
+                atxts[idx] = (q["answer_text"] if "answer_text" in q.keys() else "") or ""
+                out_q = {"qid": q["qid"], "stem": q["stem"], "options": [],
+                         "qtype": qt, "explanation": q["explanation"] or ""}
+            else:
+                opts = json.loads(q["options"])
+                oi = list(range(len(opts)))
+                random.shuffle(oi)
+                nopt, akey = oi, oi.index(q["answer"])
+                out_q = {"qid": q["qid"], "stem": q["stem"],
+                         "options": [opts[j] for j in oi], "qtype": "choice",
+                         "explanation": q["explanation"] or ""}
+            qtypes[idx] = qt
+            qids[idx] = q["qid"]
+            orders[idx] = nopt
+            keys[idx] = akey
+            c.execute("UPDATE challenge_sessions SET qids=?, option_order=?, "
+                      "answer_key=?, answer_texts=?, qtypes=? WHERE token=?",
+                      (json.dumps(qids), json.dumps(orders), json.dumps(keys),
+                       json.dumps(atxts), json.dumps(qtypes), tok))
+        return self._json(200, {"ok": True, "question": out_q})
 
     def api_challenge_submit(self):
         """服务端判分：校验 token、一次性、更新榜单（唯一入口）。"""
@@ -5963,7 +6081,7 @@ PAGE_HOME_EMPTY = _page("我的设备 · 电视看护", """
 
 def main():
     global STORE, POLL_INTERVAL_MS, ADMIN_TOKEN
-    ap = argparse.ArgumentParser(description="电视答题锁 远程看护服务端")
+    ap = argparse.ArgumentParser(description="电视知守 远程看护服务端")
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--db", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),

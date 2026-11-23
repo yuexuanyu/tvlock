@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  * <p>为什么不用 mDNS：这台小米电视的 adbd 不广播 `_adb._tcp`，手机端等不到服务发现，
  * 只能主动扫端口。254 个地址 × 40 并发 × 250ms 超时，实测 3~5 秒扫完。
  *
- * <p>优先认 8099：那是电视上我们自己的管理端，能确认「这是装了答题锁的电视」，
+ * <p>优先认 8099：那是电视上我们自己的管理端，能确认「这是装了知守电视端的电视」，
  * 而不只是「某台开了调试的设备」。
  */
 public final class LanScanner {
@@ -72,14 +72,14 @@ public final class LanScanner {
         @Override
         public String toString() {
             if (isOurTv) {
-                return ip + "　✅ 答题锁电视" + (model.isEmpty() ? "" : "（" + model + "）");
+                return ip + "　✅ 知守电视端" + (model.isEmpty() ? "" : "（" + model + "）");
             }
             return ip + "　（开了调试的设备）";
         }
     }
 
     /**
-     * 扫描并返回结果：装了答题锁的电视排在前面。
+     * 扫描并返回结果：装了知守电视端的电视排在前面。
      *
      * @param onProgress 每扫完一批回调一次（已扫数量），可为 null
      */
@@ -144,7 +144,7 @@ public final class LanScanner {
         }
     }
 
-    /** 访问 8099 根路径，看标题是不是「答题锁」。 */
+    /** 访问 8099 根路径，看标题是不是包含「知守」。 */
     private static boolean isOurTv(String ip) {
         try {
             java.net.HttpURLConnection c = (java.net.HttpURLConnection)
@@ -158,7 +158,7 @@ public final class LanScanner {
                     return false;
                 }
                 String s = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
-                return s.contains("答题锁");
+                return s.contains("知守");
             }
         } catch (Exception e) {
             return false;

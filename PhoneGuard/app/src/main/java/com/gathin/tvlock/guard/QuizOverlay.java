@@ -25,7 +25,7 @@ import java.util.List;
  * 在 6.7 寸手机上每个选项 350px 高，像四块砖，还顶出一大块空白。
  * 现在改成：
  * <ul>
- *   <li>顶部「答题锁」品牌行 + 右侧剩余题数，下面是进度圆点（答对几道一眼看到）；</li>
+ *   <li>顶部「知守」品牌行 + 右侧剩余题数，下面是进度圆点（答对几道一眼看到）；</li>
  *   <li>题目放进白卡居中，上下用弹性留白把视线压到题目本身；</li>
  *   <li>四个选项排成 2×2 网格，单手可及，不再占满整屏；</li>
  *   <li>答对：选项转绿并自动进下一题；答错：错的转红、正确项转绿，底部直接写
@@ -405,7 +405,7 @@ public final class QuizOverlay {
             }
             if (android.os.Build.VERSION.SDK_INT >= 23
                     && !android.provider.Settings.canDrawOverlays(app)) {
-                lastError = "没有悬浮窗权限：设置 → 应用 → 答题锁 → 显示在其他应用上层";
+                lastError = "没有悬浮窗权限：设置 → 应用 → 知守 → 显示在其他应用上层";
                 return false;
             }
             LinearLayout box = new LinearLayout(app);
@@ -523,7 +523,7 @@ public final class QuizOverlay {
             // 这里换成一句能照做的（去设置里开「显示在其他应用上层」）。
             if (android.os.Build.VERSION.SDK_INT >= 23
                     && !android.provider.Settings.canDrawOverlays(app)) {
-                lastError = "没有悬浮窗权限：设置 → 应用 → 答题锁 → 显示在其他应用上层";
+                lastError = "没有悬浮窗权限：设置 → 应用 → 知守 → 显示在其他应用上层";
                 return false;
             }
             need = overrideNeed > 0 ? overrideNeed : GuardState.questionsPerRound(app);
@@ -646,7 +646,7 @@ public final class QuizOverlay {
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
 
         TextView brand = new TextView(app);
-        brand.setText("答题锁");
+        brand.setText("知守儿童端");
         brand.setTextSize(13);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         brand.setTextColor(Ui.PRIMARY);
@@ -828,7 +828,7 @@ public final class QuizOverlay {
                 topRow.setGravity(Gravity.CENTER_VERTICAL);
 
                 TextView brand = new TextView(app);
-                brand.setText("答题锁");
+                brand.setText("知守儿童端");
                 brand.setTextSize(12);
                 brand.setTypeface(Typeface.DEFAULT_BOLD);
                 brand.setTextColor(Ui.PRIMARY);
@@ -1149,6 +1149,8 @@ public final class QuizOverlay {
         // 2.9.5：双层保障下，overlay 这层答完要把下面那层 Activity 也收掉，
         // 否则孩子看到两个答题界面叠着。
         QuizActivity.dismissIfOpen();
+        // 5问题②：两层答题 UI 都收掉后，回被锁之前的应用（与 PIN 放行同口径）。
+        GuardState.backToPreviousApp(app);
     }
 
     /** 3.9.2：挣时长按星级给时间，与 QuizActivity.earnedStars 同口径。 */

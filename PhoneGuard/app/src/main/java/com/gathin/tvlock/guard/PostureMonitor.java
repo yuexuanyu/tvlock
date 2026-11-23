@@ -377,7 +377,7 @@ public final class PostureMonitor implements LifecycleOwner {
             pose = PoseLandmarker.createFromOptions(app, opts);
         } catch (Throwable t) {
             // 包里没有模型（2.3.5 起 APK 不再内置）：降级为「先下载，下次再用」，
-            // 不崩、不阻塞答题锁，也不让家长以为开关坏了。
+            // 不崩、不阻塞知守，也不让家长以为开关坏了。
             Log.w(TAG, "姿态模型不可用，尝试下载", t);
             AppCrash.recordHandled(app, "PostureMonitor 模型加载", t);
             ModelAsset.startDownload(app);

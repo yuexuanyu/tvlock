@@ -54,8 +54,8 @@ final class SelfCheck {
 
         // 1 开关
         boolean enabled = GuardState.enabled(act);
-        out.add(new Item("答题锁开关", enabled,
-                enabled ? "已开启" : "关着，什么都不管。上面点「开启答题锁」", null));
+        out.add(new Item("知守守护开关", enabled,
+                enabled ? "已开启" : "关着，什么都不管。上面点「开启知守守护」", null));
 
         // 2 隐私同意
         boolean consent = !ConsentSync.needsConsent(act);
@@ -105,7 +105,7 @@ final class SelfCheck {
 
         // 7 后台限制（MIUI 专属入口；其他 ROM 会落到「应用信息」页）
         out.add(new Item("省电/自启动设置", alive,
-                "小米：设置 → 应用 → 答题锁 → 省电策略「无限制」+ 允许自启动；"
+                "小米：设置 → 应用 → 知守 → 省电策略「无限制」+ 允许自启动；"
                         + "其他品牌找「电池优化」里把我们设成不受限", A_BATTERY));
 
         // 8 免打扰

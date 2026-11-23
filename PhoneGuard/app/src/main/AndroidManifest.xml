@@ -42,7 +42,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="答题锁"
+        android:label="知守"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
@@ -96,7 +96,7 @@
             android:name="com.gathin.tvlock.guard.QuizAccessibilityService"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:label="答题锁">
+            android:label="知守">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
@@ -118,7 +118,7 @@
         <receiver
             android:name="com.gathin.tvlock.guard.GuardAdminReceiver"
             android:exported="true"
-            android:label="答题锁设备管理"
+            android:label="知守"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
                 android:name="android.app.device_admin"

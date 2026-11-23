@@ -93,13 +93,25 @@ public class ChallengeAudio {
         }
     }
 
+    /**
+     * 5问题④：离开闯关页彻底停掉 BGM（不只是 pause）。
+     * 部分 ROM 切 App 时 onPause 不一定回调，onStop 里再调一次 stop 兜底；
+     * stop 后 bgmStarted=false，resume() 也不会误恢复，真正做到"离开即停"。
+     */
+    public void stop() {
+        if (bgm != null && bgmStarted) {
+            try { bgm.stop(); } catch (Throwable ignored) {}
+        }
+        bgmStarted = false;
+    }
+
     public void resume() {
         if (!enabled || released || !audible()) return;
+        // 5问题④：只恢复"本次闯关已经起过、且被 pause 挂起"的 BGM。
+        // 不再在 resume() 里 start()——以前任意一次 onResume（含切回本页、
+        // 从对话框/锁屏返回）都会莫名首次起播，就是"有时候还会触发音乐"的根因。
         if (bgm != null && bgmStarted) {
             try { bgm.start(); } catch (Throwable ignored) {}
-        } else if (!bgmStarted) {
-            // 进来时正好静音、后来取消静音：补起一次
-            start();
         }
     }
 

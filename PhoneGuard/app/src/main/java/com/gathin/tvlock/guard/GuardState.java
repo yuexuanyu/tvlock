@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 手机答题锁的状态与配置。
+ * 手机知守的状态与配置。
  *
  * <h3>计时口径：亮屏即计时</h3>
  * 不再判断「前台是哪个 App」。理由：
@@ -140,9 +140,9 @@ public final class GuardState {
      * 放行后回到之前的 App。
      *
      * <p>2.8.18 真机修复：旧版只 `startActivity(之前的App)` —— 后台启动会被系统拦截，
-     * 而且 returnPkg 为空时直接 return 什么都不做。结果：浮层 hide 了，但答题锁的
-     * MainActivity 还停在前台，家长看到"放行后还是答题锁界面"。
-     * 现在：先尝试拉回原 App，无论如何都用 HOME intent 兜底，把答题锁推到后台。
+     * 而且 returnPkg 为空时直接 return 什么都不做。结果：浮层 hide 了，但知守的
+     * MainActivity 还停在前台，家长看到"放行后还是知守界面"。
+     * 现在：先尝试拉回原 App，无论如何都用 HOME intent 兜底，把知守推到后台。
      */
     /**
      * 2.9.8：答完题 / 家长放行后，恢复之前暂停的视频播放。
@@ -182,7 +182,7 @@ public final class GuardState {
 
     private static final String K_MEDIA_PAUSED = "media_paused_by_guard";
 
-    /** 标记「这次暂停是答题锁发的」，只有它才负责恢复。 */
+    /** 标记「这次暂停是知守发的」，只有它才负责恢复。 */
     /**
      * 2.9.19：把关键状态写进 CAM_DIAG.log（含 logcat），
      * 用于定位「放行后又弹回」这类只在真机出现的时序问题。
@@ -242,7 +242,7 @@ public final class GuardState {
             }
         }
         // 兜底：回桌面。startActivity(HOME) 是系统允许前台应用调用的，
-        // 能把答题锁的 Activity 彻底推到后台，家长不会再看到它。
+        // 能把知守的 Activity 彻底推到后台，家长不会再看到它。
         if (!launched) {
             try {
                 android.content.Intent home = new android.content.Intent(

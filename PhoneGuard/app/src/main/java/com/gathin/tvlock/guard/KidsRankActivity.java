@@ -45,7 +45,7 @@ public class KidsRankActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 看排行也是学习场景，不被答题锁打断（护眼/休息照常）
+        // 看排行也是学习场景，不被知守打断（护眼/休息照常）
         ChallengeGate.onEnter();
     }
 

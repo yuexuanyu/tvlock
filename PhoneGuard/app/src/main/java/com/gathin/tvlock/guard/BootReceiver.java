@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.os.Build;
 
 /**
- * 开机自启：家长开过答题锁的话，重启后自动把前台服务拉起来。
+ * 开机自启：家长开过知守的话，重启后自动把前台服务拉起来。
  *
  * <p>Android 15 起 `BOOT_COMPLETED` 禁止启动 dataSync / camera / mediaPlayback 类型的
  * 前台服务，本应用用的是 `specialUse`，不受这条限制；但仍受厂商自启动管理约束，
