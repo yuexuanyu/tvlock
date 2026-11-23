@@ -1314,6 +1314,40 @@ class Store:
             self.bump_quiz_version()
         return ok
 
+    def batch_update_explanations(self, items):
+        """批量覆盖已有题目的讲解（分步讲解重生成用）。
+
+        import_questions 对已存在 qid 是跳过不覆盖的，重生成讲解必须走这里。
+        items: [{"id"/"qid": "...", "explanation": "① ...\n② ..."}, ...]
+        只更新确实存在的 qid，返回 {received, updated, missing}。
+        全部处理完再 bump_quiz_version 一次（各端下次同步拿到新讲解）。
+        """
+        received = updated = missing = 0
+        con = self._conn()
+        try:
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                received += 1
+                qid = str(it.get("qid") or it.get("id") or "").strip()
+                expl = str(it.get("explanation") or "").strip()
+                if not qid or not expl:
+                    missing += 1
+                    continue
+                cur = con.execute(
+                    "UPDATE questions SET explanation=?, updated=? WHERE qid=?",
+                    (expl, int(time.time()), qid))
+                if cur.rowcount > 0:
+                    updated += 1
+                else:
+                    missing += 1
+            con.commit()
+        finally:
+            con.close()
+        if updated:
+            self.bump_quiz_version()
+        return {"received": received, "updated": updated, "missing": missing}
+
     # ---------- 2.9.52 功能级授权（会员制） ----------
     # 基础功能（计时、答题、休息）永久免费；
     # 两个高级功能需要会员开通或 7 天免费试用：
@@ -3061,6 +3095,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.admin_question_delete()
         if p == "/admin/questions/import":
             return self.admin_questions_import()
+        if p == "/admin/questions/update-expl":
+            return self.admin_batch_update_expl()
         if p == "/admin/rename":
             return self.admin_rename()
         return self._json(404, {"error": "not found"})
@@ -3115,6 +3151,23 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(items, list):
             return self._json(400, {"error": "需要 JSON 数组"})
         return self._json(200, STORE.import_questions(items))
+
+    def admin_batch_update_expl(self):
+        """批量覆盖已有题目的讲解。body 是 [{"id","explanation"},...]，X-Admin-Token。"""
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 8 * 1024 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            items = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "不是合法 JSON"})
+        if not isinstance(items, list):
+            return self._json(400, {"error": "需要 JSON 数组"})
+        if len(items) > 2000:
+            return self._json(400, {"error": "单次最多 2000 条，请分批"})
+        return self._json(200, STORE.batch_update_explanations(items))
 
     def admin_rename(self):
         """改名：登录账号名 + 孩子档案昵称（X-Admin-Token）。

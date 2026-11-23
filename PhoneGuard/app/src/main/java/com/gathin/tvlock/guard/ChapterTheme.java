@@ -1,5 +1,6 @@
 package com.gathin.tvlock.guard;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.widget.TextView;
 import android.graphics.Paint;
@@ -24,6 +25,9 @@ public final class ChapterTheme {
             {0xFF9A3412, 0xFFFFEBD6, 0xFFFFFCFA, 0xFF3B1F0B},   // 橙：词语海
             {0xFF5B21B6, 0xFFEDE4FF, 0xFFFCFAFF, 0xFF2A1450},   // 紫：星空原
     };
+
+    /** 用户可切换的 5 套皮肤名，顺序与 THEMES 一一对应。 */
+    public static final String[] SKIN_NAMES = {"森林", "星际", "海洋", "古城", "霓虹"};
 
     private ChapterTheme() {
     }
@@ -99,5 +103,47 @@ public final class ChapterTheme {
 
     public static int count() {
         return THEMES.length;
+    }
+
+    // ── 用户选定皮肤覆盖层 ─────────────────────────────────
+    // 原有 colorAt/accentAt/... 全部按章节号自动取色，保持不变；
+    // 下面这一组走 effectiveIndex：用户在地图上选了皮肤就以他选的为准，
+    // 没选（-1）时回退到原来的"按章节 no 取模"行为。
+
+    /** 当前生效的皮肤下标（0~4）：用户选定优先，否则按章节号取模。 */
+    public static int effectiveIndex(Context ctx, JSONObject chapter) {
+        int skin = -1;
+        if (ctx != null) {
+            try {
+                skin = GuardState.challengeSkin(ctx);
+            } catch (Throwable ignored) {
+                skin = -1;
+            }
+        }
+        if (skin >= 0 && skin < THEMES.length) {
+            return skin;
+        }
+        int no = chapter == null ? 1 : Math.max(1, chapter.optInt("no", 1));
+        return (no - 1) % THEMES.length;
+    }
+
+    /** 答题页主色（标题/按钮底）。 */
+    public static int gameMain(Context ctx, JSONObject chapter) {
+        return THEMES[effectiveIndex(ctx, chapter)][0];
+    }
+
+    /** 答题页辅色（进度/卡片底）。 */
+    public static int gameAccent(Context ctx, JSONObject chapter) {
+        return THEMES[effectiveIndex(ctx, chapter)][1];
+    }
+
+    /** 答题页背景色。 */
+    public static int gameBg(Context ctx, JSONObject chapter) {
+        return THEMES[effectiveIndex(ctx, chapter)][2];
+    }
+
+    /** 答题页文字色。 */
+    public static int gameInk(Context ctx, JSONObject chapter) {
+        return THEMES[effectiveIndex(ctx, chapter)][3];
     }
 }

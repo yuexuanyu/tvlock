@@ -25,6 +25,7 @@ import org.json.JSONObject;
 public class ChallengeMapActivity extends Activity {
 
     private LinearLayout root;
+    private Button skinBtn;
     private int childId;
     private String subject;
     private String grade;
@@ -73,7 +74,31 @@ public class ChallengeMapActivity extends Activity {
         root.addView(tip);
 
         root.addView(KidsUi.softPill(this, "🔄 刷新地图", 46, v -> loadMap()));
+
+        // 皮肤切换按钮：第 5 个固定控件（标题/提示/刷新/皮肤按钮）。
+        // 点击循环 -1(跟随章节)→0→1→2→3→4→-1，写完立刻重建本页让配色生效。
+        skinBtn = KidsUi.primaryThemed(this, "", KidsUi.CANDY_BLUE, v -> {
+            int next = GuardState.challengeSkin(this) + 1;   // -1 → 0
+            if (next >= ChapterTheme.SKIN_NAMES.length) {
+                next = -1;                                    // 4 → -1
+            }
+            GuardState.setChallengeSkin(this, next);
+            recreate();
+        });
+        root.addView(skinBtn);
+        updateSkinLabel();
         loadMap();
+    }
+
+    /** 按当前选择刷新皮肤按钮文案：🎨 皮肤：跟随章节 / 森林（点此切换）。 */
+    private void updateSkinLabel() {
+        if (skinBtn == null) {
+            return;
+        }
+        int skin = GuardState.challengeSkin(this);
+        String name = skin >= 0 && skin < ChapterTheme.SKIN_NAMES.length
+                ? ChapterTheme.SKIN_NAMES[skin] : "跟随章节";
+        skinBtn.setText("🎨 皮肤：" + name + "（点此切换）");
     }
 
     // 2.9.70：从闯关页回到地图时自动刷新。
@@ -103,8 +128,9 @@ public class ChallengeMapActivity extends Activity {
     }
 
     private void render(String data) {
-        // 清掉旧章节（保留前 4 个固定控件：标题/提示/刷新按钮）
-        while (root.getChildCount() > 4) {
+        // 清掉旧章节（保留前 5 个固定控件：标题/提示/刷新按钮/皮肤按钮）
+        updateSkinLabel();
+        while (root.getChildCount() > 5) {
             root.removeViewAt(root.getChildCount() - 1);
         }
         if (data == null || data.isEmpty()) {

@@ -87,6 +87,10 @@ public class ChallengeGameActivity extends Activity {
     private TextView teachWrong;
     private TextView teachRight;
     private TextView teachHow;
+    /* 5.x：分步讲解——explanation 按行拆成多步，点「下一步」逐步展开（Papermorph 式推演）。 */
+    private Button explainNextBtn;
+    private String[] explainSteps;
+    private int explainStepIdx;
     // 4.0.4：答错停留解答页，点「知道了」才出同知识点新题（不再 3 秒自动重做同一道）
     private Button teachKnowBtn;
     private String lastWrongAnswer;   // 上一道答错提交的内容，换题时写错题本用
@@ -105,6 +109,16 @@ public class ChallengeGameActivity extends Activity {
     private String writeQtype = "choice";
     /** 3.9.18：闯关 BGM + 答对/答错音效（像消消乐）。家长可关、尊重系统静音。 */
     private ChallengeAudio audio;
+
+    /** 皮肤取色用的章节对象（每 5 关一章）。只用于配色，不参与判分/重练/书写/讲解。 */
+    private JSONObject skinChapter() {
+        JSONObject chapter = new JSONObject();
+        try {
+            chapter.put("no", ChapterTheme.chapterNoOf(levelNo));
+        } catch (Throwable ignored) {
+        }
+        return chapter;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -126,7 +140,7 @@ public class ChallengeGameActivity extends Activity {
         practiceId = getIntent().getIntExtra("practice_id", 0);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(KidsUi.PAGE);
+        sv.setBackgroundColor(ChapterTheme.gameBg(this, skinChapter()));
         // 2.9.69：平板横屏用两栏（题干左 / 选项右 2×2），手机竖屏保持单栏。
         final boolean wide = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -159,7 +173,7 @@ public class ChallengeGameActivity extends Activity {
         // 2.9.69：闯关感 —— 关卡标题（第N关 / BOSS）
         levelTitle = new TextView(this);
         levelTitle.setTextSize(20);
-        levelTitle.setTextColor(KidsUi.INK);
+        levelTitle.setTextColor(ChapterTheme.gameInk(this, skinChapter()));
         levelTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         levelTitle.setPadding(0, 0, 0, Ui.dp(this, 4));
         qCol.addView(levelTitle);
@@ -192,7 +206,7 @@ public class ChallengeGameActivity extends Activity {
 
         qText = new TextView(this);
         qText.setTextSize(26);
-        qText.setTextColor(KidsUi.INK);
+        qText.setTextColor(ChapterTheme.gameInk(this, skinChapter()));
         qText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         qText.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
         qCol.addView(qText);
@@ -231,8 +245,18 @@ public class ChallengeGameActivity extends Activity {
         teachHow.setPadding(0, Ui.dp(this, 8), 0, 0);
         teachPanel.addView(teachHow);
 
+        // 5.x：分步讲解「下一步 ▾」——多点几次把讲解一步步展开
+        explainNextBtn = KidsUi.primaryThemed(this, "下一步 ▾",
+                ChapterTheme.gameMain(this, skinChapter()), v -> showNextExplainStep());
+        android.widget.LinearLayout.LayoutParams enp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
+        enp.topMargin = Ui.dp(this, 6);
+        teachPanel.addView(explainNextBtn, enp);
+
         // 4.0.4：解答页底部「知道了，再练一道」——点了才换同知识点新题重做
-        teachKnowBtn = Ui.primary(this, "知道了，再练一道 →", v -> onKnowAndRetry());
+        teachKnowBtn = KidsUi.primaryThemed(this, "知道了，再练一道 →",
+                ChapterTheme.gameMain(this, skinChapter()), v -> onKnowAndRetry());
         android.widget.LinearLayout.LayoutParams tkbp =
                 new android.widget.LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
@@ -251,7 +275,8 @@ public class ChallengeGameActivity extends Activity {
 
         // 「下一题」按钮保留但默认隐藏：仅在网络判分失败时兜底使用
         // 2.9.70：点这个按钮只走兜底路径（网络失败时），正常流程不显示
-        nextBtn = Ui.primary(this, "下一题 →", v -> {
+        nextBtn = KidsUi.primaryThemed(this, "下一题 →",
+                ChapterTheme.gameMain(this, skinChapter()), v -> {
             new android.os.Handler(getMainLooper()).postDelayed(
                     this::advanceAfterAnswer, 350L);
         });
@@ -417,7 +442,8 @@ public class ChallengeGameActivity extends Activity {
             } else {
                 levelTitle.setText((isBoss ? "👾 BOSS 关 · 第 " + levelNo + " 关"
                         : "🎮 第 " + levelNo + " 关") + "  ·  " + subject);
-                levelTitle.setTextColor(isBoss ? KidsUi.CTA_TOP : KidsUi.INK);
+                levelTitle.setTextColor(isBoss ? KidsUi.CTA_TOP
+                        : ChapterTheme.gameInk(this, skinChapter()));
             }
         }
         if (gemView != null && optBox != null) {
@@ -456,6 +482,12 @@ public class ChallengeGameActivity extends Activity {
         writtenTextview = null;
         submitWrittenBtn = null;
         recognizing = false;
+        // 5.x：每题清掉上一题的分步讲解状态，防止残留
+        explainSteps = null;
+        explainStepIdx = 0;
+        if (explainNextBtn != null) {
+            explainNextBtn.setVisibility(android.view.View.GONE);
+        }
         nextBtn.setEnabled(false);
         nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
         nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
@@ -484,7 +516,8 @@ public class ChallengeGameActivity extends Activity {
         }
         for (int disp = 0; disp < optN; disp++) {
             final int idx = dealOrder[disp];   // 展示位置 → 原始下标
-            Button b = Ui.primary(this, opts.optString(idx), v -> {
+            Button b = KidsUi.primaryThemed(this, opts.optString(idx),
+                    ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (answeredThis) {
                     return;              // 本题已作答，忽略重复点击
                 }
@@ -500,7 +533,7 @@ public class ChallengeGameActivity extends Activity {
                 for (int j = 0; j < optBox.getChildCount(); j++) {
                     optBox.getChildAt(j).setEnabled(false);
                     optBox.getChildAt(j).setBackground(
-                            Ui.round(dealOrder[j] == idx ? Ui.PRIMARY : Ui.SOFT, 12, this));
+                            Ui.round(dealOrder[j] == idx ? ChapterTheme.gameMain(this, skinChapter()) : Ui.SOFT, 12, this));
                 }
                 // **单题即时判分**：答对弹跳、答错抖动+标绿正确项
                 judgeAnswer(current, idx, v);
@@ -525,7 +558,8 @@ public class ChallengeGameActivity extends Activity {
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             writeInput.setSingleLine(true);
             optBox.addView(writeInput);
-            Button submit = Ui.primary(this, "提交答案 ✓", v -> {
+            Button submit = KidsUi.primaryThemed(this, "提交答案 ✓",
+                    ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (answeredThis) return;
                 String text = writeInput.getText() == null ? "" : writeInput.getText().toString().trim();
                 if (text.isEmpty()) {
@@ -578,7 +612,8 @@ public class ChallengeGameActivity extends Activity {
             // 「删一字 / 重写本字」行
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            Button del = Ui.primary(this, "删一字", v -> {
+            Button del = KidsUi.primaryThemed(this, "删一字",
+                    ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (writtenText.length() > 0) {
                     writtenText.deleteCharAt(writtenText.length() - 1);
                     refreshWrittenText();
@@ -586,7 +621,8 @@ public class ChallengeGameActivity extends Activity {
                     Toast.makeText(this, "还没有写的字", Toast.LENGTH_SHORT).show();
                 }
             });
-            Button rewrite = Ui.primary(this, "重写本字", v -> {
+            Button rewrite = KidsUi.primaryThemed(this, "重写本字",
+                    ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (writePad != null) writePad.clear();
             });
             LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
@@ -603,7 +639,8 @@ public class ChallengeGameActivity extends Activity {
             writePad.setOnStrokeEndListener(() -> recognizeOneChar());
 
             // 提交（把上屏的所有字一次性交服务端判分）
-            submitWrittenBtn = Ui.primary(this, "提交答案 ✓", v -> {
+            submitWrittenBtn = KidsUi.primaryThemed(this, "提交答案 ✓",
+                    ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (answeredThis || recognizing) return;
                 final String text = writtenText.toString().replaceAll("\\s+", "");
                 if (text.isEmpty()) {
@@ -720,12 +757,75 @@ public class ChallengeGameActivity extends Activity {
                 + "」，正确答案是「" + (rightText.isEmpty() ? "见下" : rightText) + "」");
         // ② 这道题应该是什么：题干 + 正确答案
         teachRight.setText("✅ 正确答案：" + (rightText.isEmpty() ? "看解析" : rightText));
-        // ③ 怎么做：解析（题库 explanation 字段，服务端 start 时已下发）
+        // ③ 怎么做：分步讲解（题库 explanation 字段，服务端 start 时已下发）
         String expl = q.optString("explanation", "").trim();
-        teachHow.setText(expl.isEmpty() ? "📖 这道题记住：" + (rightText.isEmpty() ? "上面那个答案" : rightText)
-                : "📖 怎么想：" + expl);
+        if (expl.isEmpty()) {
+            expl = "📖 这道题记住：" + (rightText.isEmpty() ? "上面那个答案" : rightText);
+        }
+        setupExplainSteps(expl);
+        renderExplainStep();
         teachPanel.setVisibility(android.view.View.VISIBLE);
         KidsUi.pop(teachPanel);
+    }
+
+    /**
+     * 5.x 分步讲解：把 explanation 按行拆成步骤（AI 生成时用 ①②③ 圈号行首）。
+     * 单行老数据自动退化成一步，不显示「下一步」按钮，完全向后兼容。
+     */
+    private void setupExplainSteps(String expl) {
+        explainStepIdx = 0;
+        if (expl == null || expl.trim().isEmpty()) {
+            explainSteps = new String[0];
+            return;
+        }
+        String[] lines = expl.split("\\n");
+        java.util.List<String> steps = new java.util.ArrayList<>();
+        for (String line : lines) {
+            String s = line.trim();
+            if (!s.isEmpty()) {
+                steps.add(s);
+            }
+        }
+        explainSteps = steps.toArray(new String[0]);
+    }
+
+    /** 渲染当前这一步讲解，并更新「下一步」按钮文案。 */
+    private void renderExplainStep() {
+        if (teachHow == null) {
+            return;
+        }
+        int n = explainSteps == null ? 0 : explainSteps.length;
+        if (n == 0) {
+            teachHow.setText("");
+            if (explainNextBtn != null) {
+                explainNextBtn.setVisibility(android.view.View.GONE);
+            }
+            return;
+        }
+        if (explainStepIdx >= n) {
+            explainStepIdx = n - 1;
+        }
+        teachHow.setText(explainSteps[explainStepIdx]);
+        if (explainNextBtn != null) {
+            if (n <= 1) {
+                explainNextBtn.setVisibility(android.view.View.GONE);
+            } else {
+                explainNextBtn.setVisibility(android.view.View.VISIBLE);
+                explainNextBtn.setText(explainStepIdx < n - 1
+                        ? "下一步（" + (explainStepIdx + 1) + "/" + n + "）▾"
+                        : "✅ 讲解完了");
+            }
+        }
+    }
+
+    /** 点「下一步」推进讲解；到底后按钮变灰不再响应。 */
+    private void showNextExplainStep() {
+        if (explainSteps == null || explainStepIdx >= explainSteps.length - 1) {
+            return;
+        }
+        explainStepIdx++;
+        renderExplainStep();
+        KidsUi.pop(teachHow);
     }
 
     private void hideTeachPanel() {
@@ -970,8 +1070,11 @@ public class ChallengeGameActivity extends Activity {
         teachWrong.setText("你写的是「" + (chosen.isEmpty() ? "—" : chosen) + "」");
         teachRight.setText("✅ 正确答案：" + right);
         String expl = q.optString("explanation", "").trim();
-        teachHow.setText(expl.isEmpty() ? "📖 这道题记住：" + right
-                : "📖 怎么想：" + expl);
+        if (expl.isEmpty()) {
+            expl = "📖 这道题记住：" + right;
+        }
+        setupExplainSteps(expl);
+        renderExplainStep();
         teachPanel.setVisibility(android.view.View.VISIBLE);
         KidsUi.pop(teachPanel);
     }

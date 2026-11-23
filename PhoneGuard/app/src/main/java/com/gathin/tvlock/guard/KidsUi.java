@@ -225,6 +225,30 @@ public final class KidsUi {
         return b;
     }
 
+    /**
+     * 主题化主按钮：样式与 {@link Ui#primary} 完全一致（白字、加粗、圆角、高度、
+     * padding、上边距），只把底色换成调用方传入的 color。用于闯关页跟随皮肤换色。
+     * 只新增，不改动任何既有控件样式。
+     */
+    public static Button primaryThemed(Context ctx, String text, int color,
+                                       View.OnClickListener l) {
+        Button b = new Button(ctx);
+        b.setText(text);
+        b.setTextSize(16);
+        b.setAllCaps(false);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.WHITE);
+        b.setBackground(Ui.round(color, Ui.R, ctx));
+        b.setMinHeight(dp(ctx, 52));
+        b.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 10);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
     /** 次要胶囊（白底描边）。 */
     public static Button softPill(Context ctx, String text, int heightDp,
                                   View.OnClickListener l) {
