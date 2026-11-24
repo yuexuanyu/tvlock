@@ -3,7 +3,6 @@ package com.gathin.tvlock.guard;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -195,93 +194,9 @@ public class ChallengeMapActivity extends Activity {
                 root.addView(msg("还没有关卡数据", KidsUi.MUTED));
                 return;
             }
-            for (int i = 0; i < chapters.length(); i++) {
-            final int chapterIdx = i + 1;
-                JSONObject ch = chapters.optJSONObject(i);
-                if (ch == null) {
-                    continue;
-                }
-                // 2.9.69：章节皮肤 —— 每个章节自己的主题色，让地图像"解锁新区域"
-                TextView name = new TextView(this);
-                name.setText("📚 " + ch.optString("name", "章节")
-                        + (chapterHasProgress(ch) ? "  ✨" : ""));
-                name.setTextSize(17);
-                name.setTextColor(ChapterTheme.colorOfChapterNo(
-                        chapterIdx * 5 + 1));
-                name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                name.setPadding(0, KidsUi.dp(this, 12), 0, KidsUi.dp(this, 6));
-                root.addView(name);
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                JSONArray levels = ch.optJSONArray("levels");
-                if (levels != null) {
-                    for (int j = 0; j < levels.length(); j++) {
-                        JSONObject lv = levels.optJSONObject(j);
-                        if (lv == null) {
-                            continue;
-                        }
-                        View node = buildNode(lv);
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                                0, KidsUi.dp(this, 84), 1f);
-                        lp.rightMargin = KidsUi.dp(this, 6);
-                        row.addView(node, lp);
-                    }
-                }
-                root.addView(row);
-            }
-        } catch (Exception e) {
-            root.addView(msg("地图数据异常：" + e.getClass().getSimpleName(), KidsUi.BAD_TXT));
-        }
-    }
-
-    /** 单个关卡节点：显示关号 + 星级，三态用底色区分。 */
-    private android.view.View buildNode(JSONObject lv) {
-        int no = lv.optInt("no", 1);
-        int stars = lv.optInt("stars", 0);
-        boolean locked = lv.optBoolean("locked", false);
-        boolean isBoss = lv.optBoolean("is_boss", false);
-        boolean current = lv.optBoolean("current", false);
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER);
-        int bg;
-        int txtColor;
-        if (locked) {
-            bg = 0xFFE3EAF5;
-            txtColor = KidsUi.MUTED;
-        } else if (isBoss) {
-            bg = KidsUi.CTA_TOP;
-            txtColor = 0xFFFFFFFF;
-        } else if (current) {
-            // 2.9.69：当前关用章节主题色，配合"解锁"的感觉
-            bg = ChapterTheme.colorOfChapterNo(((no - 1) / 5) * 5 + 1);
-            txtColor = 0xFFFFFFFF;
-        } else {
-            bg = KidsUi.OK_BG;
-            txtColor = KidsUi.OK_TXT;
-        }
-        col.setBackground(Ui.round(bg, 16, this));
-
-        TextView num = new TextView(this);
-        num.setText(locked ? "🔒" : (isBoss ? "👾" : (current ? "▶" : String.valueOf(no))));
-        num.setTextSize(20);
-        num.setGravity(Gravity.CENTER);
-        num.setTextColor(txtColor);
-        col.addView(num);
-
-        TextView star = new TextView(this);
-        star.setText(stars > 0 ? repeatStar(stars) : (locked ? "" : "未通关"));
-        star.setTextSize(11);
-        star.setGravity(Gravity.CENTER);
-        star.setTextColor(txtColor);
-        col.addView(star);
-
-        if (!locked) {
-            final int levelNo = no;
-            col.setOnClickListener(v -> {
-                // 从当前关开始挑战（服务端按已闯关数推进，这里只做提示）
+            // 3.9.34 森林魔法地图：整章节点 + 蜿蜒连线交给独立 GameMapView 自绘。
+            // 点击已解锁关卡仍回到下面既有的跳转代码（判分/数据逻辑零改动）。
+            GameMapView map = new GameMapView(this, chapters, levelNo -> {
                 Toast.makeText(this, "开始第 " + levelNo + " 关", Toast.LENGTH_SHORT).show();
                 android.content.Intent it = new android.content.Intent(
                         this, ChallengeGameActivity.class);
@@ -290,31 +205,11 @@ public class ChallengeMapActivity extends Activity {
                 it.putExtra("grade", grade);
                 startActivity(it);
             });
+            root.addView(map, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } catch (Exception e) {
+            root.addView(msg("地图数据异常：" + e.getClass().getSimpleName(), KidsUi.BAD_TXT));
         }
-        return col;
-    }
-
-    /** 该章节是否有已通关关卡（用于显示 ✨）。 */
-    private boolean chapterHasProgress(JSONObject ch) {
-        JSONArray lvs = ch == null ? null : ch.optJSONArray("levels");
-        if (lvs == null) {
-            return false;
-        }
-        for (int i = 0; i < lvs.length(); i++) {
-            JSONObject lv = lvs.optJSONObject(i);
-            if (lv != null && lv.optInt("stars", 0) > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private String repeatStar(int n) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < n; i++) {
-            sb.append("⭐");
-        }
-        return sb.toString();
     }
 
     private TextView msg(String text, int color) {

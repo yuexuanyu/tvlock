@@ -31,6 +31,8 @@ public class ChallengeGameActivity extends Activity {
     private String subject;
     private String grade;
     private int practiceId;
+    /** 4.1.0：书写测试关——只出书写题（默写古诗/拼单词），让孩子立刻能找到可手写的题。 */
+    private boolean onlyWrite;
     /** 2.9.69：闯关感 —— 关卡号/连击/进度宝石/星星。 */
     private int levelNo = 1;
     private boolean isBoss;
@@ -75,6 +77,10 @@ public class ChallengeGameActivity extends Activity {
     // 3.9.9：不能在字段初始化期调用 Context.getMainLooper()——此时 Activity 尚未
     // attach，mBase 为 null，会 NPE（点关卡进不来）。用 Looper 静态方法即可。
     private final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** BUG1 修复：所有「自动翻页」延迟回调共用同一个 Handler，才能一次清干净。
+     *  原来 postAutoNext/nextBtn/doGiveUp 各 new 一个 Handler，各自独立 MessageQueue，
+     *  removeCallbacksAndMessages 清不掉别人排的队 → 旧回调到点偷偷翻页，把讲解面板秒收。 */
+    private final android.os.Handler autoNextHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     /** 同一题连续答错次数，最多重练 3 次就放行，避免死循环挫败。 */
     private int retryCount;
     private int[] elapsed;
@@ -84,9 +90,13 @@ public class ChallengeGameActivity extends Activity {
     private Button nextBtn;
     // 2.9.70：错题教学面板 + 自动前进提示
     private LinearLayout teachPanel;
+    private android.app.AlertDialog teachDlg;  // 4.1.0 教学讲解独立弹窗
     private TextView teachWrong;
     private TextView teachRight;
     private TextView teachHow;
+    /* 4.1.1：富媒体分步讲解——服务端按题生成的 SVG 图示（排队/周长/面积/比多少/平均分），
+       有图时在讲解弹窗里显示，帮孩子看懂"讲到哪步是什么图"。 */
+    private android.webkit.WebView teachDiagram;
     /* 5.x：分步讲解——explanation 按行拆成多步，点「下一步」逐步展开（Papermorph 式推演）。 */
     private Button explainNextBtn;
     /* 3.9.32：分步讲解朗读（系统 TTS，无中文引擎时静默降级）。 */
@@ -144,6 +154,7 @@ public class ChallengeGameActivity extends Activity {
         if (subject == null) subject = "数学";
         if (grade == null) grade = "一年级";
         practiceId = getIntent().getIntExtra("practice_id", 0);
+        onlyWrite = getIntent().getBooleanExtra("only_write", false);
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(ChapterTheme.gameBg(this, skinChapter()));
@@ -230,8 +241,18 @@ public class ChallengeGameActivity extends Activity {
         teachPanel.setPadding(Ui.dp(this, 14), Ui.dp(this, 12),
                 Ui.dp(this, 14), Ui.dp(this, 12));
         teachPanel.setBackground(Ui.round(KidsUi.PANEL_BG, 14, this));
-        oCol.addView(teachPanel, new LinearLayout.LayoutParams(
+        // 4.1.0：教学面板改成独立模态弹窗（原来内联在答题页，容易被误触/自动翻页收起，
+        // 孩子看讲解时"闪一下"就没了）。面板内部所有子 View/按钮逻辑原样保留，
+        // 只是把它放进一个带滚动的 Dialog 容器里；点「知道了」才换题关闭。
+        android.widget.ScrollView teachScroll = new android.widget.ScrollView(this);
+        teachScroll.addView(teachPanel, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.app.AlertDialog.Builder tb = new android.app.AlertDialog.Builder(this);
+        tb.setTitle("📖 这道题怎么做");
+        tb.setView(teachScroll);
+        tb.setCancelable(false);   // 必须点「知道了」才关，避免误触收起看不到讲解
+        teachDlg = tb.create();
+        ThemeKit.apply(teachDlg, this);
 
         teachWrong = new TextView(this);
         teachWrong.setTextSize(15);
@@ -244,6 +265,21 @@ public class ChallengeGameActivity extends Activity {
         teachRight.setTextColor(KidsUi.OK_TXT);
         teachRight.setPadding(0, Ui.dp(this, 6), 0, 0);
         teachPanel.addView(teachRight);
+
+        // 4.1.1：富媒体图示（服务端按题生成的 SVG），有图才显示。
+        try {
+            teachDiagram = new android.webkit.WebView(this);
+            teachDiagram.setBackgroundColor(0x00000000);
+            teachDiagram.getSettings().setJavaScriptEnabled(false);
+            teachDiagram.setVisibility(android.view.View.GONE);
+            android.widget.LinearLayout.LayoutParams dlp =
+                    new android.widget.LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 170));
+            dlp.topMargin = Ui.dp(this, 8);
+            teachPanel.addView(teachDiagram, dlp);
+        } catch (Throwable ignored) {
+            teachDiagram = null;  // WebView 不可用时静默降级为纯文字讲解
+        }
 
         teachHow = new TextView(this);
         teachHow.setTextSize(14);
@@ -270,9 +306,9 @@ public class ChallengeGameActivity extends Activity {
         esp.topMargin = Ui.dp(this, 6);
         teachPanel.addView(explainSpeakBtn, esp);
 
-        // 4.0.4：解答页底部「知道了，再练一道」——点了才换同知识点新题重做
+        // 4.1.1：解答页按钮用温和的绿色底白字（原来跟随章节皮肤=红棕色，孩子反馈太刺眼看不清）
         teachKnowBtn = KidsUi.primaryThemed(this, "知道了，再练一道 →",
-                ChapterTheme.gameMain(this, skinChapter()), v -> onKnowAndRetry());
+                KidsUi.CANDY_TEAL, v -> onKnowAndRetry());
         android.widget.LinearLayout.LayoutParams tkbp =
                 new android.widget.LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 50));
@@ -306,8 +342,8 @@ public class ChallengeGameActivity extends Activity {
         // 2.9.70：点这个按钮只走兜底路径（网络失败时），正常流程不显示
         nextBtn = KidsUi.primaryThemed(this, "下一题 →",
                 ChapterTheme.gameMain(this, skinChapter()), v -> {
-            new android.os.Handler(getMainLooper()).postDelayed(
-                    this::advanceAfterAnswer, 350L);
+            autoNextHandler.removeCallbacksAndMessages(null);
+            autoNextHandler.postDelayed(this::advanceAfterAnswer, 350L);
         });
         nextBtn.setEnabled(false);
         nextBtn.setVisibility(android.view.View.GONE);
@@ -378,6 +414,13 @@ public class ChallengeGameActivity extends Activity {
             explainTts.release();
             explainTts = null;
         }
+        if (teachDlg != null && teachDlg.isShowing()) {
+            try { teachDlg.dismiss(); } catch (Throwable ignored) {}
+        }
+        if (teachDiagram != null) {
+            try { teachDiagram.destroy(); } catch (Throwable ignored) {}
+            teachDiagram = null;
+        }
         super.onDestroy();
     }
 
@@ -393,6 +436,7 @@ public class ChallengeGameActivity extends Activity {
                 // 老客户端不传此标记，只会拿到纯选择题（服务端按此门控）。
                 req.put("supports_write", true);
                 if (practiceId > 0) req.put("practice_id", practiceId);
+                if (onlyWrite) req.put("only_write", true);
                 String resp = ConfigSync.challengePost(this,
                         "/api/v1/challenge/start", req.toString());
                 JSONObject o = new JSONObject(resp);
@@ -461,6 +505,7 @@ public class ChallengeGameActivity extends Activity {
         }
         if (freshDeal) {
             retryHandler.removeCallbacksAndMessages(null);
+            autoNextHandler.removeCallbacksAndMessages(null);  // BUG1：切新题清掉旧的自动翻页
             retryPending = false;
             retryCount = 0;
         }
@@ -539,7 +584,7 @@ public class ChallengeGameActivity extends Activity {
             renderWriteQuestion(q, qt);
             if (progressHint != null) {
                 progressHint.setText("write_en".equals(qt)
-                        ? "拼出单词后点「提交答案」" : "写好后点「识别并提交」");
+                        ? "拼出单词后点「提交答案」" : "逐字写好上屏后点「提交答案」");
             }
             return;
         }
@@ -618,40 +663,46 @@ public class ChallengeGameActivity extends Activity {
             lp.topMargin = Ui.dp(this, 12);
             optBox.addView(submit, lp);
         } else {
-            // 3.9.28 逐字手写板：像输入法手写那样写一个字自动上屏，清空画板写下个字，
-            // 上方显示已写的字 + 「删一字」纠错，孩子自己决定写多少、何时提交。
+            // 4.1.1 逐字手写板：清爽布局——题干收窄、固定正方形大字格居中、按钮一行等高，
+            // 保证字和按钮全部在屏幕内（之前 MATCH_PARENT 宽 + onMeasure 正方形→975px 把按钮挤出屏幕）。
+            qText.setTextSize(20); // 书写题题干常较长，缩小避免占满半屏
             TextView tip = new TextView(this);
-            tip.setText("✍️ 在下面格子里一个字一个字地写，停笔就自动上屏");
+            tip.setText("✍️ 在下面大方格里写一个字，点「确定上字」上屏");
             tip.setTextSize(14);
             tip.setTextColor(KidsUi.MUTED);
             tip.setPadding(0, 0, 0, Ui.dp(this, 6));
             optBox.addView(tip);
 
-            // 已上屏文字（大字号，方便孩子核对写了几个字）
+            // 已上屏文字（方便孩子核对写了几个字）
             writtenTextview = new TextView(this);
-            writtenTextview.setTextSize(30);
+            writtenTextview.setTextSize(26);
             writtenTextview.setTextColor(Ui.INK);
             writtenTextview.setGravity(android.view.Gravity.CENTER);
-            writtenTextview.setPadding(Ui.dp(this, 8), Ui.dp(this, 10),
-                    Ui.dp(this, 8), Ui.dp(this, 10));
+            writtenTextview.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                    Ui.dp(this, 8), Ui.dp(this, 6));
             writtenTextview.setBackground(Ui.round(Ui.SOFT, 12, this));
-            writtenTextview.setMinHeight(Ui.dp(this, 56));
+            writtenTextview.setMinHeight(Ui.dp(this, 48));
             writtenTextview.setText("（还没写字）");
             LinearLayout.LayoutParams wtp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             wtp.bottomMargin = Ui.dp(this, 8);
             optBox.addView(writtenTextview, wtp);
 
-            // 手写画板（停笔自动识别上屏）
+            // 手写画板：固定正方形（宽高都给确定值），水平居中，避免撑出屏幕
             writePad = new HandwritingView(this);
-            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 180));
-            pp.bottomMargin = Ui.dp(this, 8);
+            int padSize = Ui.dp(this, 230);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(padSize, padSize);
+            pp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+            pp.bottomMargin = Ui.dp(this, 10);
             optBox.addView(writePad, pp);
 
-            // 「删一字 / 重写本字」行
+            // 「确定上字 / 删一字 / 重写本字」一行，等高、权重固定，不靠 margin 错位
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
+            int btnH = Ui.dp(this, 50);
+            Button okChar = KidsUi.primaryThemed(this, "确定上字",
+                    ChapterTheme.gameMain(this, skinChapter()), v -> recognizeOneChar());
+            okChar.setLayoutParams(new LinearLayout.LayoutParams(0, btnH, 1.3f));
             Button del = KidsUi.primaryThemed(this, "删一字",
                     ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (writtenText.length() > 0) {
@@ -661,26 +712,25 @@ public class ChallengeGameActivity extends Activity {
                     Toast.makeText(this, "还没有写的字", Toast.LENGTH_SHORT).show();
                 }
             });
-            Button rewrite = KidsUi.primaryThemed(this, "重写本字",
+            del.setLayoutParams(new LinearLayout.LayoutParams(0, btnH, 1f));
+            Button rewrite = KidsUi.primaryThemed(this, "重写",
                     ChapterTheme.gameMain(this, skinChapter()), v -> {
                 if (writePad != null) writePad.clear();
             });
-            LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
-            half.rightMargin = Ui.dp(this, 6);
-            del.setLayoutParams(half);
-            LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
-            half2.leftMargin = Ui.dp(this, 6);
-            rewrite.setLayoutParams(half2);
+            rewrite.setLayoutParams(new LinearLayout.LayoutParams(0, btnH, 1f));
+            row.addView(okChar);
             row.addView(del);
             row.addView(rewrite);
-            optBox.addView(row);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = Ui.dp(this, 8);
+            optBox.addView(row, rowLp);
 
-            // 停笔自动识别：把这一个字加到上屏区，清空画板写下个字。
-            writePad.setOnStrokeEndListener(() -> recognizeOneChar());
+            // 3.9.34：不再停笔自动识别——孩子写完点「确定上字」才上屏，写得更准。
 
             // 提交（把上屏的所有字一次性交服务端判分）
             submitWrittenBtn = KidsUi.primaryThemed(this, "提交答案 ✓",
-                    ChapterTheme.gameMain(this, skinChapter()), v -> {
+                    KidsUi.CANDY_TEAL, v -> {
                 if (answeredThis || recognizing) return;
                 final String text = writtenText.toString().replaceAll("\\s+", "");
                 if (text.isEmpty()) {
@@ -804,8 +854,31 @@ public class ChallengeGameActivity extends Activity {
         }
         setupExplainSteps(expl);
         renderExplainStep();
+        renderDiagram(q);
         teachPanel.setVisibility(android.view.View.VISIBLE);
-        KidsUi.pop(teachPanel);
+        if (teachDlg != null && !teachDlg.isShowing()) {
+            try { teachDlg.show(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 4.1.1：把服务端下发的 SVG 图示渲染进教学弹窗；无图则隐藏，绝不阻塞讲解文字。 */
+    private void renderDiagram(org.json.JSONObject q) {
+        if (teachDiagram == null || q == null) {
+            return;
+        }
+        String svg = q.optString("diagram", "");
+        if (svg == null || svg.trim().isEmpty()) {
+            teachDiagram.setVisibility(android.view.View.GONE);
+            return;
+        }
+        try {
+            String html = "<html><body style='margin:0;background:transparent;'>"
+                    + svg + "</body></html>";
+            teachDiagram.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            teachDiagram.setVisibility(android.view.View.VISIBLE);
+        } catch (Throwable t) {
+            teachDiagram.setVisibility(android.view.View.GONE);
+        }
     }
 
     /**
@@ -925,8 +998,10 @@ public class ChallengeGameActivity extends Activity {
                 ConfigSync.challengePost(this, "/api/v1/challenge/skip", req.toString());
             } catch (Throwable ignored) {
             }
-            runOnUiThread(() -> new android.os.Handler(getMainLooper())
-                    .postDelayed(this::advanceAfterAnswer, 700L));
+            runOnUiThread(() -> {
+                autoNextHandler.removeCallbacksAndMessages(null);
+                autoNextHandler.postDelayed(this::advanceAfterAnswer, 700L);
+            });
         }, "give-up").start();
     }
 
@@ -936,6 +1011,12 @@ public class ChallengeGameActivity extends Activity {
         }
         if (teachPanel != null) {
             teachPanel.setVisibility(android.view.View.GONE);
+        }
+        if (teachDiagram != null) {
+            teachDiagram.setVisibility(android.view.View.GONE);
+        }
+        if (teachDlg != null && teachDlg.isShowing()) {
+            try { teachDlg.dismiss(); } catch (Throwable ignored) {}
         }
     }
 
@@ -982,13 +1063,16 @@ public class ChallengeGameActivity extends Activity {
         if (progressHint != null) {
             progressHint.setText(current == questions.length() - 1 ? "正在交卷…" : "马上进入下一题…");
         }
-        final android.os.Handler h = new android.os.Handler(getMainLooper());
-        h.removeCallbacksAndMessages(null);
-        h.postDelayed(this::advanceAfterAnswer, 1600L);
+        autoNextHandler.removeCallbacksAndMessages(null);
+        autoNextHandler.postDelayed(this::advanceAfterAnswer, 1600L);
     }
 
     private void advanceAfterAnswer() {
         if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        // BUG1：讲解面板还开着（答错等孩子点「知道了」）时，旧回调绝不能偷偷翻页。
+        if (retryPending) {
             return;
         }
         if (current >= questions.length() - 1) {
@@ -1180,8 +1264,11 @@ public class ChallengeGameActivity extends Activity {
         }
         setupExplainSteps(expl);
         renderExplainStep();
+        renderDiagram(q);
         teachPanel.setVisibility(android.view.View.VISIBLE);
-        KidsUi.pop(teachPanel);
+        if (teachDlg != null && !teachDlg.isShowing()) {
+            try { teachDlg.show(); } catch (Throwable ignored) {}
+        }
     }
 
     private void judgeAnswer(int index, int choice, android.view.View clicked) {
@@ -1304,7 +1391,10 @@ public class ChallengeGameActivity extends Activity {
      * 原来只是一个 AlertDialog 文字，孩子完全没有"过关"的感觉。
      */
     private void showResult(boolean passed, int correct, int total, int levels, int stars,
-                            org.json.JSONArray expl) {
+                            org.json.JSONArray expl, int corrected) {
+        // 音乐误触发修复：打完最后一题出结果页时立刻停 BGM，
+        // 不能让闯关音乐在结果页/排行榜继续响，也不能留着等「再试一次」时叠加起播。
+        if (audio != null) audio.stop();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(android.view.Gravity.CENTER);
@@ -1342,6 +1432,10 @@ public class ChallengeGameActivity extends Activity {
             detail.setText("答对 " + correct + " / " + total
                     + "\n累计闯过 " + levels + " 关");
         }
+        // BUG3 4.0.9：如实告诉孩子订正题不算首次分，避免"明明错了一道却全对"的困惑
+        if (corrected > 0) {
+            detail.append("\n（其中 " + corrected + " 题是订正的，订正不计入首次答对）");
+        }
         detail.setTextSize(15);
         detail.setTextColor(KidsUi.MUTED);
         detail.setGravity(android.view.Gravity.CENTER);
@@ -1374,7 +1468,15 @@ public class ChallengeGameActivity extends Activity {
                 tips.setTextColor(KidsUi.MUTED);
                 tips.setLineSpacing(Ui.dp(this, 3), 1f);
                 tips.setPadding(0, Ui.dp(this, 12), 0, 0);
-                box.addView(tips);
+                // 4.0.9：讲解文字限高可滚动——原来错题一多就把底部三个按钮挤出屏幕，
+                // 家长要往下划才看得到。限高后按钮固定在弹窗底部并排展示。
+                android.widget.ScrollView tipScroll = new android.widget.ScrollView(this);
+                tipScroll.addView(tips);
+                LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 132));
+                tsp.topMargin = Ui.dp(this, 6);
+                tipScroll.setLayoutParams(tsp);
+                box.addView(tipScroll);
             }
         }
 
@@ -1526,6 +1628,8 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                 final boolean passed = o.optBoolean("passed", false);
                 final int levels = o.optInt("levels", 0);
                 final int stars = o.optInt("stars", 0);
+                // BUG3 4.0.9：订正题数（订正不算首次分，结果页如实展示）
+                final int corrected = o.optInt("corrected", 0);
                 // 2.9.69：答错讲解（服务端已下发，之前客户端从没用）
                 final org.json.JSONArray expl = o.optJSONArray("explanations");
                 runOnUiThread(() -> {
@@ -1535,7 +1639,7 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                     // 直接结算这一局，不再走 noteStarsEarned 的整星累计，
                     // 否则「3 星」和「1 星」拿到一样的时长
                     GuardState.settleStars(this, stars);
-                    showResult(passed, correct, total, levels, stars, expl);
+                    showResult(passed, correct, total, levels, stars, expl, corrected);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();

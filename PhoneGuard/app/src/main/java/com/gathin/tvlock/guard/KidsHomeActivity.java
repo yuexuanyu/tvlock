@@ -53,7 +53,10 @@ public class KidsHomeActivity extends Activity {
     private TextView doneTitle;
     private LinearLayout doneBox;
     private LinearLayout practiceBox;
+    /** 4.1.1：科目卡行单独持有，切科目时只重画这一行，不再重建整页导致老师关卡闪一下。 */
+    private LinearLayout subRow;
     private int childId;
+    private android.app.AlertDialog pickDlg;  // 4.1.0 书写测试选科目弹窗
     private String nickname;
     private String avatarId;
     private String grade;
@@ -402,32 +405,9 @@ public class KidsHomeActivity extends Activity {
         sh.setPadding(0, KidsUi.dp(this, 16), 0, KidsUi.dp(this, 8));
         root.addView(sh);
 
-        LinearLayout subRow = new LinearLayout(this);
+        subRow = new LinearLayout(this);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
-        final String[] SUB_EMOJI = {"🔢", "📖", "🔤"};
-        for (int i = 0; i < SUBJECTS.length; i++) {
-            final String s2 = SUBJECTS[i];
-            View card = KidsUi.subjectCard(this, i, SUB_EMOJI[i], s2,
-                    s2.equals(subject), 96, v -> {
-                        if (boundToTeacher) {
-                            // 3.9.0：绑了老师，科目由老师安排，不让孩子自己改
-                            Toast.makeText(this, "科目由 " + teacherName + " 安排哦",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        subject = s2;
-                        saveProfile();
-                        refreshProgress();
-                        rebuildSubjectRow();
-                    });
-            if (boundToTeacher) {
-                card.setAlpha(0.55f);      // 视觉上明示「不能自己改」
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, KidsUi.dp(this, 96), 1f);
-            lp.rightMargin = KidsUi.dp(this, 8);
-            subRow.addView(card, lp);
-        }
+        fillSubjectRow();
         root.addView(subRow);
 
         // ④ 巨型 CTA
@@ -447,6 +427,50 @@ public class KidsHomeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 68));
         clp.topMargin = KidsUi.dp(this, 18);
         root.addView(start, clp);
+
+        // 4.1.0：专门的书写测试关 —— 一点全是默写/拼写题，孩子能立刻找到可手写的题。
+        Button writeTest = KidsUi.softPill(this, "✍️ 书写测试（默写/拼写）", 52, v -> {
+            if (!ConfigSync.loggedIn(this)) {
+                Toast.makeText(this, "请家长先在「家长模式」里登录账号", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (nickname.isEmpty()) {
+                showProfileDialog();
+                return;
+            }
+            // 书写题只有语文（默写古诗）和英语（拼单词），数学没有
+            String[] subs = {"语文", "英语"};
+            android.app.AlertDialog.Builder pick = new android.app.AlertDialog.Builder(this);
+            pick.setTitle("✍️ 书写测试 · 选科目");
+            pick.setMessage("语文=默写古诗，英语=拼单词，都是手写/打字题");
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(KidsUi.dp(this, 20), KidsUi.dp(this, 8), KidsUi.dp(this, 20), KidsUi.dp(this, 8));
+            for (String s : subs) {
+                Button sb = KidsUi.softPill(this, s, 52, v2 -> {
+                    Intent it = new Intent(this, ChallengeGameActivity.class);
+                    it.putExtra("child_id", childId);
+                    it.putExtra("subject", s);
+                    it.putExtra("grade", grade);
+                    it.putExtra("only_write", true);
+                    startActivity(it);
+                    if (pickDlg != null) pickDlg.dismiss();
+                });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 52));
+                bp.topMargin = KidsUi.dp(this, 8);
+                box.addView(sb, bp);
+            }
+            pick.setView(box);
+            pick.setNegativeButton("取消", null);
+            pickDlg = pick.create();
+            ThemeKit.apply(pickDlg, this);
+            pickDlg.show();
+        });
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 52));
+        wlp.topMargin = KidsUi.dp(this, 10);
+        root.addView(writeTest, wlp);
 
         // ⑤ 老师布置的关卡 —— 2.9.70 拆成「待完成 / 已完成」两组
         // 原来所有关卡混在一列里，孩子要自己找哪些还没做；分开后先看到该做的。
@@ -558,10 +582,43 @@ public class KidsHomeActivity extends Activity {
         return lp;
     }
 
-    /** 只刷新科目卡选中态，不重建整页（避免滚动位置丢失、老师关卡闪没）。 */
+    /** 4.1.1：填充科目卡行（buildUi 与切科目共用）。 */
+    private void fillSubjectRow() {
+        if (subRow == null) return;
+        subRow.removeAllViews();
+        final String[] SUB_EMOJI = {"🔢", "📖", "🔤"};
+        for (int i = 0; i < SUBJECTS.length; i++) {
+            final String s2 = SUBJECTS[i];
+            View card = KidsUi.subjectCard(this, i, SUB_EMOJI[i], s2,
+                    s2.equals(subject), 96, v -> {
+                        if (boundToTeacher) {
+                            // 3.9.0：绑了老师，科目由老师安排，不让孩子自己改
+                            Toast.makeText(this, "科目由 " + teacherName + " 安排哦",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        subject = s2;
+                        saveProfile();
+                        refreshProgress();
+                        rebuildSubjectRow();
+                    });
+            if (boundToTeacher) {
+                card.setAlpha(0.55f);      // 视觉上明示「不能自己改」
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, KidsUi.dp(this, 96), 1f);
+            lp.rightMargin = KidsUi.dp(this, 8);
+            subRow.addView(card, lp);
+        }
+    }
+
+    /** 4.1.1：切科目只重画科目卡选中态 + 进度文字，绝不重建整页/重拉老师关卡。
+     *  原先这里调 buildUi()+refreshPractices()——buildUi 会清空整页（老师任务区先消失），
+     *  refreshPractices 又异步重拉（老师任务再闪回来），用户看到"切换科目时老师任务闪一下"。
+     *  老师关卡是账号级的，跟当前科目无关，切科目根本不需要动它。 */
     private void rebuildSubjectRow() {
-        buildUi();
-        refreshPractices();
+        fillSubjectRow();
+        refreshProgress();
     }
 
     /** 把档案同步到服务端，成功后进入闯关页。 */

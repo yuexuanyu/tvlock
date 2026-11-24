@@ -371,7 +371,28 @@ public class MainActivity extends Activity {
             }
             dlg.setContentView(box);
             dlg.setCancelable(false);
-            dlg.show();
+            // 4.0.9：生物识别成功回调里系统会关闭 BiometricPrompt 的窗口，
+            // 这时立刻 show() 新 Dialog 会因 Window token 冲突被系统拒绝（部分机型直接
+            // 抛 BadTokenException），原代码 catch 后只写日志 → 家长看不到选择框。
+            // 延迟到下一帧、并确认 Activity 还活着再 show，失败再重试一次。
+            final android.os.Handler h = new android.os.Handler(getMainLooper());
+            final int[] attempts = {0};
+            Runnable showIt = new Runnable() {
+                @Override public void run() {
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        dlg.show();
+                        android.util.Log.i("Guard", "家长豁免时长选择框已显示");
+                    } catch (Throwable t) {
+                        attempts[0]++;
+                        android.util.Log.w("Guard", "豁免时长弹窗第 " + attempts[0] + " 次被拒：" + t);
+                        if (attempts[0] < 3) {
+                            h.postDelayed(this, 400L);
+                        }
+                    }
+                }
+            };
+            h.postDelayed(showIt, 350L);
         } catch (Throwable t) {
             android.util.Log.w("Guard", "豁免时长选择失败：" + t);
         }
