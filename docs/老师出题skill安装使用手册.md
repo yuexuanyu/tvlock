@@ -3,7 +3,7 @@
 > 适用对象：给孩子用「答题锁 / 知守」的老师（或家长）。
 > 这个 Skill 装在 **WorkBuddy** 里，作用是：你说一句话，它按教材或知识点生成练习题、自校验答案、给出一条导入命令；执行那条命令，题目就变成孩子端「老师布置的关卡」。
 > 服务端地址：`https://erazer-msfv41qq.tail77240e.ts.net`
-> 更新时间：2026-11-22（新增「九、发布到 WorkBuddy 官方技能市场」——给想把它分享给所有老师的作者）
+> 更新时间：2026-11-24（第九节补充：审核通过即自动上架、无需手动点上架，附客户端验证步骤）
 
 ---
 
@@ -216,7 +216,9 @@ https://erazer-msfv41qq.tail77240e.ts.net/teacher/quiz?token=<你的admin token>
    - 需要重新打包：`cd 仓库根目录 && python3 -c "import zipfile; z=zipfile.ZipFile('skills/tvlock-teacher-quiz.zip','w',zipfile.ZIP_DEFLATED); z.write('skills/tvlock-teacher-quiz/SKILL.md','tvlock-teacher-quiz/SKILL.md'); z.close()"`
 3. 平台自动解析 zip 生成技能 ID。若解析失败：对照官方文档 https://open.workbuddy.cn/docs/skill 的「技能基础结构」检查 SKILL.md；仍不行发邮件 `openworkbuddy@tencent.com` 或扫开放平台首页社群二维码。
 4. 填市场展示信息：展示名「答题锁老师出题助手」、分类（教育/效率）、头像、服务类目（1–5 个）、中英文简介（frontmatter 里已写好，可直接用）。
-5. 提交审核。审核通过后，全国用户在 WorkBuddy 客户端「专家·技能·连接器 → 技能 → 技能市场」搜「答题锁」或「老师出题」即可安装。
+5. 提交审核。**审核通过即自动上架，无需再手动点「上架」**——开放平台和客户端技能市场是同一后端，审核通过的技能会直接出现在市场里（多位上架者实测确认）。审核结果通过开放平台的消息通知告知。
+
+6. 验证是否上架成功：打开 WorkBuddy 客户端 →「专家·技能·连接器」→「技能」→「技能市场」，搜「答题锁」或「老师出题」，能搜到「答题锁老师出题助手」并点右上「+」安装，即为已上架。若刚通过审核搜不到，多为市场缓存延迟，过一会儿或重启客户端再搜。
 
 ### 9.3 注意
 - **不要走 ClawHub / clawhub.ai**（那是 OpenClaw 的国际站，国内网络常打不开、且不是 WorkBuddy 官方市场）；也不要指望 CodeBuddy 官方市场（那是腾讯审核制仓库，个人 skill 不直接收）。国内可搜索安装的唯一正确渠道 = WorkBuddy 开放平台。
