@@ -106,7 +106,16 @@ public class ChallengeMapActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 4.1.2：闯关地图页也是闯关场景——只护眼+距离检测，不弹答题锁、不计时。
+        // 之前这里漏注册 ChallengeGate，孩子在地图选关时被答题锁打断（用户反馈）。
+        ChallengeGate.onEnter();
         loadMap();
+    }
+
+    @Override
+    protected void onPause() {
+        ChallengeGate.onExit();
+        super.onPause();
     }
 
     private void loadMap() {

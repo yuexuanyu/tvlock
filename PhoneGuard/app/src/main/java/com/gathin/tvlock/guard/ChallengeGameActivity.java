@@ -97,13 +97,15 @@ public class ChallengeGameActivity extends Activity {
     /* 4.1.1：富媒体分步讲解——服务端按题生成的 SVG 图示（排队/周长/面积/比多少/平均分），
        有图时在讲解弹窗里显示，帮孩子看懂"讲到哪步是什么图"。 */
     private android.webkit.WebView teachDiagram;
-    /* 5.x：分步讲解——explanation 按行拆成多步，点「下一步」逐步展开（Papermorph 式推演）。 */
-    private Button explainNextBtn;
-    /* 3.9.32：分步讲解朗读（系统 TTS，无中文引擎时静默降级）。 */
-    private Button explainSpeakBtn;
+    /* 4.1.2：分步讲解改为「自动演示」——所有步骤一次列出，自动逐步高亮+朗读，
+       孩子不用点「下一步」（更符合低龄儿童观看习惯）。 */
+    private Button explainSpeakBtn;   // 改成「🔊 重播讲解」
     private ExplainTts explainTts;
     private String[] explainSteps;
     private int explainStepIdx;
+    private final android.os.Handler explainAutoHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final long EXPLAIN_STEP_MS = 2600L;  // 每步自动停留时长
     // 4.0.4：答错停留解答页，点「知道了」才出同知识点新题（不再 3 秒自动重做同一道）
     private Button teachKnowBtn;
     private String lastWrongAnswer;   // 上一道答错提交的内容，换题时写错题本用
@@ -281,29 +283,23 @@ public class ChallengeGameActivity extends Activity {
             teachDiagram = null;  // WebView 不可用时静默降级为纯文字讲解
         }
 
+        // 4.1.2：讲解一次列出所有步骤（大字、行距宽），自动逐步高亮+朗读，
+        // 孩子不用点「下一步」——符合低龄儿童"看一遍就懂"的观看习惯。
         teachHow = new TextView(this);
-        teachHow.setTextSize(14);
+        teachHow.setTextSize(18);
         teachHow.setTextColor(KidsUi.INK);
-        teachHow.setLineSpacing(Ui.dp(this, 3), 1f);
-        teachHow.setPadding(0, Ui.dp(this, 8), 0, 0);
+        teachHow.setLineSpacing(Ui.dp(this, 8), 1f);
+        teachHow.setPadding(Ui.dp(this, 6), Ui.dp(this, 10),
+                Ui.dp(this, 6), Ui.dp(this, 8));
         teachPanel.addView(teachHow);
 
-        // 5.x：分步讲解「下一步 ▾」——多点几次把讲解一步步展开
-        explainNextBtn = KidsUi.primaryThemed(this, "下一步 ▾",
-                ChapterTheme.gameMain(this, skinChapter()), v -> showNextExplainStep());
-        android.widget.LinearLayout.LayoutParams enp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        enp.topMargin = Ui.dp(this, 6);
-        teachPanel.addView(explainNextBtn, enp);
-
-        // 3.9.32：把当前这一步念出来（低识字孩子不用自己读长句）
-        explainSpeakBtn = KidsUi.primaryThemed(this, "🔊 朗读这一步",
-                ChapterTheme.gameMain(this, skinChapter()), v -> speakCurrentStep());
+        // 4.1.2：想再听一遍时点它重播（自动演示不需要点下一步）
+        explainSpeakBtn = KidsUi.primaryThemed(this, "🔊 再讲一遍",
+                KidsUi.CANDY_TEAL, v -> replayExplain());
         android.widget.LinearLayout.LayoutParams esp =
                 new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        esp.topMargin = Ui.dp(this, 6);
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        esp.topMargin = Ui.dp(this, 8);
         teachPanel.addView(explainSpeakBtn, esp);
 
         // 4.1.1：解答页按钮用温和的绿色底白字（原来跟随章节皮肤=红棕色，孩子反馈太刺眼看不清）
@@ -405,6 +401,8 @@ public class ChallengeGameActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        // 4.1.2：停掉自动讲解定时器
+        explainAutoHandler.removeCallbacksAndMessages(null);
         // 3.9.18：闯关页销毁必须释放播放器，绝不留后台常驻音乐
         if (audio != null) {
             audio.release();
@@ -567,12 +565,11 @@ public class ChallengeGameActivity extends Activity {
         writtenTextview = null;
         submitWrittenBtn = null;
         recognizing = false;
-        // 5.x：每题清掉上一题的分步讲解状态，防止残留
+        // 4.1.2：每题清掉上一题的自动讲解状态，防止残留/上一题的定时高亮串到本题
         explainSteps = null;
         explainStepIdx = 0;
-        if (explainNextBtn != null) {
-            explainNextBtn.setVisibility(android.view.View.GONE);
-        }
+        explainAutoHandler.removeCallbacksAndMessages(null);
+        if (explainTts != null) explainTts.stop();
         nextBtn.setEnabled(false);
         nextBtn.setAlpha(0.45f);      // 未选答案时置灰，孩子一眼看出不能点
         nextBtn.setText(current == questions.length() - 1 ? "交卷 ✓" : "下一题 →");
@@ -882,10 +879,12 @@ public class ChallengeGameActivity extends Activity {
     }
 
     /**
-     * 5.x 分步讲解：把 explanation 按行拆成步骤（AI 生成时用 ①②③ 圈号行首）。
-     * 单行老数据自动退化成一步，不显示「下一步」按钮，完全向后兼容。
+     * 4.1.2 自动演示讲解：把 explanation 按行拆成步骤（AI 用 ①②③ 圈号行首）。
+     * 单行老数据自动退化成一步，完全向后兼容。
      */
     private void setupExplainSteps(String expl) {
+        explainAutoHandler.removeCallbacksAndMessages(null);
+        if (explainTts != null) explainTts.stop();
         explainStepIdx = 0;
         if (expl == null || expl.trim().isEmpty()) {
             explainSteps = new String[0];
@@ -902,7 +901,7 @@ public class ChallengeGameActivity extends Activity {
         explainSteps = steps.toArray(new String[0]);
     }
 
-    /** 渲染当前这一步讲解，并更新「下一步」按钮文案。 */
+    /** 4.1.2：一次列出全部步骤，从第 1 步开始自动高亮+朗读（无需点下一步）。 */
     private void renderExplainStep() {
         if (teachHow == null) {
             return;
@@ -910,57 +909,100 @@ public class ChallengeGameActivity extends Activity {
         int n = explainSteps == null ? 0 : explainSteps.length;
         if (n == 0) {
             teachHow.setText("");
-            if (explainNextBtn != null) {
-                explainNextBtn.setVisibility(android.view.View.GONE);
-            }
-            if (explainSpeakBtn != null) {
-                explainSpeakBtn.setVisibility(android.view.View.GONE);
-            }
+            if (explainSpeakBtn != null) explainSpeakBtn.setVisibility(android.view.View.GONE);
             return;
         }
-        if (explainStepIdx >= n) {
-            explainStepIdx = n - 1;
+        // 所有步骤一次列出，每步一行、大字宽行距
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) all.append("\n");
+            all.append(explainSteps[i]);
         }
-        teachHow.setText(explainSteps[explainStepIdx]);
-        if (explainNextBtn != null) {
-            if (n <= 1) {
-                explainNextBtn.setVisibility(android.view.View.GONE);
-            } else {
-                explainNextBtn.setVisibility(android.view.View.VISIBLE);
-                explainNextBtn.setText(explainStepIdx < n - 1
-                        ? "下一步（" + (explainStepIdx + 1) + "/" + n + "）▾"
-                        : "✅ 讲解完了");
-            }
-        }
+        teachHow.setText(all.toString());
         if (explainSpeakBtn != null) {
-            boolean canSpeak = explainTts != null && explainTts.enabled();
-            explainSpeakBtn.setVisibility(canSpeak ? android.view.View.VISIBLE : android.view.View.GONE);
+            explainSpeakBtn.setVisibility(
+                    explainTts != null && explainTts.enabled() ? android.view.View.VISIBLE : android.view.View.GONE);
         }
+        explainStepIdx = 0;
+        highlightCurrentStep();
+        scheduleNextStep();
     }
 
-    /** 3.9.32：朗读当前这一步；设备没有中文 TTS 时给一条提示，不打断答题。 */
-    private void speakCurrentStep() {
-        if (explainTts == null || explainSteps == null
+    /** 高亮当前步：给对应行加浅色底 + 加粗放大，并朗读这一步。 */
+    private void highlightCurrentStep() {
+        if (teachHow == null || explainSteps == null
                 || explainStepIdx < 0 || explainStepIdx >= explainSteps.length) {
             return;
         }
+        CharSequence full = teachHow.getText();
+        if (full == null) return;
         String step = explainSteps[explainStepIdx];
-        if (!explainTts.speak(step)) {
-            Toast.makeText(this, "这台设备暂时不能朗读，看看上面的文字吧", Toast.LENGTH_SHORT).show();
+        int st = indexOfOccurrence(full.toString(), step, explainStepIdx);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(full);
+        // 清掉上一步高亮
+        for (android.text.style.BackgroundColorSpan sp :
+                sb.getSpans(0, sb.length(), android.text.style.BackgroundColorSpan.class)) {
+            sb.removeSpan(sp);
+        }
+        for (android.text.style.StyleSpan sp :
+                sb.getSpans(0, sb.length(), android.text.style.StyleSpan.class)) {
+            sb.removeSpan(sp);
+        }
+        for (android.text.style.RelativeSizeSpan sp :
+                sb.getSpans(0, sb.length(), android.text.style.RelativeSizeSpan.class)) {
+            sb.removeSpan(sp);
+        }
+        if (st >= 0 && st + step.length() <= sb.length()) {
+            int en = st + step.length();
+            sb.setSpan(new android.text.style.BackgroundColorSpan(0x333F7DD8), st, en,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), st, en,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.RelativeSizeSpan(1.06f), st, en,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        teachHow.setText(sb);
+        // 自动朗读当前步（设备无 TTS 时静默，靠高亮文字也能看）
+        if (explainTts != null) {
+            explainTts.stop();
+            explainTts.speak(step);
         }
     }
 
-    /** 点「下一步」推进讲解；到底后按钮变灰不再响应。 */
-    private void showNextExplainStep() {
+    /** 找第 idx 个 step 在全文里的位置（圈号文本可能重复，按出现次序取）。 */
+    private static int indexOfOccurrence(String text, String sub, int idx) {
+        int from = 0;
+        for (int i = 0; i <= idx; i++) {
+            int p = text.indexOf(sub, from);
+            if (p < 0) return -1;
+            if (i == idx) return p;
+            from = p + sub.length();
+        }
+        return -1;
+    }
+
+    /** 排下一步自动高亮；到最后一步就停。 */
+    private void scheduleNextStep() {
+        explainAutoHandler.removeCallbacksAndMessages(null);
         if (explainSteps == null || explainStepIdx >= explainSteps.length - 1) {
             return;
         }
-        explainStepIdx++;
-        if (explainTts != null) {
-            explainTts.stop();
-        }
-        renderExplainStep();
-        KidsUi.pop(teachHow);
+        explainAutoHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            explainStepIdx++;
+            highlightCurrentStep();
+            scheduleNextStep();
+        }, EXPLAIN_STEP_MS);
+    }
+
+    /** 点「再讲一遍」：从头重新自动演示。 */
+    private void replayExplain() {
+        if (explainSteps == null || explainSteps.length == 0) return;
+        explainAutoHandler.removeCallbacksAndMessages(null);
+        if (explainTts != null) explainTts.stop();
+        explainStepIdx = 0;
+        highlightCurrentStep();
+        scheduleNextStep();
     }
 
     /** 3.9.32：「我不会 / 没学过」二选一，比让孩子瞎猜好。 */
@@ -1006,6 +1048,8 @@ public class ChallengeGameActivity extends Activity {
     }
 
     private void hideTeachPanel() {
+        // 4.1.2：关面板时停掉自动演示，防止步骤高亮跑到下一题
+        explainAutoHandler.removeCallbacksAndMessages(null);
         if (explainTts != null) {
             explainTts.stop();
         }

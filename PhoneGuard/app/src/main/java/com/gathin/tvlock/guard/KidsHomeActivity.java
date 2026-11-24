@@ -398,7 +398,8 @@ public class KidsHomeActivity extends Activity {
 
         // ③ 科目卡（彩色卡片，不是按钮）
         TextView sh = new TextView(this);
-        sh.setText(boundToTeacher ? ("📚 " + teacherName + " 安排的科目") : "选择科目");
+        // 4.1.2：绑了老师也能自己选普通闯关科目（老师关卡是额外布置的，不影响自由闯关）
+        sh.setText("选择科目");
         sh.setTextSize(17);
         sh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         sh.setTextColor(KidsUi.INK);
@@ -428,49 +429,7 @@ public class KidsHomeActivity extends Activity {
         clp.topMargin = KidsUi.dp(this, 18);
         root.addView(start, clp);
 
-        // 4.1.0：专门的书写测试关 —— 一点全是默写/拼写题，孩子能立刻找到可手写的题。
-        Button writeTest = KidsUi.softPill(this, "✍️ 书写测试（默写/拼写）", 52, v -> {
-            if (!ConfigSync.loggedIn(this)) {
-                Toast.makeText(this, "请家长先在「家长模式」里登录账号", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (nickname.isEmpty()) {
-                showProfileDialog();
-                return;
-            }
-            // 书写题只有语文（默写古诗）和英语（拼单词），数学没有
-            String[] subs = {"语文", "英语"};
-            android.app.AlertDialog.Builder pick = new android.app.AlertDialog.Builder(this);
-            pick.setTitle("✍️ 书写测试 · 选科目");
-            pick.setMessage("语文=默写古诗，英语=拼单词，都是手写/打字题");
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setPadding(KidsUi.dp(this, 20), KidsUi.dp(this, 8), KidsUi.dp(this, 20), KidsUi.dp(this, 8));
-            for (String s : subs) {
-                Button sb = KidsUi.softPill(this, s, 52, v2 -> {
-                    Intent it = new Intent(this, ChallengeGameActivity.class);
-                    it.putExtra("child_id", childId);
-                    it.putExtra("subject", s);
-                    it.putExtra("grade", grade);
-                    it.putExtra("only_write", true);
-                    startActivity(it);
-                    if (pickDlg != null) pickDlg.dismiss();
-                });
-                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 52));
-                bp.topMargin = KidsUi.dp(this, 8);
-                box.addView(sb, bp);
-            }
-            pick.setView(box);
-            pick.setNegativeButton("取消", null);
-            pickDlg = pick.create();
-            ThemeKit.apply(pickDlg, this);
-            pickDlg.show();
-        });
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 52));
-        wlp.topMargin = KidsUi.dp(this, 10);
-        root.addView(writeTest, wlp);
+        // 4.1.2：书写测试入口已去掉（书写题已混入正常闯关，孩子正常玩就能遇到手写的题）
 
         // ⑤ 老师布置的关卡 —— 2.9.70 拆成「待完成 / 已完成」两组
         // 原来所有关卡混在一列里，孩子要自己找哪些还没做；分开后先看到该做的。
@@ -591,20 +550,12 @@ public class KidsHomeActivity extends Activity {
             final String s2 = SUBJECTS[i];
             View card = KidsUi.subjectCard(this, i, SUB_EMOJI[i], s2,
                     s2.equals(subject), 96, v -> {
-                        if (boundToTeacher) {
-                            // 3.9.0：绑了老师，科目由老师安排，不让孩子自己改
-                            Toast.makeText(this, "科目由 " + teacherName + " 安排哦",
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
+                        // 4.1.2：普通闯关科目始终可自选，绑了老师也一样（老师关卡在下方单独进）
                         subject = s2;
                         saveProfile();
                         refreshProgress();
                         rebuildSubjectRow();
                     });
-            if (boundToTeacher) {
-                card.setAlpha(0.55f);      // 视觉上明示「不能自己改」
-            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, KidsUi.dp(this, 96), 1f);
             lp.rightMargin = KidsUi.dp(this, 8);
