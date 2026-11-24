@@ -837,15 +837,17 @@ def badges_of(cleared, total_stars, best_streak=0):
     <p>只做"看得懂、摸得到"的成就，不做刷量型勋章。
     """
     out = []
-    def add(key, name, icon, got):
-        out.append({"key": key, "name": name, "icon": icon, "got": bool(got)})
-    add("first", "初出茅庐", "🌱", cleared >= 1)
-    add("ten", "十关小将", "🎖", cleared >= 10)
-    add("thirty", "三十而立", "🏅", cleared >= 30)
-    add("star15", "星光闪闪", "✨", total_stars >= 15)
-    add("star45", "星海遨游", "🌟", total_stars >= 45)
-    add("boss", "Boss 克星", "👾", cleared >= 5)      # 第5关是 boss
-    add("perfect", "全对达人", "💯", best_streak >= 1)  # 有过全对
+    # 4.1.3：每枚勋章带一句「怎么解锁」，客户端点未解锁勋章时显示，免去家长猜规则。
+    def add(key, name, icon, got, hint):
+        out.append({"key": key, "name": name, "icon": icon,
+                    "got": bool(got), "hint": hint})
+    add("first", "初出茅庐", "🌱", cleared >= 1, "闯过第 1 关就能拿到")
+    add("ten", "十关小将", "🎖", cleared >= 10, "累计闯过 10 关")
+    add("thirty", "三十而立", "🏅", cleared >= 30, "累计闯过 30 关")
+    add("star15", "星光闪闪", "✨", total_stars >= 15, "累计拿到 15 颗星星（每关最多 3 颗）")
+    add("star45", "星海遨游", "🌟", total_stars >= 45, "累计拿到 45 颗星星")
+    add("boss", "Boss 克星", "👾", cleared >= 5, "闯过第 5 关的 Boss")
+    add("perfect", "全对达人", "💯", best_streak >= 1, "有一次整关全部答对")
     return out
 
 
@@ -4804,8 +4806,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
             no = i + 1
             st = stars_of(r["correct"], r["total"])
             best[no] = max(best.get(no, 0), st)
-        cleared = len(rows)
-        total_levels = max(10, cleared + 3)     # 至少显示到当前+2
+        total_attempts = len(rows)              # 提交次数（地图关卡进度仍按它排关号，保持历史兼容）
+        # 4.1.3：勋章用的"闯过关数"应只数真正过关(passed=1)的提交。
+        # 原来 cleared=len(rows) 把没过关的提交也算上，孩子反复交卷没过也涨勋章，
+        # 家长感觉"勋章依据不对"——根因就在这。地图进度仍用 total_attempts 避免错乱。
+        cleared = sum(1 for r in rows if r["passed"])
+        total_levels = max(10, total_attempts + 3)   # 至少显示到当前+2
         CHAP = 5
         chapters = []
         for start in range(1, total_levels + 1, CHAP):
@@ -4815,8 +4821,9 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                     "no": no,
                     "stars": best.get(no, 0),
                     "is_boss": (no % CHAP == 0),
-                    "locked": no > cleared + 1,
-                    "current": no == cleared + 1,
+                    # 地图解锁进度仍按提交次数（历史口径，不变），不用勋章的过关数
+                    "locked": no > total_attempts + 1,
+                    "current": no == total_attempts + 1,
                 })
             chapters.append({"name": "第 %d 章" % ((start - 1) // CHAP + 1), "levels": lv})
         # 2.9.69：勋章（全部由服务端算）

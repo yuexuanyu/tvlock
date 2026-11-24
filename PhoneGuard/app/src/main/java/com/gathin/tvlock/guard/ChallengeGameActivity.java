@@ -981,18 +981,32 @@ public class ChallengeGameActivity extends Activity {
         return -1;
     }
 
+    /**
+     * 4.1.3：按这一步的字数算朗读停留时长（中文 TTS 约 4 字/秒），
+     * 固定 2600ms 会把长句子的尾巴掐掉——用户反馈"读第一句后面四五个字没读"。
+     */
+    private static long explainStepDelayMs(String step) {
+        if (step == null) return EXPLAIN_STEP_MS;
+        int n = step.replaceAll("\\s", "").length();
+        long ms = (long) n * 240L + 1000L;   // 每字约 240ms + 1 秒收尾
+        if (ms < EXPLAIN_STEP_MS) ms = EXPLAIN_STEP_MS;
+        if (ms > 14000L) ms = 14000L;
+        return ms;
+    }
+
     /** 排下一步自动高亮；到最后一步就停。 */
     private void scheduleNextStep() {
         explainAutoHandler.removeCallbacksAndMessages(null);
         if (explainSteps == null || explainStepIdx >= explainSteps.length - 1) {
             return;
         }
+        long delay = explainStepDelayMs(explainSteps[explainStepIdx]);
         explainAutoHandler.postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
             explainStepIdx++;
             highlightCurrentStep();
             scheduleNextStep();
-        }, EXPLAIN_STEP_MS);
+        }, delay);
     }
 
     /** 点「再讲一遍」：从头重新自动演示。 */
@@ -1005,20 +1019,45 @@ public class ChallengeGameActivity extends Activity {
         scheduleNextStep();
     }
 
-    /** 3.9.32：「我不会 / 没学过」二选一，比让孩子瞎猜好。 */
+    /**
+     * 4.1.3：「我不会 / 没学过」——改成自定义按钮列表。
+     * 根因：原用 AlertDialog.Builder.setItems()，在知守答题锁叠加场景下
+     * 列表项不渲染（只剩标题），孩子点「没学过」根本没选中 → 不跳过（用户反馈）。
+     * 全工程多处已踩过这个坑，一律用自定义 LinearLayout + 按钮。
+     */
     private void showGiveUpDialog() {
         if (answeredThis) return;
-        final String[] items = {"这题我不会做", "这个我还没学过", "再想想"};
-        final int[] pick = {-1};
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("哪一步卡住了？")
-                .setItems(items, (d, w) -> pick[0] = w)
-                .setPositiveButton("确定", (d, w) -> {
-                    if (pick[0] == 0) doGiveUp("我不会");
-                    else if (pick[0] == 1) doGiveUp("没学过");
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final android.app.AlertDialog d = new android.app.AlertDialog.Builder(this).create();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, p, p, p);
+        TextView title = new TextView(this);
+        title.setText("哪一步卡住了？");
+        title.setTextSize(18);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(KidsUi.INK);
+        title.setPadding(0, 0, 0, Ui.dp(this, 10));
+        box.addView(title);
+        Button b1 = KidsUi.primaryThemed(this, "这题我不会做", KidsUi.CANDY_TEAL, v -> {
+            d.dismiss(); doGiveUp("我不会");
+        });
+        Button b2 = KidsUi.primaryThemed(this, "这个我还没学过", KidsUi.CANDY_TEAL, v -> {
+            d.dismiss(); doGiveUp("没学过");
+        });
+        Button b3 = KidsUi.primaryThemed(this, "再想想", KidsUi.CANDY_BLUE, v -> d.dismiss());
+        for (Button b : new Button[]{b1, b2, b3}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
+            lp.bottomMargin = Ui.dp(this, 8);
+            b.setLayoutParams(lp);
+            box.addView(b);
+        }
+        d.setContentView(box);
+        if (explainTts != null) {
+            try { ThemeKit.apply(d, this); } catch (Throwable ignored) {}
+        }
+        d.show();
     }
 
     /**
@@ -1041,8 +1080,13 @@ public class ChallengeGameActivity extends Activity {
             } catch (Throwable ignored) {
             }
             runOnUiThread(() -> {
+                // 4.1.3：点「没学过/我不会」= 明确跳过本题，必须清掉答错留下的
+                // retryPending 守卫，否则 advanceAfterAnswer 会被 `if(retryPending) return`
+                // 挡住，孩子点了没反应（用户反馈"点了没学过没跳过"）。
+                retryPending = false;
+                hideTeachPanel();
                 autoNextHandler.removeCallbacksAndMessages(null);
-                autoNextHandler.postDelayed(this::advanceAfterAnswer, 700L);
+                autoNextHandler.postDelayed(this::advanceAfterAnswer, 500L);
             });
         }, "give-up").start();
     }

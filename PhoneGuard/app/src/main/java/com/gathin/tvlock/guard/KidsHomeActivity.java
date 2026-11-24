@@ -67,6 +67,37 @@ public class KidsHomeActivity extends Activity {
     private int dailyLeft = 0;
     private int dailyDone = 0;
     private TextView todayLine;
+    /** 4.1.3：「今日还差」数字 View，切换科目时先用本地缓存秒变，不等网络。 */
+    private TextView todayLeftNum;
+    /** 4.1.3：按日期缓存每科今日剩余题数，切科目/离线秒显。 */
+    private String todayKey() {
+        String day = new java.text.SimpleDateFormat("yyyy-MM-dd",
+                java.util.Locale.US).format(new java.util.Date());
+        return "kid_daily_left_" + subject + "_" + day;
+    }
+    private int readDailyCache(int fallback) {
+        try {
+            android.content.SharedPreferences p = getSharedPreferences("guard", MODE_PRIVATE);
+            String day = new java.text.SimpleDateFormat("yyyy-MM-dd",
+                    java.util.Locale.US).format(new java.util.Date());
+            String k = "kid_daily_cached_day";
+            if (day.equals(p.getString(k, ""))) {
+                return p.getInt(todayKey(), fallback);
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+    private void writeDailyCache(int left) {
+        try {
+            android.content.SharedPreferences p = getSharedPreferences("guard", MODE_PRIVATE);
+            String day = new java.text.SimpleDateFormat("yyyy-MM-dd",
+                    java.util.Locale.US).format(new java.util.Date());
+            p.edit().putString("kid_daily_cached_day", day)
+                    .putInt(todayKey(), left).apply();
+        } catch (Throwable ignored) {
+        }
+    }
     /** 3.9.0：绑了老师 → 科目/年级由老师定，孩子不能自己改。 */
     private boolean boundToTeacher = false;
     private String teacherName = "";
@@ -389,6 +420,12 @@ public class KidsHomeActivity extends Activity {
                 {String.valueOf(starsNow), "⭐ 星级"},
                 {starsNow >= 5 ? "达人" : "新手", "🏅 称号"}
         });
+        // 4.1.3：记住「今日还差」数字 View，切科目时先用本地缓存秒变（不等网络）
+        try {
+            todayLeftNum = (TextView) ((LinearLayout) stat.getChildAt(0)).getChildAt(0);
+        } catch (Throwable ignored) {
+            todayLeftNum = null;
+        }
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = KidsUi.dp(this, 12);
@@ -553,8 +590,13 @@ public class KidsHomeActivity extends Activity {
                         // 4.1.2：普通闯关科目始终可自选，绑了老师也一样（老师关卡在下方单独进）
                         subject = s2;
                         saveProfile();
-                        refreshProgress();
-                        rebuildSubjectRow();
+                        // 4.1.3：先用本地缓存把「今日还差」秒变，再静默后台刷新，
+                        // 不再连发 2 次 refreshProgress（原来点击1次+rebuild里1次=8个串行请求）。
+                        int cached = readDailyCache(-1);
+                        if (cached >= 0 && todayLeftNum != null) {
+                            todayLeftNum.setText(cached > 0 ? String.valueOf(cached) : "✓");
+                        }
+                        rebuildSubjectRow();   // 内部只调用一次 refreshProgress
                     });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, KidsUi.dp(this, 96), 1f);
@@ -569,7 +611,7 @@ public class KidsHomeActivity extends Activity {
      *  老师关卡是账号级的，跟当前科目无关，切科目根本不需要动它。 */
     private void rebuildSubjectRow() {
         fillSubjectRow();
-        refreshProgress();
+        refreshProgress();   // 4.1.3：只在这里刷新一次（原来点击回调里还多一次）
     }
 
     /** 把档案同步到服务端，成功后进入闯关页。 */
@@ -983,6 +1025,7 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                 JSONObject d = new JSONObject(dResp);
                 dailyLeft = d.optInt("left", 0);
                 dailyDone = d.optInt("answered", 0);
+                writeDailyCache(dailyLeft);   // 4.1.3：缓存，供下次切科目秒显
             } catch (Throwable ignored) {
             }
             final String t = txt;

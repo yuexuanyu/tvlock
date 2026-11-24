@@ -315,14 +315,21 @@ public class MainActivity extends Activity {
      * 选「不豁免」就清掉，立即恢复计时。
      */
     private void askExemptDuration() {
+        // 4.1.3：彻底改用「挂在 Activity 自己 decorView 上的覆盖层」，不再用 Dialog。
+        // 根因：刷脸/PIN 成功后系统正在关闭 BiometricPrompt 窗口，此时 Dialog.show()
+        // 的 window token 会冲突被拒（真机多次复现"授权后不弹"），350ms+重试也不稳。
+        // 直接往自己的根 View 加一层 FrameLayout，100% 可见、无 token 问题。
         try {
-            // 3.9.24：真机反馈 setItems 列表项在知守叠加场景下不渲染（只显示标题+说明）。
-            // 改用自定义 LinearLayout 按钮列表——每一项的文字/高度/点击都自己控制，稳。
-            final android.app.Dialog dlg = new android.app.Dialog(this);
+            final android.view.ViewGroup decor =
+                    (android.view.ViewGroup) getWindow().getDecorView().getRootView();
+            final android.widget.FrameLayout shade = new android.widget.FrameLayout(this);
+            shade.setBackgroundColor(0xB3000000);
+            shade.setClickable(true);   // 吃掉背后点击，防误触
+
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setBackgroundColor(Color.WHITE);
-            int pad = Ui.dp(this, 20);
+            int pad = Ui.dp(this, 22);
             box.setPadding(pad, pad, pad, pad);
 
             TextView title = new TextView(this);
@@ -349,19 +356,28 @@ public class MainActivity extends Activity {
                         case 0:
                             GuardState.clearPause(MainActivity.this);
                             Toast.makeText(MainActivity.this, "已恢复守护，正常计时", Toast.LENGTH_SHORT).show();
-                            dlg.dismiss();
-                            return;
-                        case 1: minutes = 30; break;
-                        case 2: minutes = 60; break;
-                        case 3: minutes = 180; break;
+                            break;
+                        case 1: minutes = 30;
+                            GuardState.pauseFor(MainActivity.this, minutes);
+                            Toast.makeText(MainActivity.this, "已豁免 30 分钟，期间不计时不弹题", Toast.LENGTH_SHORT).show();
+                            break;
+                        case 2: minutes = 60;
+                            GuardState.pauseFor(MainActivity.this, minutes);
+                            Toast.makeText(MainActivity.this, "已豁免 1 小时，期间不计时不弹题", Toast.LENGTH_SHORT).show();
+                            break;
+                        case 3: minutes = 180;
+                            GuardState.pauseFor(MainActivity.this, minutes);
+                            Toast.makeText(MainActivity.this, "已豁免 3 小时，期间不计时不弹题", Toast.LENGTH_SHORT).show();
+                            break;
                         default:
                             java.util.Calendar c = java.util.Calendar.getInstance();
                             minutes = Math.max(1, 24 * 60 - (c.get(java.util.Calendar.HOUR_OF_DAY) * 60
                                     + c.get(java.util.Calendar.MINUTE)));
+                            GuardState.pauseFor(MainActivity.this, minutes);
+                            Toast.makeText(MainActivity.this, "已豁免到今天结束", Toast.LENGTH_SHORT).show();
+                            break;
                     }
-                    GuardState.pauseFor(MainActivity.this, minutes);
-                    Toast.makeText(MainActivity.this, "已豁免 " + minutes + " 分钟，期间不计时不弹题", Toast.LENGTH_SHORT).show();
-                    dlg.dismiss();
+                    try { decor.removeView(shade); } catch (Throwable ignored) {}
                 });
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
@@ -369,32 +385,15 @@ public class MainActivity extends Activity {
                 opt.setLayoutParams(lp);
                 box.addView(opt);
             }
-            dlg.setContentView(box);
-            dlg.setCancelable(false);
-            // 4.0.9：生物识别成功回调里系统会关闭 BiometricPrompt 的窗口，
-            // 这时立刻 show() 新 Dialog 会因 Window token 冲突被系统拒绝（部分机型直接
-            // 抛 BadTokenException），原代码 catch 后只写日志 → 家长看不到选择框。
-            // 延迟到下一帧、并确认 Activity 还活着再 show，失败再重试一次。
-            final android.os.Handler h = new android.os.Handler(getMainLooper());
-            final int[] attempts = {0};
-            Runnable showIt = new Runnable() {
-                @Override public void run() {
-                    if (isFinishing() || isDestroyed()) return;
-                    try {
-                        dlg.show();
-                        android.util.Log.i("Guard", "家长豁免时长选择框已显示");
-                    } catch (Throwable t) {
-                        attempts[0]++;
-                        android.util.Log.w("Guard", "豁免时长弹窗第 " + attempts[0] + " 次被拒：" + t);
-                        if (attempts[0] < 3) {
-                            h.postDelayed(this, 400L);
-                        }
-                    }
-                }
-            };
-            h.postDelayed(showIt, 350L);
+            android.widget.FrameLayout.LayoutParams bp = new android.widget.FrameLayout.LayoutParams(
+                    Ui.dp(this, 340), ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.gravity = Gravity.CENTER;
+            shade.addView(box, bp);
+            decor.addView(shade, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            android.util.Log.i("Guard", "家长豁免时长覆盖层已显示");
         } catch (Throwable t) {
-            android.util.Log.w("Guard", "豁免时长选择失败：" + t);
+            android.util.Log.w("Guard", "豁免时长覆盖层失败：" + t);
         }
     }
 

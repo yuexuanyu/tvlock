@@ -64,14 +64,27 @@ public final class ExplainTts {
             return false;
         }
         try {
-            // 去掉圈号前缀念起来更顺，但保留原文即可（圈号 TTS 一般跳过）
+            // 4.1.3：剥掉行首圈号/序号（①②③④、1.、（1）等）再念，
+            // 否则部分中文 TTS 会把「①」念成「圈一」或「一」，孩子听着莫名其妙。
+            String spoken = stripStepMark(text);
+            if (spoken.isEmpty()) return false;
             Bundle b = new Bundle();
             b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, b, "explain-step");
+            tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, b, "explain-step");
             return true;
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /** 4.1.3：剥掉讲解行首的圈号/序号，只念正文。 */
+    private static String stripStepMark(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        // ① ② ③ … ⓿-❿ 以及 1. / 1、/ （1） 前缀
+        t = t.replaceFirst("^[①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿]+\\s*", "");
+        t = t.replaceFirst("^[（(]?\\d+[)）、.]\\s*", "");
+        return t.trim();
     }
 
     /** 切下一步/离开面板时立即停掉上一条朗读。 */

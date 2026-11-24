@@ -73,11 +73,11 @@ public class ChallengeMapActivity extends Activity {
         tip.setPadding(0, 0, 0, KidsUi.dp(this, 10));
         root.addView(tip);
 
-        root.addView(KidsUi.softPill(this, "🔄 刷新地图", 46, v -> loadMap()));
-
-        // 皮肤切换按钮：第 5 个固定控件（标题/提示/刷新/皮肤按钮）。
+        // 4.1.3：去掉「🔄 刷新地图」大按钮（⑨/⑦）——进页面/onResume 自动刷新即可，
+        // 孩子不用手动点；皮肤按钮也从小图标点一下即可换。
+        // 皮肤切换按钮：现在是第 3 个固定控件（标题/提示/皮肤小按钮）。
         // 点击循环 -1(跟随章节)→0→1→2→3→4→-1，写完立刻重建本页让配色生效。
-        skinBtn = KidsUi.primaryThemed(this, "", KidsUi.CANDY_BLUE, v -> {
+        skinBtn = KidsUi.softPill(this, "🎨", 40, v -> {
             int next = GuardState.challengeSkin(this) + 1;   // -1 → 0
             if (next >= ChapterTheme.SKIN_NAMES.length) {
                 next = -1;                                    // 4 → -1
@@ -98,7 +98,8 @@ public class ChallengeMapActivity extends Activity {
         int skin = GuardState.challengeSkin(this);
         String name = skin >= 0 && skin < ChapterTheme.SKIN_NAMES.length
                 ? ChapterTheme.SKIN_NAMES[skin] : "跟随章节";
-        skinBtn.setText("🎨 皮肤：" + name + "（点此切换）");
+        // 4.1.3：小图标按钮，只显示 emoji+当前皮肤名，不再占一整行
+        skinBtn.setText("🎨 " + name);
     }
 
     // 2.9.70：从闯关页回到地图时自动刷新。
@@ -137,66 +138,18 @@ public class ChallengeMapActivity extends Activity {
     }
 
     private void render(String data) {
-        // 清掉旧章节（保留前 4 个固定控件：标题/提示/刷新按钮/皮肤按钮）
-        // 3.9.33 修正：这里曾写成 >5，多留了一个旧视图，刷新后勋章墙会重复一整行
+        // 4.1.3：固定控件现在是 3 个（标题/提示/皮肤小按钮），刷新大按钮已去掉
         updateSkinLabel();
-        while (root.getChildCount() > 4) {
+        while (root.getChildCount() > 3) {
             root.removeViewAt(root.getChildCount() - 1);
         }
         if (data == null || data.isEmpty()) {
-            root.addView(msg("地图加载失败，点上面刷新重试", KidsUi.BAD_TXT));
+            root.addView(msg("地图加载失败，返回重新进入即可刷新", KidsUi.BAD_TXT));
             return;
         }
         try {
             JSONObject o = new JSONObject(data);
-            // 2.9.69：勋章墙（服务端算，未获得的置灰）
-            JSONArray badges = o.optJSONArray("badges");
-            if (badges != null && badges.length() > 0) {
-                TextView bh = new TextView(this);
-                int got = 0;
-                for (int i = 0; i < badges.length(); i++) {
-                    JSONObject b = badges.optJSONObject(i);
-                    if (b != null && b.optBoolean("got", false)) {
-                        got++;
-                    }
-                }
-                bh.setText("🏅 我的勋章（" + got + "/" + badges.length() + "）");
-                bh.setTextSize(17);
-                bh.setTextColor(KidsUi.INK);
-                bh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                bh.setPadding(0, KidsUi.dp(this, 10), 0, KidsUi.dp(this, 6));
-                root.addView(bh);
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                for (int i = 0; i < badges.length(); i++) {
-                    JSONObject b = badges.optJSONObject(i);
-                    if (b == null) {
-                        continue;
-                    }
-                    boolean has = b.optBoolean("got", false);
-                    LinearLayout cell = new LinearLayout(this);
-                    cell.setOrientation(LinearLayout.VERTICAL);
-                    cell.setGravity(Gravity.CENTER);
-                    cell.setBackground(Ui.round(has ? KidsUi.OK_BG : 0xFFE3EAF5, 12, this));
-                    TextView ic = new TextView(this);
-                    ic.setText(has ? b.optString("icon", "🏅") : "🔒");
-                    ic.setTextSize(18);
-                    ic.setGravity(Gravity.CENTER);
-                    cell.addView(ic);
-                    TextView nm = new TextView(this);
-                    nm.setText(b.optString("name", ""));
-                    nm.setTextSize(10);
-                    nm.setGravity(Gravity.CENTER);
-                    nm.setTextColor(has ? KidsUi.OK_TXT : KidsUi.MUTED);
-                    cell.addView(nm);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            0, KidsUi.dp(this, 64), 1f);
-                    lp.rightMargin = KidsUi.dp(this, 4);
-                    row.addView(cell, lp);
-                }
-                root.addView(row);
-            }
+            final JSONArray badges = o.optJSONArray("badges");
 
             JSONArray chapters = o.optJSONArray("chapters");
             if (chapters == null || chapters.length() == 0) {
@@ -216,6 +169,67 @@ public class ChallengeMapActivity extends Activity {
             });
             root.addView(map, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // 4.1.3：勋章墙挪到地图下面（⑨），未解锁的点一下告诉怎么解锁（⑥）
+            if (badges != null && badges.length() > 0) {
+                TextView bh = new TextView(this);
+                int got = 0;
+                for (int i = 0; i < badges.length(); i++) {
+                    JSONObject b = badges.optJSONObject(i);
+                    if (b != null && b.optBoolean("got", false)) {
+                        got++;
+                    }
+                }
+                bh.setText("🏅 我的勋章（" + got + "/" + badges.length() + "）");
+                bh.setTextSize(17);
+                bh.setTextColor(KidsUi.INK);
+                bh.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                bh.setPadding(0, KidsUi.dp(this, 14), 0, KidsUi.dp(this, 6));
+                root.addView(bh);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for (int i = 0; i < badges.length(); i++) {
+                    final JSONObject b = badges.optJSONObject(i);
+                    if (b == null) {
+                        continue;
+                    }
+                    final boolean has = b.optBoolean("got", false);
+                    final String hint = b.optString("hint", "");
+                    final String name = b.optString("name", "这枚勋章");
+                    LinearLayout cell = new LinearLayout(this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setBackground(Ui.round(has ? KidsUi.OK_BG : 0xFFE3EAF5, 12, this));
+                    TextView ic = new TextView(this);
+                    ic.setText(has ? b.optString("icon", "🏅") : "🔒");
+                    ic.setTextSize(18);
+                    ic.setGravity(Gravity.CENTER);
+                    cell.addView(ic);
+                    TextView nm = new TextView(this);
+                    nm.setText(b.optString("name", ""));
+                    nm.setTextSize(10);
+                    nm.setGravity(Gravity.CENTER);
+                    nm.setTextColor(has ? KidsUi.OK_TXT : KidsUi.MUTED);
+                    cell.addView(nm);
+                    // 未解锁勋章可点：弹出「怎么解锁」
+                    cell.setOnClickListener(v -> {
+                        String msg = has
+                                ? "🏅 " + name + "\n你已经拿到啦，继续加油！"
+                                : "🔒 " + name + "\n怎么解锁：" + (hint.isEmpty() ? "多闯关、多得星星就能点亮" : hint);
+                        new android.app.AlertDialog.Builder(ChallengeMapActivity.this)
+                                .setTitle(name)
+                                .setMessage(msg)
+                                .setPositiveButton("知道啦", null)
+                                .show();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            0, KidsUi.dp(this, 64), 1f);
+                    lp.rightMargin = KidsUi.dp(this, 4);
+                    row.addView(cell, lp);
+                }
+                root.addView(row);
+            }
         } catch (Exception e) {
             root.addView(msg("地图数据异常：" + e.getClass().getSimpleName(), KidsUi.BAD_TXT));
         }
