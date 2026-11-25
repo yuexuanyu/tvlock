@@ -193,12 +193,20 @@ public class CameraGuardActivity extends Activity {
     }
 
     private void onStartTrial() {
-        if (FeatureGate.startTrial(this, FeatureGate.CAMERA_GUARD)) {
-            Toast.makeText(this, "已开始 7 天试用", Toast.LENGTH_SHORT).show();
-            refreshLicense();
-        } else {
-            Toast.makeText(this, "开通失败，请检查网络或先登录账号", Toast.LENGTH_LONG).show();
-        }
+        // 4.1.6 真机修复：FeatureGate.startTrial 内部是网络请求（httpPost），
+        // 原来直接在主线程调用 → NetworkOnMainThreadException → 永远走 else 分支
+        // 提示"开通失败请检查网络"，而服务端账号其实早已 enabled。
+        // 与 MembershipActivity.startTrial / MainActivity 远程数据试用保持一致：
+        // 网络放后台线程，Toast 与界面刷新回主线程。
+        Toast.makeText(this, "正在开通…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final boolean ok = FeatureGate.startTrial(this, FeatureGate.CAMERA_GUARD);
+            runOnUiThread(() -> {
+                Toast.makeText(this, ok ? "已开始 7 天试用" : "开通失败，请检查网络或先登录账号",
+                        Toast.LENGTH_LONG).show();
+                refreshLicense();
+            });
+        }, "cam-trial").start();
     }
 
     /** 保存：把界面上的值写入配置，并按需启停相机服务。 */

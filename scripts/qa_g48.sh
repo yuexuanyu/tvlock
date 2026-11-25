@@ -483,6 +483,20 @@ assert 'buildUi()' in seg and 'entered = true' in seg, "豁免放行应进家长
 sys.exit(0)
 PYEND
 
+echo "── 4.1.6 摄像头试用 NetworkOnMainThreadException 修复 ──"
+python3 - "$G/CameraGuardActivity.java" <<'PYEND' && ok "onStartTrial 网络移入后台线程（防 NetworkOnMainThreadException）" || no "onStartTrial 仍在主线程做网络"
+import sys
+s=open(sys.argv[1],encoding='utf-8').read()
+i=s.index("private void onStartTrial()")
+j=s.index("\n    }", i)
+seg=s[i:j]
+assert 'new Thread' in seg, "onStartTrial 未起后台线程"
+assert 'FeatureGate.startTrial(this' in seg, "onStartTrial 未调 startTrial"
+assert seg.index('new Thread') < seg.index('FeatureGate.startTrial(this'), "startTrial 必须在后台线程内"
+assert 'runOnUiThread' in seg, "UI 更新未回主线程"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]
