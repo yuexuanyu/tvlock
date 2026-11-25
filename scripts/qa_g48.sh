@@ -143,6 +143,7 @@ want = {
     "TAB_CONFIG": {"规则","家长口令","总开关","摄像头检测（会员功能）","游戏管控"},         # 设置（免打扰迁出）
     "TAB_APP": {"账号","题库","关于","说明"},                            # 我的（题库迁入）
     "TAB_DIAG": {"自检（为什么不提醒）","权限","远程管理"},                # 设备（远程管理迁入）
+    "TAB_VISION": {"视觉检测"},                                        # 4.1.4 新增：摄像头检测一步直达
 }
 for k, v in want.items():
     if set(out.get(k, [])) != v:
@@ -151,7 +152,20 @@ for k, v in want.items():
 sys.exit(0)
 PYEOF
 grep -q "不需要历史" "$M" 2>/dev/null; ! grep -q 'Ui.header(this, "答题记录")' "$M" && ok "已移除答题记录" || no "答题记录仍在"
-grep -q 'LABELS = {"今日", "设置", "账号", "设备"}' "$G/TabBar.java" && ok "栏目名 今日/设置/账号/设备" || no "栏目名未改"
+grep -q 'LABELS = {"今日", "设置", "账号", "设备", "视觉"}' "$G/TabBar.java" && ok "栏目名 今日/设置/账号/设备/视觉（4.1.4加视觉栏）" || no "栏目名未改"
+has "$G/TabBar.java" "TAB_VISION = 4" && ok "第5栏视觉检测常量" || no "缺视觉栏常量"
+has "$G/MainActivity.java" 'Ui.header(this, "视觉检测")' && ok "视觉检测独立栏内容" || no "视觉栏无内容"
+# 视觉栏必须能一步直达摄像头检测页（不是藏在三级菜单）
+python3 - "$M" <<'PYEOF' && ok "视觉栏一步直达摄像头检测页" || no "视觉栏未直达"
+import re,sys
+s=open(sys.argv[1]).read()
+i=s.find("page = TabBar.TAB_VISION;")
+j=s.find("page = TabBar.TAB_VISION;", i+1)
+seg=s[i:j] if j>i else s[i:i+2500]
+assert "视觉检测" in seg, "无视觉栏header"
+assert "CameraGuardActivity.class" in seg, "视觉栏未 startActivity 摄像头页"
+sys.exit(0)
+PYEOF
 [ -f PhoneGuard/app/src/main/assets/privacy.txt ] && ok "隐私政策随包" || no "缺 privacy.txt"
 grep -q "renderAbout" "$M" && ok "关于信息渲染" || no "缺 renderAbout"
 
@@ -184,7 +198,7 @@ for line in body.split("\n"):
         cur = mm.group(1); continue
     if "box().addView" in line:
         cnt[cur] = cnt.get(cur, 0) + 1
-for k in ("TAB_DATA", "TAB_CONFIG", "TAB_APP", "TAB_DIAG"):
+for k in ("TAB_DATA", "TAB_CONFIG", "TAB_APP", "TAB_DIAG", "TAB_VISION"):
     if cnt.get(k, 0) < 3:
         print("EMPTY", k, cnt)
         sys.exit(1)

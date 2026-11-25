@@ -32,12 +32,14 @@ public final class TabBar {
     public static final int TAB_CONFIG = 1;
     public static final int TAB_APP = 2;
     public static final int TAB_DIAG = 3;
+    /** 4.1.4：家长反馈摄像头检测藏三级太深，单独提到底部一栏，一步直达。 */
+    public static final int TAB_VISION = 4;
 
     // 3.9.22：家长反馈「概览/管控」太抽象看不懂——改成一眼就明白的功能词。
-    // 索引不变，仅改栏名，避免碰 refresh() 里 29 处 page 引用。
-    public static final String[] LABELS = {"今日", "设置", "账号", "设备"};
+    // 4.1.4：追加第 5 栏「视觉」。前四栏索引不变，避免碰 refresh() 里的 page 引用。
+    public static final String[] LABELS = {"今日", "设置", "账号", "设备", "视觉"};
     /** 图标用 emoji（比 ▤⚙ 单符号直白），无需图片资源。 */
-    private static final String[] ICONS = {"📊", "🛠", "👤", "📺"};
+    private static final String[] ICONS = {"📊", "🛠", "👤", "📺", "📷"};
 
     private final Context ctx;
     private final LinearLayout root;

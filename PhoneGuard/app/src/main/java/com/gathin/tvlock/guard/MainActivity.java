@@ -584,10 +584,10 @@ public class MainActivity extends Activity {
 
     /** 当前正在往哪一栏 addView（14 个分区共享同一段代码，靠这个变量分发）。 */
     private int page = TabBar.TAB_DATA;
-    /** 四栏的内容容器。 */
-    private final LinearLayout[] pageBox = new LinearLayout[4];
-    /** 四栏各自的 ScrollView（切栏时直接挂这个，避免靠 getParent 反推结构）。 */
-    private final ScrollView[] pageScroller = new ScrollView[4];
+    /** 五栏的内容容器（4.1.4：新增「视觉」栏，摄像头检测一步直达）。 */
+    private final LinearLayout[] pageBox = new LinearLayout[5];
+    /** 五栏各自的 ScrollView（切栏时直接挂这个，避免靠 getParent 反推结构）。 */
+    private final ScrollView[] pageScroller = new ScrollView[5];
 
     /** 当前栏的内容容器。 */
     private LinearLayout box() {
@@ -613,9 +613,9 @@ public class MainActivity extends Activity {
     private void buildUi() {
         gatePlaceholderShown = false;      // 2.9.31：真正 UI 已建，不是占位页
         page = TabBar.TAB_DATA;
-        // 四个栏目各自一个可滚动页；下面所有 box().addView(...) 会被
-        // rootForPage() 转发到当前 page 对应的容器。
-        for (int i = 0; i < 4; i++) {
+        // 五个栏目各自一个可滚动页；下面所有 box().addView(...) 会被
+        // rootForPage() 转发到当前 page 对应的容器。（4.1.4：新增视觉栏）
+        for (int i = 0; i < 5; i++) {
             makePage(i);
         }
         // ── 顶部状态卡（2.2.11）：产品化的第一屏 ──
@@ -1137,6 +1137,40 @@ public class MainActivity extends Activity {
         note.setLineSpacing(dp(3), 1f);
         note.setPadding(0, dp(16), 0, dp(20));
         box().addView(note);
+
+        // ── 4.1.4：第 5 栏「视觉检测」——摄像头检测一步直达 ────────────
+        // 家长反馈「摄像头检测藏在账号→会员中心→摄像头检测三级太深」，
+        // 单独提到底部菜单栏，点进去就是开关页。原高级设置入口保留（向后兼容）。
+        page = TabBar.TAB_VISION;
+        box().addView(Ui.header(this, "视觉检测"));
+        TextView visionNote = new TextView(this);
+        visionNote.setTextSize(13);
+        visionNote.setTextColor(P_SUB);
+        visionNote.setLineSpacing(dp(3), 1f);
+        visionNote.setPadding(0, dp(4), 0, dp(8));
+        visionNote.setText("离太近、躺着看、走路看、边吃边看时提醒。\n"
+                + "只在本机判断，不录像、不上传。此功能需会员开通或 7 天免费试用。");
+        box().addView(visionNote);
+        // 当前状态一眼可见（开关本身在 CameraGuardActivity 里管，这里只展示+跳转，避免两处状态打架）
+        TextView visionState = new TextView(this);
+        visionState.setTextSize(14);
+        visionState.setTextColor(GuardState.camOn(this) ? Ui.GREEN : P_SUB);
+        visionState.setText("当前状态：" + (GuardState.camOn(this) ? "已开启" : "未开启")
+                + "（点下面按钮开启/关闭）");
+        visionState.setPadding(0, dp(4), 0, dp(10));
+        box().addView(visionState);
+        box().addView(Ui.primary(this, "打开视觉检测设置 →", v -> {
+            if (GuardState.camOn(this) && PostureMonitor.current() == null) {
+                String err = CameraGuardService.start(this);
+                if (err != null) {
+                    GuardState.setCamOn(this, false);
+                    GuardState.setQuizFailReason(this, "摄像头启动失败：" + err);
+                }
+            }
+            MainActivityGate.enterInternal();
+            startActivity(new Intent(MainActivity.this, CameraGuardActivity.class));
+        }));
+        box().addView(Ui.ghost(this, "摄像头诊断日志（发给售后）", v -> showCamDiagLog()));
 
         // 2.3.3：四栏真正分页。上面 14 个分区通过 page 变量被分发到四个容器，
         // 每栏是一个独立的可滚动页；TabBar 切栏时直接换 View，不是锚点跳转。
