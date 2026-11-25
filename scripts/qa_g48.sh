@@ -458,6 +458,31 @@ sys.exit(0)
 PYEND
 has "$SRV" "// 榜单接口必须带 grade + subject" && ok "学情页榜单按年级+科目查询（服务端强校验）" || no "榜单可能漏传 grade/subject 导致 400"
 
+echo "── 4.1.5 豁免期内家长端免重复 PIN ──"
+has "$G/MainActivity.java" "private boolean enterIfExempt()" && ok "豁免轻量放行方法存在" || no "缺 enterIfExempt"
+python3 - "$G/MainActivity.java" <<'PYEND' && ok "豁免期内跳过 PIN 且不被冷却期拦" || no "豁免放行逻辑不对"
+import sys
+s=open(sys.argv[1],encoding='utf-8').read()
+i=s.index("private void enterGate()")
+seg=s[i:i+800]
+assert 'enterIfExempt()' in seg, "enterGate 未先判豁免"
+assert seg.index('enterIfExempt()') < seg.index('enterCooldownLeft'), "豁免判断必须在冷却期之前"
+j=s.index("private void askPin()")
+seg2=s[j:j+700]
+assert 'enterIfExempt()' in seg2, "askPin 未拦截豁免（onResume 路径会漏）"
+sys.exit(0)
+PYEND
+python3 - "$G/MainActivity.java" <<'PYEND' && ok "豁免放行不写冷却时间戳（避免自我封锁）" || no "豁免放行污染冷却期"
+import sys
+s=open(sys.argv[1],encoding='utf-8').read()
+i=s.index("private boolean enterIfExempt()")
+j=s.index("\n    }", i)
+seg=s[i:j]
+assert 'markEntered' not in seg, "豁免放行不应 markEntered（会设 60s 冷却）"
+assert 'buildUi()' in seg and 'entered = true' in seg, "豁免放行应进家长模式"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

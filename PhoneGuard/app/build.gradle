@@ -46,8 +46,8 @@ android {
         applicationId 'com.ts.guard'
         minSdk 26
         targetSdk 34
-        versionCode 213
-        versionName '4.1.4'
+        versionCode 214
+        versionName '4.1.5'
     }
 
     buildTypes {

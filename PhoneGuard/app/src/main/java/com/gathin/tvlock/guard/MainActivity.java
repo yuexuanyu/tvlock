@@ -119,8 +119,14 @@ public class MainActivity extends Activity {
         ensureConsent(this::enterGate);
     }
 
-    /** 口令门禁前的入口：冷却期 → 口令 → 自愈启动服务。 */
+    /** 口令门禁前的入口：豁免期直通 → 冷却期 → 口令 → 自愈启动服务。 */
     private void enterGate() {
+        // 4.1.5：豁免期内（家长验证通过后自选的授权时段）直接进家长模式，
+        // 跳过冷却期和 PIN —— 用户原话「选了之后在时间范围内不管干嘛都不弹家长验证」。
+        // 用轻量放行（不 markEntered、不设冷却），避免自己给自己制造 60 秒冷却。
+        if (enterIfExempt()) {
+            return;
+        }
         // 冷却期内直接拒绝 —— 家长刚走、孩子立刻重开也进不来
         long cd = GuardState.enterCooldownLeft(this);
         if (cd > 0) {
@@ -128,6 +134,24 @@ public class MainActivity extends Activity {
             return;
         }
         askPin();
+    }
+
+    /**
+     * 4.1.5：豁免期内轻量放行家长模式（不重复弹 PIN、不写冷却时间戳）。
+     *
+     * @return true 表示已放行，调用方应直接返回。
+     */
+    private boolean enterIfExempt() {
+        if (GuardState.pausedUntil(this) <= GuardState.now()) {
+            return false;
+        }
+        entered = true;
+        lastAuthAt = System.currentTimeMillis();
+        buildUi();
+        if (GuardState.enabled(this)) {
+            try { startServiceCompat(); } catch (Throwable ignored) { }
+        }
+        return true;
     }
 
     // ────────────────────────── 监护人知情同意（P0-2） ──────────────────────────
@@ -271,6 +295,15 @@ public class MainActivity extends Activity {
      * 规则不写在界面上（孩子看到时间也不知道要干什么）。
      */
     private void askPin() {
+        // 4.1.5：家长验证通过后自选的豁免时长（pausedUntil）内直接放行，不再重复弹 PIN。
+        // 用户原话：「选了之后在时间范围内不管干嘛都不弹家长验证，不然得一直输」。
+        // 豁免期本身就是家长授权的时段（验证通过后自己选的 30分钟/1小时/3小时/今天），
+        // 到期 pausedUntil<=now 后自动恢复 PIN 校验，安全不降级。
+        // 这里只调 onParentAuthSuccess()（进家长模式），不再弹 askExemptDuration()——
+        // 否则每次进来都弹时长选择器，比输 PIN 还烦。
+        if (enterIfExempt()) {
+            return;
+        }
         // 3.9.22：家长验证优先用本机人脸/指纹（系统 BiometricPrompt，零新增依赖）。
         // 只在设备确实录入了生物特征时弹；取消/失败/未录入一律回退原来的动态 PIN，
         // 保证家长永远进得去。注意：系统刷脸区分不了本人/孩子，风险已如实告知用户。
