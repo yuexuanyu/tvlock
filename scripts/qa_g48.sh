@@ -497,6 +497,39 @@ assert 'runOnUiThread' in seg, "UI 更新未回主线程"
 sys.exit(0)
 PYEND
 
+echo "── 4.1.7 僵尸答题页 + 答一道闪退重开根治 ──"
+python3 - "$G/QuizActivity.java" "$G/GuardService.java" <<'PYEND' && ok "QuizActivity 停止标志+撤销轮询+配额判定+弹题去重齐全" || no "两 bug 修复点不全"
+import sys
+q=open(sys.argv[1],encoding='utf-8').read()
+g=open(sys.argv[2],encoding='utf-8').read()
+# Bug1：僵尸页——成员 Handler + stopped 标志 + cancelTopLoops + onDestroy 撤销 + 配额判定自动 finish
+assert 'private volatile boolean stopped' in q, "缺 stopped 停止标志"
+assert 'cancelTopLoops' in q, "缺 cancelTopLoops 撤销轮询"
+assert 'protected void onDestroy()' in q, "缺 onDestroy"
+assert 'cancelTopLoops();' in q[q.index('protected void onDestroy()'):], "onDestroy 未撤销轮询"
+assert 'GuardState.quotaLeftMs(QuizActivity.this) > 0L' in q, "keepOnTop 缺配额恢复判定"
+# finishOk 收尾前先停抢回
+i=q.index('private void finishOk()')
+seg=q[i:i+320]
+assert 'stopped = true' in seg and 'cancelTopLoops()' in seg, "finishOk 未停抢回"
+# Bug2：弹题去重——isOpenActive 供 GuardService 判定
+assert 'static boolean isOpenActive()' in q, "缺 isOpenActive 供弹题去重"
+assert 'QuizActivity.isOpenActive()' in g, "GuardService 弹题前未查活答题页"
+sys.exit(0)
+PYEND
+
+echo "── 4.1.7 免打扰期内所有家长验证统一放行 ──"
+python3 - "$G/PinGate.java" <<'PYEND' && ok "PinGate.verify 豁免期内直接放行（覆盖答题/护眼/姿势/家长端）" || no "PinGate 未统一豁免放行"
+import sys
+p=open(sys.argv[1],encoding='utf-8').read()
+i=p.index('public static void verify(Context ctx, Runnable onOk, Runnable onCancel)')
+seg=p[i:i+700]
+assert 'GuardState.pausedUntil(ctx) > GuardState.now()' in seg, "verify 未判豁免期"
+assert 'onOk.run()' in seg, "豁免期未直接回调放行"
+assert 'return;' in seg, "豁免放行后未 return（会继续弹 PIN）"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

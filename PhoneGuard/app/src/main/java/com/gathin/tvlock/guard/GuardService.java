@@ -413,6 +413,14 @@ public class GuardService extends Service {
         // 2.6.4：先清掉「已脱离窗口」的僵尸浮层，否则 isShowing 恒真、
         // 计时被永久跳过、再也不弹题（真机实测症状）。
         QuizOverlay.reapIfDead();
+        // 4.1.7：答题 Activity 层若已有活实例正在显示，就不计时也不再弹题。
+        // 旧实现只看 overlay，Activity 层活着时每 5s tick 仍会走弹题逻辑，
+        // 三通道（a11y + startActivity + fullScreenIntent）反复顶起 singleTask 实例，
+        // 触发 onCreate 重置进度 → 用户看到"答一道就闪退重开、又从头答"。
+        if (QuizActivity.isOpenActive()) {
+            noteSkip("答题页(Activity)正在显示");
+            return;
+        }
         if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
             noteSkip("答题/休息页正在显示");
             return;                       // 答题/休息中，不计时

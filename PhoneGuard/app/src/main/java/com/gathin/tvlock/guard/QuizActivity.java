@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -50,6 +52,13 @@ public class QuizActivity extends Activity {
     private View[] dots;
     private final Button[] opts = new Button[4];
 
+    /** 4.1.7：置顶轮询的 Handler/回调收拢为成员，onDestroy 里撤销，修「僵尸页反复弹首页」。 */
+    private final Handler topHandler = new Handler(Looper.getMainLooper());
+    private Runnable topRunner;
+    private Runnable pauseTopRunner;
+    /** 4.1.7：本轮已收尾（答完/放行），置位后不再抢回前台。 */
+    private volatile boolean stopped;
+
     /**
      * 2.9.1：singleTask 必须处理 onNewIntent。
      *
@@ -72,6 +81,13 @@ public class QuizActivity extends Activity {
                 GuardState.resetRest(this);
                 RestOverlay.show(this);
             }
+            finish();
+            return;
+        }
+        // 4.1.7：singleTask 实例复用时若本轮已收尾（答完/放行），直接 finish。
+        // 多通道顶起（a11y + startActivity + fullScreenIntent）可能在同一轮里
+        // 再次发 intent 给这个已 finished 的实例，旧实现什么都不做 → 僵尸页残留。
+        if (stopped || isFinishing()) {
             finish();
         }
     }
@@ -126,6 +142,7 @@ public class QuizActivity extends Activity {
         }
         idx = 0;
         correct = 0;
+        stopped = false;                 // 4.1.7：新实例重新激活抢回逻辑
 
         openInstance = this;
         buildUi();
@@ -172,10 +189,21 @@ public class QuizActivity extends Activity {
         try {
             QuizActivity cur = openInstance;
             if (cur != null && !cur.isFinishing()) {
+                cur.stopped = true;                 // 4.1.7：先停止抢回，再 finish
+                cur.cancelTopLoops();
                 cur.finish();
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * 4.1.7：当前是否存在活的答题页（供 GuardService 弹题去重）。
+     * 已收尾（stopped）或正在 finish 的实例不算——避免多通道重复顶起。
+     */
+    static boolean isOpenActive() {
+        QuizActivity cur = openInstance;
+        return cur != null && !cur.stopped && !cur.isFinishing();
     }
 
     private static volatile QuizActivity openInstance;
@@ -186,7 +214,7 @@ public class QuizActivity extends Activity {
         if (isFinishing()) {
             openInstance = null;
         }
-        if (isFinishing()) {
+        if (isFinishing() || stopped) {
             return;                 // 正常结束（答完/放行）不要抢回
         }
         final android.app.ActivityManager am =
@@ -194,8 +222,13 @@ public class QuizActivity extends Activity {
         if (am == null) {
             return;
         }
-        new android.os.Handler(getMainLooper()).postDelayed(() -> {
-            if (isFinishing() || isDestroyed()) {
+        if (pauseTopRunner != null) {
+            topHandler.removeCallbacks(pauseTopRunner);
+        }
+        pauseTopRunner = () -> {
+            // 4.1.7：配额已恢复（本轮已没必要答题）就不再抢回，避免僵尸回顶。
+            if (isFinishing() || isDestroyed() || stopped
+                    || GuardState.quotaLeftMs(QuizActivity.this) > 0L) {
                 return;
             }
             try {
@@ -205,7 +238,8 @@ public class QuizActivity extends Activity {
                 android.util.Log.i("QuizActivity", "被切走，已抢回前台");
             } catch (Throwable ignored) {
             }
-        }, 300L);
+        };
+        topHandler.postDelayed(pauseTopRunner, 300L);
     }
 
     private void keepOnTop() {
@@ -214,20 +248,27 @@ public class QuizActivity extends Activity {
         if (am == null) {
             return;
         }
-        final android.os.Handler h = new android.os.Handler(getMainLooper());
-        h.postDelayed(new Runnable() {
+        if (topRunner != null) {
+            topHandler.removeCallbacks(topRunner);
+        }
+        topRunner = new Runnable() {
             @Override
             public void run() {
-                if (isFinishing() || isDestroyed()) {
+                if (isFinishing() || isDestroyed() || stopped) {
+                    return;
+                }
+                // 4.1.7：答题锁已解除（配额恢复/家长放行/时段恢复）就不再抢回，
+                // 直接结束自己——否则僵尸页每秒 moveTaskToFront 把首页顶到前台。
+                if (GuardState.quotaLeftMs(QuizActivity.this) > 0L) {
+                    android.util.Log.i("QuizActivity", "配额已恢复，答题页自行结束（不再抢回）");
+                    stopped = true;
+                    finish();
                     return;
                 }
                 try {
-                    // 2.9.32：用自身生命周期状态判断（isResumed + 窗口可见），
-                    // 不再依赖 UsageStats —— MIUI PiP/小窗场景下 UsageStats 常返回
-                    // 自己包名，导致 mine=true 而永远不抢回，小窗就绕过答题了。
+                    // 2.9.32：用窗口可见性判断，不依赖 UsageStats。
                     android.view.View dv = getWindow() == null ? null
                             : getWindow().getDecorView();
-                    // isResumed() 在此编译环境不可用，用窗口可见性代替
                     boolean visible = dv != null && dv.isShown();
                     if (!visible) {
                         am.moveTaskToFront(getTaskId(), 0);
@@ -236,9 +277,29 @@ public class QuizActivity extends Activity {
                 } catch (Throwable t) {
                     android.util.Log.w("QuizActivity", "置顶检查失败", t);
                 }
-                h.postDelayed(this, 1000L);
+                topHandler.postDelayed(this, 1000L);
             }
-        }, 1000L);
+        };
+        topHandler.postDelayed(topRunner, 1000L);
+    }
+
+    /** 4.1.7：撤销所有置顶回调（答完/放行/销毁时调用，杜绝僵尸循环）。 */
+    private void cancelTopLoops() {
+        if (topRunner != null) {
+            topHandler.removeCallbacks(topRunner);
+        }
+        if (pauseTopRunner != null) {
+            topHandler.removeCallbacks(pauseTopRunner);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelTopLoops();
+        if (openInstance == this) {
+            openInstance = null;
+        }
+        super.onDestroy();
     }
 
     /** 2.9.2：构建/重建答题 UI。屏幕旋转时也要重新调用。 */
@@ -408,6 +469,8 @@ public class QuizActivity extends Activity {
             bypass.setGravity(Gravity.CENTER);
             bypass.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
             bypass.setOnClickListener(v -> PinGate.verify(this, () -> {
+                stopped = true;                 // 4.1.7：放行先停抢回，再收尾
+                cancelTopLoops();
                 GuardState.releaseRound(this);
                 Toast.makeText(this, "已放行，可继续使用", Toast.LENGTH_SHORT).show();
                 GuardState.resumeMediaIfPaused(this);   // 2.9.8：放行后恢复播放
@@ -551,6 +614,10 @@ public class QuizActivity extends Activity {
     }
 
     private void finishOk() {
+        // 4.1.7：先停抢回 + 撤销轮询，再收尾——否则 finish 后僵尸页仍每秒
+        // moveTaskToFront 把首页顶到前台。
+        stopped = true;
+        cancelTopLoops();
         // 与悬浮窗路径保持一致：先记一轮答题（学习进度/记录），再清轮次。
         GuardState.addHistory(this, correct, need);
         // 3.9.2：挣时长模式下按星级往余额里加时间（与闯关结算同口径）

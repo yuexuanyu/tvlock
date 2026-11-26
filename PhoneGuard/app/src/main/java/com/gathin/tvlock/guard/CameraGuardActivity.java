@@ -154,9 +154,12 @@ public class CameraGuardActivity extends Activity {
 
     private void applyLicenseUi(final boolean ok) {
             if (statusView != null) {
-                statusView.setText(ok
-                        ? ("已开通 · " + FeatureGate.describe(this, FeatureGate.CAMERA_GUARD))
-                        : ("未开通 · " + FeatureGate.describe(this, FeatureGate.CAMERA_GUARD)));
+                String desc = FeatureGate.describe(this, FeatureGate.CAMERA_GUARD);
+                // 4.1.7：正式授权时 describe 本身就是「已开通」，别再拼成「已开通 · 已开通」。
+                String text = ok
+                        ? (desc.startsWith("已开通") ? desc : ("已开通 · " + desc))
+                        : ("未开通 · " + desc);
+                statusView.setText(text);
                 statusView.setTextColor(ok ? Ui.GREEN : Ui.BAD_TXT);
             }
             if (trialBtn != null) {

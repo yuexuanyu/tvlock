@@ -126,6 +126,20 @@ public final class PinGate {
      *                 （纯门禁场景）。传回调则允许返回键退出，并执行该回调。
      */
     public static void verify(Context ctx, Runnable onOk, Runnable onCancel) {
+        // 4.1.7：家长豁免期（免打扰）内，所有家长验证一律直接放行，不再弹 PIN。
+        // 覆盖：答题页「家长免答题」、护眼「家长放行」、姿势遮挡放行、进家长端。
+        // 一处拦截，全部生效——之前只做了「重进家长端免 PIN」，漏了答题/护眼，
+        // 家长在免打扰期内答错/休息还是被要求输口令，这是不对的。
+        if (GuardState.pausedUntil(ctx) > GuardState.now()) {
+            android.util.Log.i("PinGate", "家长豁免期内，跳过口令验证直接放行");
+            if (onOk != null) {
+                try {
+                    onOk.run();
+                } catch (Throwable ignored) {
+                }
+            }
+            return;
+        }
         currentOnCancel = onCancel;      // 2.9.31：记录取消回调
         final boolean isActivity = ctx instanceof Activity;
         // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错。
