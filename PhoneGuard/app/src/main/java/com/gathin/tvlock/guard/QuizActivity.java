@@ -6,7 +6,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.DisplayMetrics;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -364,10 +363,13 @@ public class QuizActivity extends Activity {
             root.addView(new View(this), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
 
-            // 横竖屏按真实尺寸判断（必须在用到 land 之前算）
-            DisplayMetrics dm = new DisplayMetrics();
-            getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            boolean land = dm.widthPixels > dm.heightPixels;
+            // 横竖屏按真实旋转方向判断（必须在用到 land 之前算）。
+            // 2.9.30：getRealMetrics 在 MIUI 上恒返回竖屏尺寸，改用 Display.getRotation()。
+            boolean land = isLandscape();
+            // 可用高度取真实屏幕（含刘海/导航区），避免 MIUI 竖屏尺寸失真。
+            android.graphics.Point real = new android.graphics.Point();
+            getWindowManager().getDefaultDisplay().getRealSize(real);
+            int availH0 = land ? Math.min(real.x, real.y) : Math.max(real.x, real.y);
 
             // ── 题目卡 ──
             LinearLayout qCard = new LinearLayout(this);
@@ -395,7 +397,7 @@ public class QuizActivity extends Activity {
             // 2.3.3 适配：旧版写死 78dp，横屏（高度只有 360dp 左右）时两行选项
             // 加上题干/进度/底部提示会超出屏幕，把「家长免答题」挤出可见区。
             // 现在按真实可用高度与横竖屏算，并留 8dp 下限保证还能点。
-            int availH = dm.heightPixels - Ui.dp(this, land ? 40 : 110);
+            int availH = availH0 - Ui.dp(this, land ? 40 : 110);
             int cellH = Math.max(Ui.dp(this, 48),
                     Math.min(Ui.dp(this, land ? 56 : 78),
                             (availH - Ui.dp(this, 200)) / 2));
@@ -640,5 +642,27 @@ public class QuizActivity extends Activity {
     private LinearLayout.LayoutParams matchWrap() {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    /**
+     * 2.9.30：横屏判定，与 {@link QuizOverlay#isLandscape} 同源。
+     * getRealMetrics 在 MIUI 上恒返回竖屏尺寸，只有 Display.getRotation() 可靠。
+     */
+    private boolean isLandscape() {
+        try {
+            android.view.Display d = getWindowManager().getDefaultDisplay();
+            if (d != null) {
+                int rot = d.getRotation();
+                return rot == android.view.Surface.ROTATION_90
+                        || rot == android.view.Surface.ROTATION_270;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 }

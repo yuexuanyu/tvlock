@@ -634,6 +634,9 @@ public final class RemoteAgent {
         android.content.Intent i = new android.content.Intent(app, RestActivity.class)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                         | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        app.startActivity(i);
+        // 2.9.x：改走 GateService.postFullScreen（fullScreenIntent 合法通道）。
+        // 旧实现直接 app.startActivity(i)，孩子在第三方 App 时后台启动被静默丢弃，
+        // 家长按「强制休息」无反应。fullScreenIntent 走 HIGH 通知渠道能顶起休息页。
+        GateService.postFullScreen(app, "该休息眼睛了", "家长发起了强制休息", i, GateService.NOTI_REST);
     }
 }

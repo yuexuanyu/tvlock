@@ -130,9 +130,9 @@ public final class LanScanner {
             if (!ours) {
                 return null;
             }
-            return new Hit(ip, true, "");
+            return new Hit(ip, true, modelOf(ip));
         }
-        return adb ? new Hit(ip, ours, "") : null;
+        return adb ? new Hit(ip, ours, modelOf(ip)) : null;
     }
 
     private static boolean portOpen(String ip, int port, int timeoutMs) {
@@ -162,6 +162,46 @@ public final class LanScanner {
             }
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /**
+     * 从电视端管理页的 &lt;meta name="tv-model"&gt; 里取机型名。
+     * 电视端在缺口令的根页面里注入这个 meta，手机扫描时就能在列表里显示机型，
+     * 帮运维区分多台同网段电视。拿不到（旧版电视端）返回空串，UI 不显示。
+     */
+    private static String modelOf(String ip) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                    new java.net.URL("http://" + ip + ":8099/").openConnection();
+            c.setConnectTimeout(1200);
+            c.setReadTimeout(1200);
+            try (java.io.InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n = in.read(buf);
+                if (n <= 0) {
+                    return "";
+                }
+                String s = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+                int i = s.indexOf("tv-model");
+                if (i < 0) {
+                    return "";
+                }
+                int q1 = s.indexOf('"', i);
+                if (q1 < 0) {
+                    return "";
+                }
+                int q2 = s.indexOf('"', q1 + 1);
+                if (q2 < 0) {
+                    return "";
+                }
+                String v = s.substring(q1 + 1, q2);
+                // 转义还原（电视端 esc() 只转义 5 个字符）
+                return v.replace("&amp;", "&").replace("&quot;", "\"")
+                        .replace("&lt;", "<").replace("&gt;", ">");
+            }
+        } catch (Exception e) {
+            return "";
         }
     }
 }

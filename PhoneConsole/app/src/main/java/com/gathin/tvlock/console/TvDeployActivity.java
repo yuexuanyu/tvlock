@@ -266,12 +266,21 @@ public class TvDeployActivity extends Activity {
         if (busy) {
             return;
         }
+        // 2.9.x：置位 busy 守卫。旧实现只「检查」不「置位」，扫描路径不纳入
+        // setActionsEnabled，用户连点会并发跑出多份 scan 线程互相覆盖列表。
+        busy = true;
+        setActionsEnabled(false);
         setStatus("正在扫描局域网…", "通常 3~5 秒出结果", State.BUSY);
         listBox.removeAllViews();
         log("扫描局域网…");
         new Thread(() -> {
-            List<LanScanner.Hit> hits = LanScanner.scan(null);
-            runOnUiThread(() -> renderList(hits));
+            try {
+                List<LanScanner.Hit> hits = LanScanner.scan(null);
+                runOnUiThread(() -> renderList(hits));
+            } finally {
+                busy = false;
+                runOnUiThread(() -> setActionsEnabled(true));
+            }
         }, "lan-scan").start();
     }
 
@@ -518,12 +527,20 @@ public class TvDeployActivity extends Activity {
     private void log(String s) {
         String t = "[" + new java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
                 .format(new java.util.Date()) + "] " + s + "\n";
-        log.append(t);
+        // StringBuilder 被 UI 线程与多个后台线程同时 append，必须同步，否则并发
+        // toString/append 会丢行或抛 StringIndexOutOfBounds。
+        synchronized (log) {
+            log.append(t);
+        }
         runOnUiThread(() -> {
             if (logView == null) {
                 return;
             }
-            logView.setText(ConsoleUi.colorize(log.toString()));
+            final String snapshot;
+            synchronized (log) {
+                snapshot = log.toString();
+            }
+            logView.setText(ConsoleUi.colorize(snapshot));
             logPreview.setText(s);
             logPreview.setTextColor(s.startsWith("\u2717") ? ConsoleUi.LOG_ERR : ConsoleUi.LOG_DIM);
             if (logScroll.getVisibility() == View.VISIBLE) {

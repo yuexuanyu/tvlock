@@ -1363,8 +1363,16 @@ class Store:
         self._start_backup_loop()
 
     def _conn(self):
+        # 2.9.79：WAL + busy_timeout。WAL 让读写不再互相阻塞（答题交卷/心跳/题库
+        # 导入并发时明显），busy_timeout 兜底「锁竞争」而非立即 SQLITE_BUSY 报错。
         con = sqlite3.connect(self.path, timeout=10)
         con.row_factory = sqlite3.Row
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA busy_timeout=10000")
+        except sqlite3.DatabaseError:
+            # 只读挂载 / 特殊文件系统上 WAL 可能失败，降级到默认 journal 不致命
+            pass
         return con
 
     @contextmanager
@@ -2129,8 +2137,10 @@ class Store:
         cutoff = int(time.time()) - months * 30 * 86400
         removed = {}
         with self.lock, self.conn() as c:
-            for t in ("commands", "sub_events", "account_config",
-                      "phone_status", "consents"):
+            # 2.9.70：只清理「行为/临时数据」表。account_config 是账号当前配置
+            # （无行为时间语义，误删会让账号静默回默认配置）、consents 是监护人
+            # 同意记录（个保法要求留存，删除即销毁合规证据），两张表都不在清理范围。
+            for t in ("commands", "sub_events", "phone_status"):
                 try:
                     cols = [r["name"] for r in
                             c.execute("PRAGMA table_info(%s)" % t).fetchall()]
@@ -2489,7 +2499,9 @@ class Store:
             state = "grace"
         else:
             state = "expired"
-        days_left = max(0, (exp - now + SUB_DAY - 1) // SUB_DAY)
+        # 2.9.69：剩余天数「向下取整」，与 device_subscription 口径一致
+        # （原来向上取整会让"剩 6 天 20 小时"显示成 7 天）。
+        days_left = max(0, (exp - now) // SUB_DAY)
         grace_left = max(0, (exp + GRACE_DAYS * SUB_DAY - now + SUB_DAY - 1) // SUB_DAY)
         sub = {
             "state": state,
@@ -2628,6 +2640,27 @@ def bind_blocked(ip):
 
 def note_bind_fail(ip):
     _win_note("bind|" + (ip or "-"))
+
+
+# 2.9.79：self-update 冷却。接口已受 X-Admin-Token 保护，但令牌一旦泄露，
+# 冷却能阻止「连发重推制造重启风暴」；sha256 去重则拦住「重复推同一份代码」。
+SELF_UPDATE_COOLDOWN_S = 30
+_last_self_update = [0.0, ""]  # [ts, sha256]
+
+
+def _self_update_guard(src_sha):
+    """返回 (是否放行, 原因)。原因空串 = 放行。"""
+    now = time.time()
+    if now - _last_self_update[0] < SELF_UPDATE_COOLDOWN_S:
+        return False, "冷却中，%d 秒后再试" % int(SELF_UPDATE_COOLDOWN_S - (now - _last_self_update[0]))
+    if src_sha and src_sha == _last_self_update[1]:
+        return False, "内容与上次推送完全一致，无需重复更新"
+    return True, ""
+
+
+def _note_self_update(src_sha):
+    _last_self_update[0] = time.time()
+    _last_self_update[1] = src_sha
 
 
 # ────────────────────────── HTTP ──────────────────────────
@@ -3333,6 +3366,11 @@ class Handler(BaseHTTPRequestHandler):
             compile(src, "remote_server.py", "exec")
         except SyntaxError as e:
             return self._json(400, {"error": "语法错误 第 %s 行：%s" % (e.lineno, e.msg)})
+        import hashlib
+        src_sha = hashlib.sha256(src).hexdigest()
+        go, why = _self_update_guard(src_sha)
+        if not go:
+            return self._json(429, {"error": why})
         target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remote_server.py")
         try:
             if os.path.isfile(target):
@@ -3344,6 +3382,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._json(500, {"error": "写入失败：%s" % e})
         self.log_message("self-update written (%d bytes), restarting", len(src))
+        _note_self_update(src_sha)
         self._json(200, {"ok": True, "restarting": True, "bytes": len(src)})
         try:
             self.wfile.flush()
@@ -5637,7 +5676,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         grade = (b.get("grade") or "三年级").strip()
         kp = (b.get("kp") or "").strip()
         difficulty = (b.get("difficulty") or "中").strip()
-        count = max(1, min(20, int(b.get("count") or 4)))
+        count = _safe_int(b.get("count"), 4, 1, 20)
         prompt = (
             "你是一位资深小学%s命题老师。请出 %d 道选择题，只输出 JSON 数组，"
             "不要解释、不要 Markdown 代码块。\n"
@@ -5954,9 +5993,8 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         children = b.get("child_ids") or []
         if not pid or not isinstance(children, list):
             return self._json(400, {"error": "缺 practice_id/child_ids"})
-        con = STORE._conn()
-        pr = con.execute("SELECT id FROM assigned_practices WHERE id=?", (pid,)).fetchone()
-        con.close()
+        with STORE.conn() as c:
+            pr = c.execute("SELECT id FROM assigned_practices WHERE id=?", (pid,)).fetchone()
         if not pr:
             return self._json(404, {"error": "关卡不存在"})
         now = int(time.time())
@@ -6136,8 +6174,10 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         cfg = STORE.get_account_config(me["account_id"])
         return self._json(200, {"ok": True, "config": {
             "questions_per_round": int(cfg.get("questions_per_round", 4)),
-            "challenge_daily_limit": int(cfg.get("challenge_daily_limit", 10)),
-            "leaderboard_opt_in": bool(cfg.get("leaderboard_opt_in", False))}})
+            # challenge_daily_limit 从未有消费者：每日题数由 DAILY_TOTAL 固定
+            # （记忆曲线设计）。这里改为如实返回服务器常量作只读信息，不再伪装成
+            # account_config 里可读写的配置项（那两键根本写不进白名单）。
+            "challenge_daily_limit": DAILY_TOTAL}})
 
     def api_challenge_config_set(self):
         me = self._api_account()
@@ -6151,7 +6191,11 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         except Exception:
             return self._json(400, {"error": "bad json"})
         allowed = {}
-        for k in ("questions_per_round", "challenge_daily_limit", "leaderboard_opt_in"):
+        # 只接受真正落在 account_config 白名单里的键（CONFIG_KEYS）。
+        # challenge_daily_limit 无消费者（每日题数 DAILY_TOTAL 固定），
+        # leaderboard_opt_in 的真落点是 child_profiles（走 /api/v1/child/profile），
+        # 这两键此前被静默丢弃却仍返 200 —— 假开关，现在明确不接受。
+        for k in ("questions_per_round",):
             if k in b:
                 allowed[k] = b[k]
         if not allowed:
@@ -7254,19 +7298,22 @@ def main():
     ap.add_argument("--poll", type=int, default=30, help="空闲轮询间隔（秒）")
     ap.add_argument("--admin-token", default=os.environ.get("TVLOCK_ADMIN_TOKEN", ""),
                     help="OTA 发布口令（不设则上传接口关闭）。建议 32 位以上随机串")
+    ap.add_argument("--purge", action="store_true",
+                    help="只清理一次过期儿童数据后退出（供外部 cron 每天调用）")
     a = ap.parse_args()
     POLL_INTERVAL_MS = max(5, a.poll) * 1000
     ADMIN_TOKEN = (a.admin_token or "").strip()
     STORE = Store(a.db)
-    # 留存期限清理（个保法第 47 条）：启动先跑一次，之后由外部 cron 每天调
-    # `python3 remote_server.py --purge` 或直接重启进程亦可。失败绝不阻断启动。
-    try:
-        _rm = STORE.purge_expired_children_data()
-        if _rm:
+    # 留存期限清理（个保法第 47 条）：--purge 只清一次后退出；
+    # 不带 --purge 则启动时清一次，之后由外部 cron 每天调 `--purge`。
+    if a.purge:
+        try:
+            _rm = STORE.purge_expired_children_data()
             print("[retention] 已按 %d 个月期限清理过期儿童数据：%s"
                   % (RETENTION_MONTHS, _rm))
-    except Exception as _e:
-        print("[retention] 清理失败（不影响启动）：%s" % _e)
+        except Exception as _e:
+            print("[retention] 清理失败：%s" % _e)
+        return
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print("电视看护服务端已启动：http://%s:%d" % (a.host, a.port))

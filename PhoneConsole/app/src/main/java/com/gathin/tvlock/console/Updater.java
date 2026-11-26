@@ -11,6 +11,7 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -84,12 +85,15 @@ public final class Updater {
                 return null;
             }
             try (InputStream in = c.getInputStream()) {
+                // 2.9.x：循环读到 EOF。旧实现只 read 一次 4096 字节，latest 响应若超过
+                // 4KB（多字段/长 URL）会被截断，JSONObject 解析失败误报「检查失败」。
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
                 byte[] b = new byte[4096];
-                int n = in.read(b);
-                if (n <= 0) {
-                    return null;
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    bos.write(b, 0, n);
                 }
-                return new JSONObject(new String(b, 0, n, "UTF-8"));
+                return new JSONObject(new String(bos.toByteArray(), "UTF-8"));
             }
         } catch (Exception e) {
             return null;

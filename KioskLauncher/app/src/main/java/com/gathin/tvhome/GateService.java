@@ -46,7 +46,8 @@ public class GateService extends Service {
      */
     private static final String CH_ALERT = "gate_alert_high_v2";
     private static final int NOTI_QUIZ = 4201;
-    private static final int NOTI_REST = 4202;
+    /** 强制休息/休息页的通知 id（RemoteAgent 复用同一通道）。 */
+    static final int NOTI_REST = 4202;
     private static final int NOTI_DAYOVER = 4203;
     private static final long TICK_MS = 5_000L;
     /** 唤醒拉回桌面的去抖窗口：固件连发 SCREEN_ON 时只执行一次（g31 保留）。 */
@@ -521,9 +522,11 @@ public class GateService extends Service {
             android.util.Log.w("GateDiag", "openQuiz: startActivity 失败 " + t.getClass().getSimpleName()
                     + " " + t.getMessage(), t);
         }
-        if (!started) {
-            postFullScreen("该答题啦", "答对才能继续看", it, NOTI_QUIZ);
-        }
+        // 2.9.x：startActivity 在 Android 10+ 后台启动被系统静默丢弃时**不抛异常**，
+        // started 恒 true，原来的 `if (!started)` 兜底永远不触发，弹题页不出现。
+        // 改为无条件补发 fullScreenIntent：两条路并行，哪条被系统放行哪条生效；
+        // 同 task + SINGLE_TOP，两条都成功也只会复用同一个答题页，不会弹两份。
+        postFullScreen("该答题啦", "答对才能继续看", it, NOTI_QUIZ);
     }
 
     /** 2.2.12：每日总量用完的拦截页（复用 RestActivity 的布局与口令流程）。 */
@@ -559,7 +562,16 @@ public class GateService extends Service {
      * 系统允许的例外是 HIGH 通知 + setFullScreenIntent（来电/闹钟机制）。
      */
     private void postFullScreen(String title, String text, Intent target, int id) {
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        postFullScreen(this, title, text, target, id);
+    }
+
+    /**
+     * 2.9.x：抽成 static，供 {@link RemoteAgent#forceRestNow} 复用 —— 家长远程「强制休息」
+     * 也必须走 fullScreenIntent 合法通道，否则孩子在第三方 App 时后台 startActivity 被
+     * 静默丢弃，强制休息无效。
+     */
+    static void postFullScreen(Context ctx, String title, String text, Intent target, int id) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) {
             return;
         }
@@ -575,8 +587,8 @@ public class GateService extends Service {
             if (Build.VERSION.SDK_INT >= 23) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            PendingIntent pi = PendingIntent.getActivity(this, id, target, flags);
-            Notification n = new Notification.Builder(this, CH_ALERT)
+            PendingIntent pi = PendingIntent.getActivity(ctx, id, target, flags);
+            Notification n = new Notification.Builder(ctx, CH_ALERT)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)

@@ -165,8 +165,11 @@ public class LanServer {
         if ("/".equals(clean) || "/admin".equals(clean) || "/index.html".equals(clean)) {
             if (!tokenOk) {
                 // 不含 PIN 算法，也不含任何管理数据。
+                // 带上机型（<meta name="tv-model">）给手机端局域网扫描解析，机型名不敏感。
+                String model = esc(android.os.Build.MODEL);
                 return html("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                         + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                        + "<meta name=\"tv-model\" content=\"" + model + "\">"
                         + "<title>知守电视端</title></head><body style=\"background:#0f1420;color:#eef2f8;"
                         + "font:16px/1.7 -apple-system,'PingFang SC',sans-serif;padding:32px\">"
                         + "<h2>请用电视上的完整地址打开</h2>"
@@ -314,12 +317,17 @@ public class LanServer {
             java.util.Enumeration<java.net.NetworkInterface> ifs = java.net.NetworkInterface.getNetworkInterfaces();
             while (ifs.hasMoreElements()) {
                 java.net.NetworkInterface n = ifs.nextElement();
+                if (!n.isUp() || n.isLoopback()) {
+                    continue;
+                }
                 java.util.Enumeration<java.net.InetAddress> addrs = n.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     java.net.InetAddress a = addrs.nextElement();
-                    String host = a.getHostAddress();
-                    if (!a.isLoopbackAddress() && host.indexOf(':') < 0 && host.startsWith("192.168.")) {
-                        return host;
+                    // 3.9.x：旧实现只认 "192.168." 前缀，10.x / 172.16-31 等私有网段
+                    // 一律回退 127.0.0.1，导致这些网段下局域网管理失效。
+                    // 用 isSiteLocalAddress() 覆盖全部 RFC1918 私有网段。
+                    if (a.isSiteLocalAddress() && a instanceof java.net.Inet4Address) {
+                        return a.getHostAddress();
                     }
                 }
             }
@@ -365,7 +373,20 @@ public class LanServer {
         out.flush();
     }
 
+    /**
+     * 今日日期 yyyy-MM-dd。3.9.x 起改用可信时钟：旧实现用墙钟 {@code new Date()}，
+     * 孩子改系统日期就能污染「今日观看/今日统计」的跨天判断；现在与 TrustedClock 同源。
+     */
     static String today() {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        return TrustedClock.day();
+    }
+
+    /** HTML 转义，防止机型名里出现引号/尖括号破坏 meta 标签。 */
+    private static String esc(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("&", "&amp;").replace("\"", "&quot;")
+                .replace("<", "&lt;").replace(">", "&gt;");
     }
 }

@@ -12,7 +12,8 @@ import java.io.File;
  * <ul>
  *   <li>不做「装机前存证」的文件落盘（手机上没有恢复目录），但会把关键原值打进日志，
  *       出问题能照着还原</li>
- *   <li>阈值复位改为调应用内广播（与脚本同一条 `GATE_CONFIG`），口令从电视页面上抄</li>
+ *   <li>阈值复位不在手机端做：调应用内广播（{@code GATE_CONFIG}）需要电视上的管理口令，
+ *       手机端没有；全新安装默认就是 10 分钟 / 5 道，可稍后在电视「家长设置」里改</li>
  * </ul>
  */
 public final class DeployFlow {
@@ -94,7 +95,6 @@ public final class DeployFlow {
 
             // ── 6. 阈值复位（10 分钟 / 5 道）──
             log.log("[6/8] 阈值复位");
-            String tok = one(adb.shell("settings get secure android_id"));  // 仅用于日志占位
             log.log("  提示：阈值复位需要电视上的管理口令，可稍后在「家长设置」里改，或带口令重跑");
             log.log("  （当前未提供口令，沿用设备原值；全新安装默认就是 10 分钟 / 5 道）");
 

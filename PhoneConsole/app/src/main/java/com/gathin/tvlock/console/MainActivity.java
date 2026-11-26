@@ -139,14 +139,23 @@ public class MainActivity extends Activity {
     private void log(String line) {
         String stamp = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
                 .format(new java.util.Date());
-        log.append("[").append(stamp).append("] ").append(line).append("\n");
+        // StringBuilder 被 UI 线程与多个后台线程同时读写（部署/扫描/授权/发布回调），
+        // 必须同步：先同步追加，再到 UI 线程里同步快照，避免 append 与 toString 并发
+        // 导致丢行或 StringIndexOutOfBounds。
+        synchronized (log) {
+            log.append("[").append(stamp).append("] ").append(line).append("\n");
+        }
         final boolean failed = line.startsWith("\u2717");     // ✗
         runOnUiThread(() -> {
             if (logView == null) {
                 return;
             }
-            logView.setText(ConsoleUi.colorize(log.toString()));
-            logPreview.setText(lastLine());
+            final String snapshot;
+            synchronized (log) {
+                snapshot = log.toString();
+            }
+            logView.setText(ConsoleUi.colorize(snapshot));
+            logPreview.setText(lastLine(snapshot));
             logPreview.setTextColor(failed ? ConsoleUi.LOG_ERR : ConsoleUi.LOG_DIM);
             // 失败一定要被看见：折叠着就自动展开。成功的例行输出不打扰用户。
             if (failed) {
@@ -159,8 +168,7 @@ public class MainActivity extends Activity {
     }
 
     /** 日志最后一条（去掉时间戳前缀），给折叠态做一行预览。 */
-    private String lastLine() {
-        String all = log.toString();
+    private String lastLine(String all) {
         int end = all.lastIndexOf('\n');
         if (end <= 0) {
             return "";
@@ -606,7 +614,9 @@ public class MainActivity extends Activity {
                     if (students.length() > 0) {
                         sb.append("\n平均闯关 ")
                                 .append(String.format(Locale.US, "%.1f", sumLv / (double) students.length()))
-                                .append(" 关");
+                                .append(" 关 · 平均正确率 ")
+                                .append(String.format(Locale.US, "%.1f%%",
+                                        sumAcc / (double) students.length() / 100.0));
                     }
                     boardStat.setText(sb.toString());
                 } catch (Exception e) {

@@ -3,6 +3,7 @@ package com.gathin.tvhome;
 import android.content.Context;
 import com.gathin.tvhome.sync.QuestionSync;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -178,10 +179,19 @@ public final class Questions {
 
     /** 家长导入：合并进 files/questions_user.json，重复 id 覆盖、重复题干跳过。 */
     public static synchronized int importJson(Context ctx, JSONArray items) {
+        // 只把「家长导入」的题写回 questions_user.json。
+        // 旧实现从 all(ctx)（系统+远程+导入的合并全集）里取，会把系统题和远程题
+        // 连同 q.raw 一起落进用户文件，重载后被 readInto(..., true) 打成 user=true，
+        // 污染「我导入的题」来源标记（g46 依赖它做题库来源切换）。
         List<Q> current = new ArrayList<>(all(ctx));
         java.util.Set<String> stems = new java.util.HashSet<>();
+        java.util.Set<String> ids = new java.util.HashSet<>();
         JSONArray merged = new JSONArray();
         for (Q q : current) {
+            if (!q.user) {
+                continue; // 系统/远程题不进用户文件
+            }
+            ids.add(q.id);
             stems.add(q.stem);
             merged.put(q.raw);
         }
@@ -195,6 +205,21 @@ public final class Questions {
             if (!q.valid() || stems.contains(q.stem)) {
                 continue;
             }
+            if (ids.contains(q.id)) {
+                // 同 id 覆盖：替换原题（保留题干去重集合不变）
+                for (int j = 0; j < merged.length(); j++) {
+                    if (q.id.equals(merged.optJSONObject(j).optString("id"))) {
+                        try {
+                            merged.put(j, o);
+                        } catch (JSONException alreadyValidJson) {
+                            // o 是合法 JSONObject，不会实际抛出；仅满足 checked 异常契约
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
+            ids.add(q.id);
             stems.add(q.stem);
             merged.put(o);
             added++;

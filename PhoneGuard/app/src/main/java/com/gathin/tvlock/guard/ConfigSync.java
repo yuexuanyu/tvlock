@@ -43,6 +43,16 @@ public final class ConfigSync {
     private ConfigSync() {
     }
 
+    /**
+     * 会话过期专用异常：带 token 的请求收到 401 时抛出，用于上层触发登出。
+     * 不带 token 的登录/注册请求收到 401（密码错）**不**抛，照常读 body 展示错误。
+     */
+    private static final class AuthExpiredException extends Exception {
+        AuthExpiredException() {
+            super("登录已过期，请重新登录");
+        }
+    }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -76,16 +86,31 @@ public final class ConfigSync {
 
     // ── 2.9.68：闯关 + 排行榜 ──────────────────────────────
     public static String challengePost(Context ctx, String path, String json) throws Exception {
-        return post(base(ctx) + path, json, token(ctx));
+        try {
+            return post(base(ctx) + path, json, token(ctx));
+        } catch (AuthExpiredException e) {
+            logout(ctx);
+            throw e;
+        }
     }
 
     public static String challengeGet(Context ctx, String path) throws Exception {
-        return get(base(ctx) + path, token(ctx));
+        try {
+            return get(base(ctx) + path, token(ctx));
+        } catch (AuthExpiredException e) {
+            logout(ctx);
+            throw e;
+        }
     }
 
     /** 2.9.68：会员中心用 —— 拉取订阅状态（走 devices 接口，它带 subscription）。 */
     public static String getForMembership(Context ctx) throws Exception {
-        return get(base(ctx) + "/api/v1/devices", token(ctx));
+        try {
+            return get(base(ctx) + "/api/v1/devices", token(ctx));
+        } catch (AuthExpiredException e) {
+            logout(ctx);
+            throw e;
+        }
     }
 
     static String serverBase(Context ctx) {
@@ -290,7 +315,7 @@ public final class ConfigSync {
             c.setConnectTimeout(TIMEOUT);
             c.setReadTimeout(TIMEOUT);
             c.setRequestProperty("X-Account-Token", tok);
-            return readAll(c);
+            return readAll(c, tok != null && !tok.isEmpty());
         } finally {
             c.disconnect();
         }
@@ -304,7 +329,8 @@ public final class ConfigSync {
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            if (tok != null) {
+            boolean authed = tok != null && !tok.isEmpty();
+            if (authed) {
                 c.setRequestProperty("X-Account-Token", tok);
             }
             OutputStream os = c.getOutputStream();
@@ -313,14 +339,22 @@ public final class ConfigSync {
             } finally {
                 os.close();
             }
-            return readAll(c);
+            return readAll(c, authed);
         } finally {
             c.disconnect();
         }
     }
 
-    private static String readAll(HttpURLConnection c) throws Exception {
-        InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
+    /**
+     * 读响应体。auth=true 且服务端回 401 时，抛 {@link AuthExpiredException}，
+     * 由调用方决定是否登出；登录/注册（auth=false）的 401 是「密码错」，照常读 body。
+     */
+    private static String readAll(HttpURLConnection c, boolean auth) throws Exception {
+        int code = c.getResponseCode();
+        if (auth && code == 401) {
+            throw new AuthExpiredException();
+        }
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         if (in == null) {
             return "";
         }

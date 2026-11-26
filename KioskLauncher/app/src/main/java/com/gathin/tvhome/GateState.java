@@ -535,11 +535,6 @@ public final class GateState {
         return (m >= 8 || m == 1) ? "上册" : "下册";
     }
 
-    /** 兼容旧调用点（配置里的 term 已不再使用）。 */
-    private String configuredTerm() {
-        return term;
-    }
-
     /**
      * g42：学习进度不再让家长手填，改按日期自动推算——每 3 周（21 天）推进 1 个单元。
      *

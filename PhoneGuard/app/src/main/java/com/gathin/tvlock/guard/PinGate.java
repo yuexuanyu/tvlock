@@ -252,10 +252,13 @@ public final class PinGate {
                 k.setBackground(Ui.round(Ui.SOFT, 14, ctx));
                 k.setClickable(true);
                 k.setFocusable(true);
-                boolean landNow = ctx.getResources().getDisplayMetrics().widthPixels
-                        > ctx.getResources().getDisplayMetrics().heightPixels;
+                // 2.9.30：横屏判断改用 Display.getRotation()。
+                // 真机坑：MIUI 固定 wm size 恒竖屏，getDisplayMetrics().widthPixels>heightPixels
+                // 在横屏时仍返回 false，导致键盘按竖屏高度(62dp)画在横屏上挤压窗口。
+                // 只有 getRotation()==ROTATION_90/270 才可靠（与 QuizOverlay.isLandscape 同源）。
+                boolean landNow = isLandscape(ctx);
                 LinearLayout.LayoutParams kLp = new LinearLayout.LayoutParams(
-                        0, Ui.dp(ctx, landNow ? 40 : 62), 1f);
+                        0, Ui.dp(ctx, landNow ? 48 : 62), 1f);
                 kLp.setMargins(Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4), 0);
                 line.addView(k, kLp);
                 keys.add(k);
@@ -541,5 +544,30 @@ public final class PinGate {
             return "口令锁定中，等 " + m + " 分 " + s + " 秒再试";
         }
         return "口令锁定中，等 " + s + " 秒再试";
+    }
+
+    /**
+     * 2.9.30：横屏判定，与 {@link QuizOverlay#isLandscape} 同源。
+     * MIUI 固定 wm size 恒竖屏，getDisplayMetrics().widthPixels>heightPixels
+     * 在横屏下仍为 false；只有 Display.getRotation() 报 ROTATION_90/270 才可靠。
+     */
+    private static boolean isLandscape(Context app) {
+        try {
+            android.view.WindowManager wm =
+                    (android.view.WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
+            android.view.Display d = wm == null ? null : wm.getDefaultDisplay();
+            if (d != null) {
+                int rot = d.getRotation();
+                return rot == android.view.Surface.ROTATION_90
+                        || rot == android.view.Surface.ROTATION_270;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return app.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 }

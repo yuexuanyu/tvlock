@@ -102,7 +102,7 @@ public class MembershipActivity extends Activity {
         root.addView(remoteTrial);
 
         TextView hint = new TextView(this);
-        hint.setText("开通 / 续期：把账号发给售后即可，无需在这里付款。\\n"
+        hint.setText("开通 / 续期：把账号发给售后即可，无需在这里付款。\n"
                 + "订阅状态每 30 天自动从服务器刷新一次。");
         hint.setTextSize(12);
         hint.setTextColor(Ui.SUB);

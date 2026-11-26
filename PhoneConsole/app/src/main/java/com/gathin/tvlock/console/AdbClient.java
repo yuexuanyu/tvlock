@@ -85,10 +85,21 @@ public class AdbClient {
 
         send(A_CNXN, 0x01000000, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
 
-        while (true) {
-            Msg m = read();
+        // 2.9.x：握手改为带截止时间的显式循环。旧实现内层 while(true) 只认 CNXN，
+        // 用户点「拒绝」或设备重复 AUTH 挑战时会死读，空转到 60s SocketTimeoutException
+        // 才炸；且超时报的是原始异常，用户看不懂。
+        long deadline = System.currentTimeMillis() + 60_000L;
+        while (System.currentTimeMillis() < deadline) {
+            Msg m;
+            try {
+                m = read();
+            } catch (java.net.SocketTimeoutException timeout) {
+                // 20s 内没数据：继续等到 60s deadline（用户可能还没在电视上点允许）
+                continue;
+            }
             if (m.cmd == A_CNXN) {
                 // 已授权（本机公钥被电视记住）
+                socket.setSoTimeout(20000);
                 return;
             }
             if (m.cmd == A_AUTH && m.arg0 == AUTH_TOKEN) {
@@ -96,8 +107,14 @@ public class AdbClient {
                 byte[] sig = sign(kp.getPrivate(), m.data);
                 send(A_AUTH, AUTH_SIGNATURE, 0, sig);
 
-                Msg m2 = read();
+                Msg m2;
+                try {
+                    m2 = read();
+                } catch (java.net.SocketTimeoutException timeout) {
+                    continue;
+                }
                 if (m2.cmd == A_CNXN) {
+                    socket.setSoTimeout(20000);
                     return;
                 }
                 if (m2.cmd == A_AUTH && m2.arg0 == AUTH_TOKEN) {
@@ -106,18 +123,33 @@ public class AdbClient {
                         onNeedAuth.run();
                     }
                     send(A_AUTH, AUTH_RSAPUBLICKEY, 0, adbPublicKey((RSAPublicKey) kp.getPublic()));
-                    // 等用户在电视上点「允许」，最长 60 秒
-                    socket.setSoTimeout(60000);
-                    while (true) {
-                        Msg m3 = read();
+                    // 等用户在电视上点「允许」，最长到 deadline；期间处理「拒绝/重复挑战」
+                    while (System.currentTimeMillis() < deadline) {
+                        Msg m3;
+                        try {
+                            m3 = read();
+                        } catch (java.net.SocketTimeoutException timeout) {
+                            continue;
+                        }
                         if (m3.cmd == A_CNXN) {
                             socket.setSoTimeout(20000);
                             return;
                         }
+                        if (m3.cmd == A_AUTH && m3.arg0 == AUTH_TOKEN) {
+                            // 设备再次挑战：用户可能点了「拒绝」或公钥未被记住，重发公钥继续等
+                            if (onNeedAuth != null) {
+                                onNeedAuth.run();
+                            }
+                            send(A_AUTH, AUTH_RSAPUBLICKEY, 0,
+                                    adbPublicKey((RSAPublicKey) kp.getPublic()));
+                        }
                     }
+                    break;
                 }
             }
         }
+        socket.setSoTimeout(20000);
+        throw new Exception("电视未授权：请在电视上点「允许调试」，若点了「拒绝」请重新连接");
     }
 
     /** 生成（或复用）本机 ADB 密钥对。首次连接电视会弹授权框，之后记住。 */
@@ -277,37 +309,41 @@ public class AdbClient {
      * 用 shell + base64 分块写文件，替代 sync 通道。
      *
      * <p>实测这台小米电视的 sync 通道会吞掉 SEND 响应（readSyncOkay 20 秒超时），
-     * 而 shell 通道稳定可用。所以改用：把 APK 转 base64，分块 echo 追加到临时文件，
+     * 而 shell 通道稳定可用。所以改用：把 APK 分块转 base64，逐块 echo 追加到临时文件，
      * 最后 `base64 -d` 还原。慢一点（约 10 秒 / 1MB），但可靠。
+     *
+     * <p>2.9.x：改为流式分块读文件，不再把整个 APK 一次性读进内存再 base64（旧实现
+     * 大 APK 时 byte[] + base64 字符串双份驻留，几十 MB 的包在低内存手机上 OOM）。
+     * 校验改用 `stat -c %s` 精确比对字节数，去掉对 `ls -l` 英文 locale 与字符串包含的依赖。
      */
     public void pushViaShell(File local, String remote) throws Exception {
-        byte[] data = new byte[(int) local.length()];
-        try (InputStream is = new FileInputStream(local)) {
-            int off = 0;
-            while (off < data.length) {
-                int n = is.read(data, off, data.length - off);
-                if (n <= 0) {
-                    break;
-                }
-                off += n;
-            }
-        }
-        String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
-        String tmp = "/data/local/tmp/.tvlock.b64";
+        final long total = local.length();
+        final String tmp = "/data/local/tmp/.tvlock.b64";
         shell("rm -f " + tmp);
-        final int chunk = 60000;
-        for (int i = 0; i < b64.length(); i += chunk) {
-            String part = b64.substring(i, Math.min(b64.length(), i + chunk));
-            String r = shell("echo -n '" + part + "' >> " + tmp);
-            if (r != null && r.contains("No space")) {
-                throw new Exception("电视存储空间不足");
+        final int chunkRaw = 45 * 1024; // base64 输出约 60KB/块，与旧 chunk 一致
+        final byte[] raw = new byte[chunkRaw];
+        try (InputStream is = new FileInputStream(local)) {
+            int n;
+            while ((n = is.read(raw)) > 0) {
+                String b64 = Base64.encodeToString(raw, 0, n, Base64.NO_WRAP);
+                for (int i = 0; i < b64.length(); i += 60000) {
+                    String part = b64.substring(i, Math.min(b64.length(), i + 60000));
+                    String r = shell("echo -n '" + part + "' >> " + tmp);
+                    if (r != null && r.toLowerCase().contains("no space")) {
+                        throw new Exception("电视存储空间不足");
+                    }
+                }
             }
         }
         shell("base64 -d " + tmp + " > " + remote);
         shell("rm -f " + tmp);
-        String size = shell("ls -l " + remote).trim();
-        if (!size.contains(String.valueOf(data.length))) {
-            throw new Exception("写入校验失败：" + size);
+        String size = shell("stat -c %s " + remote).trim();
+        try {
+            if (Long.parseLong(size) != total) {
+                throw new Exception("写入校验失败，期望 " + total + " 字节，实际 " + size);
+            }
+        } catch (NumberFormatException nfe) {
+            throw new Exception("写入校验失败，无法读取目标大小：" + size);
         }
     }
 
