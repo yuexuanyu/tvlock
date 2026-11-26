@@ -630,6 +630,16 @@ public class KidsHomeActivity extends Activity {
                         "/api/v1/child/profile", req.toString());
                 JSONObject o = new JSONObject(resp);
                 JSONObject c = o.optJSONObject("child");
+                // 4.1.8：本地 childId 失效/属于别的账号时服务端回 403 且无 child，
+                // 原来静默用旧 id 进闯关 → 成绩记到无效档案、闯关数永远 0。
+                // 去掉 child_id 重建当前账号的档案再进。
+                if (c == null && o.has("error") && childId > 0) {
+                    req.put("child_id", 0);
+                    resp = ConfigSync.challengePost(this, "/api/v1/child/profile",
+                            req.toString());
+                    o = new JSONObject(resp);
+                    c = o.optJSONObject("child");
+                }
                 if (c != null) {
                     childId = c.optInt("child_id", childId);
                 }
@@ -812,11 +822,24 @@ ThemeKit.apply(_tk, this); _tk.show(); }
         { android.app.AlertDialog _tk = new android.app.AlertDialog.Builder(this)
                 .setTitle("我的档案")
                 .setView(scroll)
-                .setPositiveButton("保存", (d, w) -> {
+                // 4.1.8：名字没填不能保存、也不能直接关掉对话框。
+                // 原来 setPositiveButton(listener) 点完自动 dismiss，空名 Toast 后 return
+                // 对话框已经关了 → 家长看到"没填名字就直接保存/关闭"。
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+            ThemeKit.apply(_tk, this);
+            _tk.setOnShowListener(d -> {
+                android.widget.Button saveBtn = _tk.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+                if (saveBtn == null) {
+                    return;
+                }
+                saveBtn.setOnClickListener(v -> {
                     String n = nameEd.getText().toString().trim();
                     if (n.isEmpty()) {
-                        Toast.makeText(this, "要取个名字哦", Toast.LENGTH_SHORT).show();
-                        return;
+                        nameEd.setError("要取个名字才能保存哦（1-12 字，别用真名）");
+                        nameEd.requestFocus();
+                        return;                 // 关键：不 dismiss，留在弹窗里填名字
                     }
                     nickname = n;
                     avatarId = AVATAR_IDS[chosen[0]];
@@ -828,17 +851,17 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                         }
                     }
                     saveProfile();
+                    _tk.dismiss();
                     // 2.9.69：游戏化后已无 helloView，直接重建 UI 刷新名字/头像。
-                    // 旧代码在这里 setText 一个从未初始化的 TextView → NPE 闪退。
                     buildUi();
                     Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
                     // 2.9.69：改名/换年级必须同步到服务端，否则排行榜和老师端
                     // 看到的还是旧名字（原来只有点"出发闯关"才顺带同步）。
                     syncProfileToServer();
-                })
-                .setNegativeButton("取消", null)
-                .create();
-ThemeKit.apply(_tk, this); _tk.show(); }
+                });
+            });
+            _tk.show();
+        }
     }
 
     /**
@@ -862,6 +885,17 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                         req.toString());
                 org.json.JSONObject o = new org.json.JSONObject(resp);
                 org.json.JSONObject c = o.optJSONObject("child");
+                // 4.1.8：本地 kid_child_id 可能是上一个账号/已失效的档案 id，
+                // 服务端会回 403「无权修改这个档案」且没有 child 字段 → 之前静默吞掉，
+                // 结果当前账号根本没建档，闯关成绩记到无效 child 上、榜单永远空。
+                // 这种情况去掉 child_id 重建一份属于当前账号的档案。
+                if (c == null && o.has("error") && childId > 0) {
+                    req.put("child_id", 0);
+                    resp = ConfigSync.challengePost(this, "/api/v1/child/profile",
+                            req.toString());
+                    o = new org.json.JSONObject(resp);
+                    c = o.optJSONObject("child");
+                }
                 if (c != null) {
                     final int cid = c.optInt("child_id", childId);
                     if (cid != childId && cid > 0) {

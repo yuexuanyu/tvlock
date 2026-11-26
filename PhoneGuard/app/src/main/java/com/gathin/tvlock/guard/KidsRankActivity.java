@@ -152,12 +152,14 @@ public class KidsRankActivity extends Activity {
                 JSONArray items = o.optJSONArray("items");
                 JSONObject me = o.optJSONObject("me");
                 final JSONArray fitems = items == null ? new JSONArray() : items;
-                final String myRank = me == null ? "-" : String.valueOf(me.optInt("rank", 0));
+                final int rankInt = me == null ? 0 : me.optInt("rank", 0);
+                final int myValue = me == null ? 0 : me.optInt("value", 0);
+                final boolean hasMe = me != null && rankInt > 0;
                 runOnUiThread(() -> {
                     if (seq != loadSeq) {
                         return;         // 已有更新的请求，丢弃这次结果
                     }
-                    render(fitems, myRank);
+                    render(fitems, rankInt, myValue, hasMe);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "网络错误" : e.getMessage();
@@ -177,34 +179,51 @@ public class KidsRankActivity extends Activity {
         }, "rank-load").start();
     }
 
-    private void render(JSONArray items, String myRank) {
+    private void render(JSONArray items, int myRank, int myValue, boolean hasMe) {
         if (rankBox == null) {
             return;
         }
         rankBox.removeAllViews();
-        // 2.9.69：空榜要有明确提示，原来是一片空白
-        if (items == null || items.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("还没有人上榜～\n快去闯关，让你成为第一名！");
-            empty.setTextSize(15);
-            empty.setTextColor(Ui.SUB);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, Ui.dp(this, 40), 0, Ui.dp(this, 40));
-            rankBox.addView(empty, new LinearLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-            return;
-        }       // 只清榜单区，不动标题/tab
+        // 4.1.8：先显示"我的成绩"卡片——即使榜单空也要显示，并说明为什么没上榜。
+        // 原来空榜直接 early-return，把"我在第几名"卡片一起藏了 → 家长以为没排名。
         TextView myCard = new TextView(this);
-        myCard.setText("🎖 我在" + (board.equals("levels") ? "闯关数榜" : "正确率榜")
-                + " 第 " + myRank + " 名");
-        myCard.setTextSize(18);
+        String valText = board.equals("accuracy")
+                ? String.format(java.util.Locale.US, "%.1f%%", myValue / 100.0)
+                : (myValue + " 关");
+        if (hasMe) {
+            myCard.setText("🎖 我在" + (board.equals("levels") ? "闯关数榜" : "正确率榜")
+                    + "第 " + myRank + " 名 · " + valText);
+        } else {
+            // 没进榜：给出明确原因，而不是空白或"没我排名"
+            String why;
+            if (board.equals("accuracy")) {
+                why = "正确率榜要答够 20 题才参与排名，你先多闯几关～";
+            } else {
+                why = "闯关闯过一关就会有成绩；若还没显示，请家长确认已开启榜单授权、且档案已保存。";
+            }
+            myCard.setText("你还没有上这个榜\n" + why);
+        }
+        myCard.setTextSize(16);
         myCard.setTextColor(Ui.INK);
         myCard.setBackground(Ui.round(0xFFFFF3CC, 16, this));
         myCard.setPadding(Ui.dp(this, 16), Ui.dp(this, 16),
                 Ui.dp(this, 16), Ui.dp(this, 16));
         rankBox.addView(myCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 空榜提示（但上面的"我的成绩"卡片已经保留）
+        if (items == null || items.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("还没有人上榜～\n快去闯关，让你成为第一名！");
+            empty.setTextSize(15);
+            empty.setTextColor(Ui.SUB);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 24));
+            rankBox.addView(empty, new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
 
         for (int i = 0; i < items.length(); i++) {
             JSONObject it = items.optJSONObject(i);

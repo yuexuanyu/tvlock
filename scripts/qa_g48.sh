@@ -530,6 +530,28 @@ assert 'return;' in seg, "豁免放行后未 return（会继续弹 PIN）"
 sys.exit(0)
 PYEND
 
+echo "── 4.1.8 排行榜/档案三问题修复 ──"
+python3 - "$G/KidsHomeActivity.java" "$G/KidsRankActivity.java" <<'PYEND' && ok "档案空名不关弹窗+403重建档案+榜单空榜保留我的卡片" || no "4.1.8 三问题修复断言失败"
+import sys
+k=open(sys.argv[1],encoding='utf-8').read()
+r=open(sys.argv[2],encoding='utf-8').read()
+# ① 档案空名不关弹窗：setPositiveButton("保存", null) + OnShowListener 里 setError+return 不 dismiss
+i=k.index('.setPositiveButton("保存", null)')
+seg=k[i:i+1600]
+assert 'setError(' in seg, "空名未 setError 提示"
+assert 'requestFocus()' in seg, "空名未 requestFocus"
+assert 'return;' in seg and '_tk.dismiss();' in seg, "空名 return 后应在有效分支才 dismiss"
+assert 'setOnShowListener' in seg, "未用 OnShowListener 接管保存按钮"
+# ②③ 两处 syncProfile 都要有 403 重建档案（去掉 child_id 重试）
+assert k.count('req.put("child_id", 0);') >= 2, "syncProfile/start 未做 403 重建档案（应2处）"
+assert k.count('o.has("error")') >= 2, "403 判定 o.has(error) 应2处"
+# ④ 榜单空榜也保留我的卡片 + rank=0 不再显示第0名
+assert 'private void render(JSONArray items, int myRank, int myValue, boolean hasMe)' in r, "render 签名未改"
+assert 'hasMe' in r and '还没有上这个榜' in r, "空榜未显示我的卡片/未上榜原因"
+assert '答够 20 题' in r, "正确率榜未说明20题门槛"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]
