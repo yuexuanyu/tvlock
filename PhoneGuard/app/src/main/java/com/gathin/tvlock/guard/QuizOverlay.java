@@ -823,6 +823,7 @@ public final class QuizOverlay {
             });
         });
         right.addView(bypass, matchWrap());
+        right.addView(voucherBtn(app), matchWrap());   // 4.2.0 免答券
         box.addView(right);
 
         return box;
@@ -1013,6 +1014,7 @@ public final class QuizOverlay {
                     }, () -> { });
                 });
                 box.addView(bypass, matchWrap());
+                box.addView(voucherBtn(app), matchWrap());   // 4.2.0 免答券
         return box;
     }
 
@@ -1115,6 +1117,10 @@ public final class QuizOverlay {
             opts[which].setBackground(Ui.round(Ui.GREEN, 18, app));
             correct++;
             idx++;
+            // 4.2.0：连续答对 3 道发 1 张免答券
+            if (GuardState.noteAnswerForVoucher(app, true)) {
+                Toast.makeText(app, "🎉 连续答对 3 道，得 1 张免答券！", Toast.LENGTH_SHORT).show();
+            }
             if (dots != null) {
                 for (int i = 0; i < dots.length; i++) {
                     dots[i].setBackground(Ui.round(i < correct ? Ui.PRIMARY : Ui.CARD, 4, app));
@@ -1127,6 +1133,7 @@ public final class QuizOverlay {
         } else {
             opts[which].setBackground(Ui.round(Ui.RED, 18, app));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, app));
+            GuardState.noteAnswerForVoucher(app, false);   // 4.2.0：答错归零连对
             if (hintTxt != null) {
                 hintTxt.setBackground(Ui.round(0xFFFFE3E6, 14, app));
                 hintTxt.setTextColor(0xFFB3323F);
@@ -1145,6 +1152,36 @@ public final class QuizOverlay {
             // 1.6 秒：1.1 秒时孩子刚看清红绿标色就换题了，等于没学到
             UI.postDelayed(() -> render(app), 1600);
         }
+    }
+
+    /**
+     * 4.2.0：孩子用免答券直接放行本轮（无需 PIN）。横屏/竖屏两条布局共用。
+     * 与「家长免答题」放行做同样收尾：释放轮次、恢复播放、关窗、回原应用。
+     */
+    private static void useVoucherBypass(Context app) {
+        if (!GuardState.useVoucher(app)) {
+            Toast.makeText(app, "还没有免答券，连续答对 3 道就能得 1 张",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        GuardState.releaseRound(app);
+        GuardState.resumeMediaIfPaused(app);
+        hide();
+        GuardState.backToPreviousApp(app);
+        Toast.makeText(app, "用掉 1 张免答券，可继续使用", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 4.2.0：两种布局共用的免答券文字按钮。 */
+    private static TextView voucherBtn(Context app) {
+        TextView v = new TextView(app);
+        v.setText("用免答券放行（" + GuardState.voucherCount(app) + " 张）");
+        v.setTextSize(14);
+        v.setTextColor(Ui.PRIMARY_DK);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(0, Ui.dp(app, 6), 0, Ui.dp(app, 10));
+        v.setClickable(true);
+        v.setOnClickListener(view -> useVoucherBypass(app));
+        return v;
     }
 
     private static void finishOk(Context app) {

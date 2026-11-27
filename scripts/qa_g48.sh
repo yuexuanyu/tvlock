@@ -552,6 +552,38 @@ assert '答够 20 题' in r, "正确率榜未说明20题门槛"
 sys.exit(0)
 PYEND
 
+echo "── 4.2.0 免答券 + 云端本地结合趋势周报 ──"
+# 服务端聚合接口
+has server/remote_server.py 'def api_learning_trend(self):' && ok "服务端 learning-trend 聚合接口存在" || no "缺 api_learning_trend"
+has server/remote_server.py '"/api/v1/learning-trend"' && ok "learning-trend 路由已注册" || no "learning-trend 路由缺"
+# 本地归档
+has "$G/StatsStore.java" 'K_DAILY = "stats_daily_v1"' && ok "StatsStore 按天归档独立存储" || no "StatsStore 缺独立归档 key"
+has "$G/StatsStore.java" 'static JSONArray merge(JSONArray cloud, JSONArray local)' && ok "云端+本地按天合并方法存在" || no "StatsStore.merge 缺"
+has "$G/GuardState.java" 'StatsStore.noteRound(ctx, 1, correct)' && ok "答题轮次写入本地归档" || no "addHistory 未记本地归档"
+# 免答券
+has "$G/GuardState.java" 'noteAnswerForVoucher' && ok "连续答对发券逻辑存在" || no "缺 noteAnswerForVoucher"
+has "$G/GuardState.java" 'static boolean useVoucher(Context ctx)' && ok "用券放行方法存在" || no "缺 useVoucher"
+python3 - "$G/QuizActivity.java" "$G/QuizOverlay.java" <<'PYEND' && ok "答题页/悬浮窗都记录连对且提供用券入口" || no "免答券 UI 钩子不全"
+import sys
+a=open(sys.argv[1],encoding='utf-8').read()
+b=open(sys.argv[2],encoding='utf-8').read()
+for f in (a,b):
+    assert 'noteAnswerForVoucher' in f, "未记录连对"
+    assert 'useVoucher' in f, "无用券入口"
+assert a.count('noteAnswerForVoucher')>=2, "答题页未同时处理答对/答错"
+assert b.count('noteAnswerForVoucher')>=2, "悬浮窗未同时处理答对/答错"
+sys.exit(0)
+PYEND
+# 家长趋势入口
+python3 - "$G/MainActivity.java" <<'PYEND' && ok "家长端趋势周报入口+云端合并展示存在" || no "趋势周报入口缺"
+import sys
+m=open(sys.argv[1],encoding='utf-8').read()
+assert '学习趋势周报' in m, "无趋势周报入口"
+assert '/api/v1/learning-trend' in m, "未拉云端趋势"
+assert 'StatsStore.merge' in m, "未合并本地归档"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

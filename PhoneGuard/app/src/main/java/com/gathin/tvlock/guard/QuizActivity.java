@@ -481,6 +481,31 @@ public class QuizActivity extends Activity {
             }, () -> { /* 返回键：关掉口令卡，回到答题页继续答题 */ }));
             root.addView(bypass, matchWrap());
 
+            // 4.2.0：免答券——孩子连续答对攒的券，用一次直接放行本轮（无需 PIN）
+            TextView voucherBtn = new TextView(this);
+            voucherBtn.setText("用免答券放行（" + GuardState.voucherCount(this) + " 张）");
+            voucherBtn.setTextSize(14);
+            voucherBtn.setTextColor(Ui.PRIMARY_DK);
+            voucherBtn.setGravity(Gravity.CENTER);
+            voucherBtn.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
+            voucherBtn.setClickable(true);
+            voucherBtn.setOnClickListener(v -> {
+                if (!GuardState.useVoucher(this)) {
+                    Toast.makeText(this, "还没有免答券，连续答对 3 道就能得 1 张",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                stopped = true;
+                cancelTopLoops();
+                GuardState.releaseRound(this);
+                Toast.makeText(this, "用掉 1 张免答券，可继续使用", Toast.LENGTH_SHORT).show();
+                GuardState.resumeMediaIfPaused(this);
+                finish();
+                GuardState.backToPreviousApp(this);
+            });
+            voucherBtn.setTag("voucherBtn");
+            root.addView(voucherBtn, matchWrap());
+
             setContentView(root);
             showCurrent();
     }
@@ -583,12 +608,19 @@ public class QuizActivity extends Activity {
             opts[which].setBackground(Ui.round(Ui.GREEN, 18, this));
             correct++;
             idx++;
+            // 4.2.0：连续答对 3 道发 1 张免答券
+            boolean got = GuardState.noteAnswerForVoucher(this, true);
+            if (got) {
+                Toast.makeText(this, "🎉 连续答对 3 道，得 1 张免答券！", Toast.LENGTH_SHORT).show();
+            }
             paintDots();
             progressView.setText(correct >= need ? "答对啦" : "还差 " + (need - correct) + " 道");
             questionView.postDelayed(this::showCurrent, 380);
         } else {
             opts[which].setBackground(Ui.round(Ui.RED, 18, this));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, this));
+            // 4.2.0：答错归零连续计数
+            GuardState.noteAnswerForVoucher(this, false);
             hintView.setTextColor(Ui.BAD_TXT);
             // 2.9.45：答错要给讲解（与电视端对齐）
             String why = q.tip == null ? "" : q.tip.trim();

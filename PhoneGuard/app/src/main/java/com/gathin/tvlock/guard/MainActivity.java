@@ -26,6 +26,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.Locale;
 
 /**
@@ -722,6 +725,8 @@ public class MainActivity extends Activity {
         // 接口 /api/v1/mistakes 用账号 token 自动查本账号所有孩子的错题。
         box().addView(Ui.ghost(this, "📕 查看孩子错题本", v -> showParentMistakes()));
         box().addView(Ui.ghost(this, "📊 学习掌握清单", v -> showLearningStatus()));
+        // 4.2.0：云端(闯关/每日练习)+本地(答题锁)合并的全量趋势周报
+        box().addView(Ui.ghost(this, "📈 学习趋势周报（近 30 天）", v -> showTrend()));
 
         // ── 账号（电视和手机同一份配置）──
         page = TabBar.TAB_APP;
@@ -3078,6 +3083,109 @@ public class MainActivity extends Activity {
      * <p>只显示「薄弱 / 还不稳 / 已经会了」三类，用家长看得懂的话，
      * 不摆分数不摆百分比 —— 家长要的是「接下来该陪他练哪一块」。
      */
+    /**
+     * 4.2.0：学习趋势周报（云端+本地结合的全量数据）。
+     * 云端 = 闯关/每日练习（服务端 challenge_answer_details + challenge_results）；
+     * 本地 = 答题锁作答（StatsStore 按天归档）。两流数据不重叠，按天相加即全量。
+     * 云端拉取失败时降级为「只有本地」，不让家长看到空白。
+     */
+    private void showTrend() {
+        Toast.makeText(this, "正在整理学习趋势…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final String[] cloud = {null};
+            final String[] err = {null};
+            try {
+                cloud[0] = ConfigSync.challengeGet(this, "/api/v1/learning-trend?days=30");
+            } catch (Exception e) {
+                err[0] = e.getMessage() == null ? "网络错误" : e.getMessage();
+            }
+            final JSONArray local = StatsStore.series(this, 30);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                JSONArray cloudArr = null;
+                boolean cloudOk = false;
+                try {
+                    if (cloud[0] != null) {
+                        JSONObject co = new JSONObject(cloud[0]);
+                        cloudArr = co.optJSONArray("days");
+                        cloudOk = cloudArr != null;
+                    }
+                } catch (Exception ignored) {
+                }
+                final JSONArray merged = StatsStore.merge(cloudArr, local);
+                ScrollView sv = new ScrollView(this);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                int pad = Ui.dp(this, 16);
+                box.setPadding(pad, pad, pad, pad);
+
+                TextView head = new TextView(this);
+                head.setText("📈 学习趋势周报（近 30 天）");
+                head.setTextSize(18);
+                head.setTypeface(Typeface.DEFAULT_BOLD);
+                head.setTextColor(Ui.INK);
+                box.addView(head);
+                TextView sub = new TextView(this);
+                sub.setText("闯关+每日练习(云端) 与 答题锁(本机) 合并的全量作答\n"
+                        + (cloudOk ? "☁ 云端已同步" : "☁ 云端暂不可用，仅显示本机记录")
+                        + "　▉ 每格约 2 道题");
+                sub.setTextSize(12);
+                sub.setTextColor(P_SUB);
+                sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+                box.addView(sub);
+
+                int totalAns = 0, totalCorrect = 0, activeDays = 0;
+                try {
+                    for (int i = 0; i < merged.length(); i++) {
+                        JSONObject d = merged.optJSONObject(i);
+                        if (d == null) continue;
+                        int ans = d.optInt("answered");
+                        int cor = d.optInt("correct");
+                        totalAns += ans;
+                        totalCorrect += cor;
+                        if (ans > 0) activeDays++;
+                        String day = d.optString("day", "");
+                        String tail = day.length() >= 10 ? day.substring(5) : day;
+                        int cells = Math.min(20, (ans + 1) / 2);
+                        StringBuilder bar = new StringBuilder();
+                        for (int k = 0; k < cells; k++) bar.append("▉");
+                        if (ans == 0) bar.append("·");
+
+                        TextView row = new TextView(this);
+                        row.setText(tail + " " + bar + "  " + cor + "/" + ans
+                                + "  (" + d.optDouble("accuracy", 0) + "%)");
+                        row.setTextSize(13);
+                        row.setTextColor(ans > 0 ? Ui.INK : P_SUB);
+                        row.setPadding(0, Ui.dp(this, 2), 0, 0);
+                        box.addView(row);
+                    }
+                } catch (Exception e) {
+                    TextView er = new TextView(this);
+                    er.setText("趋势数据异常，稍后再试");
+                    er.setTextColor(P_SUB);
+                    box.addView(er);
+                }
+
+                TextView sum = new TextView(this);
+                sum.setText("──────────\n30 天共作答 " + totalAns + " 道，答对 " + totalCorrect
+                        + " 道，正确率 " + (totalAns > 0
+                        ? Math.round(totalCorrect * 1000f / totalAns) / 10f : 0)
+                        + "%，有效学习 " + activeDays + " 天");
+                sum.setTextSize(14);
+                sum.setTypeface(Typeface.DEFAULT_BOLD);
+                sum.setTextColor(Ui.PRIMARY_DK);
+                sum.setPadding(0, Ui.dp(this, 10), 0, 0);
+                box.addView(sum);
+
+                sv.addView(box);
+                new android.app.AlertDialog.Builder(this)
+                        .setView(sv)
+                        .setPositiveButton("知道了", null)
+                        .show();
+            });
+        }, "show-learning-trend").start();
+    }
+
     private void showLearningStatus() {
         Toast.makeText(this, "正在整理掌握情况…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {

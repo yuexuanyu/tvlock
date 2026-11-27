@@ -2861,6 +2861,9 @@ class Handler(BaseHTTPRequestHandler):
         # 4.0.7：三分学情（薄弱/不稳/掌握），家长端白话掌握清单读这里
         if p == "/api/v1/learning-status":
             return self.api_learning_status()
+        # 4.2.0：家长趋势周报（全量作答明细按天聚合，云端侧）
+        if p == "/api/v1/learning-trend":
+            return self.api_learning_trend()
         if p == "/api/v1/teacher/students":
             return self.api_teacher_students()
         # 2.9.68：AI 直连配置（key 脱敏返回）
@@ -3727,6 +3730,91 @@ class Handler(BaseHTTPRequestHandler):
                         "mastered": g["mastered"], "unmeasured": g["unmeasured"]})
         return self._json(200, {"ok": True, "groups": out, "labels": label,
                                 "total": total})
+
+    def api_learning_trend(self):
+        """4.2.0：家长趋势周报（X-Account-Token，云端侧全量数据）。
+
+        数据来源：challenge_results（闯关轮次）+ challenge_answer_details（逐题作答）
+        + daily_practice（每日 10 题记忆曲线）。按本地日期聚合最近 N 天（默认 30，
+        上限 90），返回每天的作答数/答对数/正确率，以及最近一周汇总。
+
+        query: child_id? days?（默认 30，上限 90）
+        返回 {ok, days:[{day,answered,correct,accuracy,challenges,passed}],
+              week:{answered,correct,accuracy,challenges,passed,active_days},
+              total:{...}, source:"cloud"}
+
+        兼容：只读取，不写库、不改判分口径；数据范围锁死在本账号 child_profiles。
+        手机端本地答题锁记录（不上传）另由客户端合并，形成「云端+本地」全量视图。
+        """
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            days = min(90, max(1, int((q.get("days") or ["30"])[0])))
+        except ValueError:
+            days = 30
+        con = STORE._conn()
+        try:
+            cids = [r["id"] for r in con.execute(
+                "SELECT id FROM child_profiles WHERE account_id=?",
+                (me["account_id"],)).fetchall()]
+            want_cid = (q.get("child_id") or [""])[0].strip()
+            if want_cid:
+                try:
+                    want_cid = int(want_cid)
+                except ValueError:
+                    return self._json(400, {"error": "child_id 必须是整数"})
+                cids = [c for c in cids if c == want_cid]
+            if not cids:
+                return self._json(200, {"ok": True, "days": [], "week": {},
+                                        "total": {}, "source": "cloud"})
+            ph = ",".join("?" for _ in cids)
+            # 起点日期（本地时区），只取最近 days 天
+            since = time.time() - days * 86400
+            rows = con.execute(
+                "SELECT answered_at, is_correct FROM challenge_answer_details "
+                "WHERE child_id IN (" + ph + ") AND answered_at>=?",
+                list(cids) + [since]).fetchall()
+            cres = con.execute(
+                "SELECT created, total, correct, passed FROM challenge_results "
+                "WHERE child_id IN (" + ph + ") AND created>=?",
+                list(cids) + [since]).fetchall()
+        finally:
+            con.close()
+        # 逐题作答按天聚：answered=有作答记录数，correct=答对数
+        per = {}
+        for r in rows:
+            day = _local_day(r["answered_at"])
+            d = per.setdefault(day, {"day": day, "answered": 0, "correct": 0,
+                                     "challenges": 0, "passed": 0})
+            d["answered"] += 1
+            if r["is_correct"] == 1:
+                d["correct"] += 1
+        # 闯关轮次按天聚
+        for r in cres:
+            day = _local_day(r["created"])
+            d = per.setdefault(day, {"day": day, "answered": 0, "correct": 0,
+                                     "challenges": 0, "passed": 0})
+            d["challenges"] += 1
+            if r["passed"]:
+                d["passed"] += 1
+        out = []
+        for day in sorted(per):
+            d = per[day]
+            d["accuracy"] = round(d["correct"] * 100.0 / d["answered"], 1) if d["answered"] else 0.0
+            out.append(d)
+        def agg(ds):
+            a = sum(x["answered"] for x in ds)
+            c = sum(x["correct"] for x in ds)
+            ch = sum(x["challenges"] for x in ds)
+            ps = sum(x["passed"] for x in ds)
+            return {"answered": a, "correct": c,
+                    "accuracy": round(c * 100.0 / a, 1) if a else 0.0,
+                    "challenges": ch, "passed": ps, "active_days": len(ds)}
+        week = agg([d for d in out if d["day"] >= _local_day(time.time() - 7 * 86400)])
+        return self._json(200, {"ok": True, "days": out, "week": week,
+                                "total": agg(out), "source": "cloud"})
 
     def page_teacher_quiz(self, query):
         """老师出题可视化页面（手机浏览器 friendly，纯原生 JS，无框架）。"""

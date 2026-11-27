@@ -43,6 +43,10 @@ public final class GuardState {
     private static final String K_BLOCK_SETTINGS = "block_settings_when_locked";
     /** 合规 P0：是否允许孩子出现在公开排行榜。默认关，须家长在家长模式显式开启。 */
     private static final String K_LEADERBOARD_OPT_IN = "leaderboard_opt_in";
+    /** 4.2.0：免答券张数（连续答对 3 道得 1 张，用一次直接放行一轮答题锁）。 */
+    private static final String K_VOUCHER = "quiz_voucher";
+    /** 4.2.0：连续答对计数（答错归零；跨轮累计，满 3 发一张券并清零重数）。 */
+    private static final String K_CORRECT_STREAK = "quiz_correct_streak";
     /** 3.9.18：闯关背景音乐+答对答错音效（像消消乐），家长可关。默认开。 */
     private static final String K_CHALLENGE_MUSIC = "challenge_music";
     private static final String K_EXPLAIN_TTS = "explain_tts";
@@ -1414,8 +1418,56 @@ public final class GuardState {
                 out.put(arr.get(i));
             }
             prefs(ctx).edit().putString(K_HISTORY, out.toString()).apply();
+            // 4.2.0：同时按天归档，供家长趋势周报读取（本地答题锁那一半数据）。
+            StatsStore.noteRound(ctx, 1, correct);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ── 4.2.0 免答券：连续答对 3 道得 1 张，用一次直接放行一轮 ──────────
+    /** 当前持有的免答券张数。 */
+    public static int voucherCount(Context ctx) {
+        return prefs(ctx).getInt(K_VOUCHER, 0);
+    }
+
+    /** 当前连续答对数（答错归零，满 3 发券后归零重数）。 */
+    public static int correctStreak(Context ctx) {
+        return prefs(ctx).getInt(K_CORRECT_STREAK, 0);
+    }
+
+    /**
+     * 记一道题的作答结果，维护连续答对计数并在满 3 道时发 1 张券。
+     *
+     * @return true 表示本次「刚刚挣到 1 张券」（UI 可弹提示），false 表示没有新券。
+     */
+    public static boolean noteAnswerForVoucher(Context ctx, boolean correct) {
+        try {
+            int streak = correct ? correctStreak(ctx) + 1 : 0;
+            int vouchers = voucherCount(ctx);
+            boolean earned = false;
+            if (streak >= 3) {
+                streak = 0;
+                vouchers += 1;
+                earned = true;
+            }
+            prefs(ctx).edit()
+                    .putInt(K_CORRECT_STREAK, streak)
+                    .putInt(K_VOUCHER, vouchers)
+                    .apply();
+            return earned;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 花掉 1 张免答券。成功返回 true；没有券返回 false（不扣负数）。 */
+    public static boolean useVoucher(Context ctx) {
+        int n = voucherCount(ctx);
+        if (n <= 0) {
+            return false;
+        }
+        prefs(ctx).edit().putInt(K_VOUCHER, n - 1).apply();
+        return true;
     }
 
     private static org.json.JSONArray history(Context ctx) {
