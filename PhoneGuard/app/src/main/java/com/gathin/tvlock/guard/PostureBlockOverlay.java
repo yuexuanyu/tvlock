@@ -15,6 +15,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * 全屏遮挡层（2.3.9）。
@@ -45,6 +46,15 @@ public final class PostureBlockOverlay {
     private static TextView reasonView;
     private static long shownAt;
     private static String currentReason = "";
+    /** 4.2.3：缓存应用上下文，供取消放行后重建窗口（对齐 RestOverlay.cachedApp）。 */
+    private static Context cachedApp;
+    /**
+     * 4.2.3：家长放行时刻。抑制期内 {@link PostureMonitor} 不重建遮挡，
+     * 否则家长放行后姿势还没纠正，下一帧又弹回来（对齐 RestOverlay.justReleased）。
+     */
+    private static volatile long releasedAtMs = 0L;
+    /** 4.2.3：口令卡正在显示期间无条件抑制重建，避免盖掉口令卡（MIUI 单 overlay 限制）。 */
+    private static volatile boolean pinAsking = false;
 
     private PostureBlockOverlay() {
     }
@@ -54,12 +64,24 @@ public final class PostureBlockOverlay {
     }
 
     /**
+     * 4.2.3：家长放行 / 正在输入口令期间，PostureMonitor 不得重建遮挡。
+     * 输口令期间无条件抑制；放行后 10 秒内抑制，给姿势纠正留出时间。
+     */
+    public static boolean justReleased() {
+        if (pinAsking) {
+            return true;
+        }
+        return System.currentTimeMillis() - releasedAtMs < 10_000L;
+    }
+
+    /**
      * 显示遮挡。已显示时只更新原因文案（不重复创建窗口）。
      *
      * @param reason 给孩子看的一句话，例如「离得太近了，把手机拿远一点」
      */
     public static void show(Context ctx, String reason) {
         final Context app = ctx.getApplicationContext();
+        cachedApp = app;
         MAIN.post(() -> {
             try {
                 if (root != null) {
@@ -125,11 +147,7 @@ public final class PostureBlockOverlay {
                 pass.setTextColor(0xFF9CC4FF);
                 pass.setGravity(Gravity.CENTER);
                 pass.setPadding(48, 20, 48, 20);
-                pass.setOnClickListener(v -> PinGate.verify(app, () -> {
-                    // 家长放行：立刻撤掉遮挡。**不改开关**——家长是「这次放过」，
-                    // 不是「以后都不管」；要关功能请去设置里关。
-                    hideNow();
-                }, null));
+                pass.setOnClickListener(v -> askPin(app));
                 col.addView(pass);
 
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -153,6 +171,54 @@ public final class PostureBlockOverlay {
                 Log.w(TAG, "遮挡显示失败", t);
             }
         });
+    }
+
+    /**
+     * 4.2.3：家长放行——先摘掉遮挡窗口再弹口令卡。
+     * <p>MIUI 上同一应用只能有一个 TYPE_APPLICATION_OVERLAY 窗口可见，
+     * 遮挡层占着槽位时 PinGate 的口令卡 show() 会静默失败（家长看不到输入框）。
+     * 所以弹口令前先摘窗口，验证完按结果恢复或彻底关闭（对齐 RestOverlay.askPin）。
+     */
+    private static void askPin(Context app) {
+        if (pinAsking) {
+            return;
+        }
+        pinAsking = true;
+        releasedAtMs = System.currentTimeMillis();   // 覆盖整个输入过程
+        setVisible(false);                            // 先让位给口令卡窗口
+        PinGate.verify(app, () -> {
+            // 放行：彻底撤掉遮挡，抑制期从这里重新开始
+            pinAsking = false;
+            releasedAtMs = System.currentTimeMillis();
+            hideNow();
+            PostureMonitor pm = PostureMonitor.current();
+            if (pm != null) {
+                pm.resetBadStreak();                  // 清零违规连续判定，防止下一帧立刻重建
+            }
+            Toast.makeText(app, "已放行", Toast.LENGTH_SHORT).show();
+        }, () -> {
+            // 取消：恢复遮挡，继续监督
+            pinAsking = false;
+            releasedAtMs = 0L;
+            setVisible(true);
+        });
+    }
+
+    /** 4.2.3：隐藏/恢复遮挡窗口本身（保留原因文案，供取消后恢复）。 */
+    private static void setVisible(boolean on) {
+        try {
+            if (!on) {
+                View v = root;
+                root = null;
+                if (v != null && wm != null) {
+                    wm.removeViewImmediate(v);
+                }
+            } else if (root == null && cachedApp != null && currentReason != null) {
+                show(cachedApp, currentReason);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "遮挡 setVisible 失败", t);
+        }
     }
 
     /**

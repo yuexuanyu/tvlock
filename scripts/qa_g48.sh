@@ -603,6 +603,24 @@ assert 'Math.min(8, (ans + 3) / 4)' in m and '每格约 4 道题' in m, "柱状�
 sys.exit(0)
 PYEND
 
+echo "── 4.2.3 坐直遮挡页家长放行修复 ──"
+python3 - "$G/PostureBlockOverlay.java" "$G/PostureMonitor.java" "$G/DebugReceiver.java" <<'PYEND' && ok "坐直放行先摘窗口+抑制重建+取消恢复齐全" || no "坐直放行修复缺"
+import sys
+o=open(sys.argv[1],encoding='utf-8').read()
+m=open(sys.argv[2],encoding='utf-8').read()
+d=open(sys.argv[3],encoding='utf-8').read()
+assert 'justReleased()' in o, "缺抑制期方法"
+assert 'releasedAtMs' in o and 'pinAsking' in o, "缺放行时刻/输入中标记"
+assert 'private static void askPin(Context app)' in o, "缺 askPin"
+assert 'setVisible(false)' in o and 'setVisible(true)' in o, "未先摘窗口/取消恢复"
+assert 'PinGate.verify(app, () ->' in o, "未接 PinGate 放行"
+assert 'pm.resetBadStreak()' in o, "放行未清违规连续判定"
+assert 'public void resetBadStreak()' in m, "PostureMonitor 缺 resetBadStreak"
+assert m.count('!PostureBlockOverlay.justReleased()')>=2, "两处 show 未抑制重建"
+assert 'case "posture"' in d, "DebugReceiver 缺 posture 调试入口"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

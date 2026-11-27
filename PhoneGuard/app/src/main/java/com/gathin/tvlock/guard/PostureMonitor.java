@@ -182,6 +182,17 @@ public final class PostureMonitor implements LifecycleOwner {
     }
 
     /**
+     * 4.2.3：家长放行后清零违规连续判定。
+     * 否则 badSinceMs 还停在放行前，下一帧 badMs 早已超过阈值 → 立刻重建遮挡，
+     * 家长看到的就是「放行没用」。
+     */
+    public void resetBadStreak() {
+        badSinceMs = 0L;
+        badReason = "";
+        normalStreak = 0;
+    }
+
+    /**
      * 2.9.28：供休息页判断「孩子是否还在盯着手机」。
      * 只有摄像头真的检测到脸时才更新 lastFaceSeenAtMs；没检测到/没开摄像头
      * 都会让这个时间戳变旧。休息页据此决定要不要暂停倒计时。
@@ -979,7 +990,10 @@ public final class PostureMonitor implements LifecycleOwner {
                     lastVerdict = "没看到人，请正对手机屏幕";
                     poseOk = false;
                     maybeNudge("noface", "坐好看手机，要能看到脸。", 45_000L);
-                    PostureBlockOverlay.show(app, "没看到人，请正对手机屏幕");
+                    // 4.2.3：家长放行/输口令期间不重建遮挡（否则盖掉口令卡或立刻弹回）
+                    if (!PostureBlockOverlay.justReleased()) {
+                        PostureBlockOverlay.show(app, "没看到人，请正对手机屏幕");
+                    }
                     PreviewSink pvn = preview;
                     if (pvn != null && lastThumb != null) {
                         try {
@@ -1146,7 +1160,9 @@ public final class PostureMonitor implements LifecycleOwner {
                 }
                 long badMs = now - badSinceMs;
                 // 2.9.49：休息期间只记录、不弹遮罩（避免盖住休息页）
-                if (badMs >= FULLSCREEN_AFTER_MS && !resting) {
+                // 4.2.3：家长放行/输口令期间不重建遮挡
+                if (badMs >= FULLSCREEN_AFTER_MS && !resting
+                        && !PostureBlockOverlay.justReleased()) {
                     PostureBlockOverlay.show(app, violation);
                 }
                 diagLog("grade bad=" + (badMs / 1000) + "s fullscreen="

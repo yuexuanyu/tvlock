@@ -45,9 +45,14 @@ public class DebugReceiver extends BroadcastReceiver {
             case "quiz":
                 QuizOverlay.show(ctx);
                 break;
+            case "posture":
+                // 4.2.3：真机验证坐直遮挡页家长放行用
+                PostureBlockOverlay.show(ctx, "坐直一点，别躺着看手机");
+                break;
             case "close":
                 QuizOverlay.hide();
                 RestOverlay.hide();
+                PostureBlockOverlay.hide();
                 break;
             case "state":
                 android.util.Log.i("Guard", "DEBUG状态 休息剩余="
