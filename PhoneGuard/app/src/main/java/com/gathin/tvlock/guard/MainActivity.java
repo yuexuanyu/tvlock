@@ -3128,7 +3128,7 @@ public class MainActivity extends Activity {
                 TextView sub = new TextView(this);
                 sub.setText("闯关+每日练习(云端) 与 答题锁(本机) 合并的全量作答\n"
                         + (cloudOk ? "☁ 云端已同步" : "☁ 云端暂不可用，仅显示本机记录")
-                        + "　▉ 每格约 2 道题");
+                        + "　▉ 每格约 4 道题");
                 sub.setTextSize(12);
                 sub.setTextColor(P_SUB);
                 sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
@@ -3143,17 +3143,25 @@ public class MainActivity extends Activity {
                         int cor = d.optInt("correct");
                         totalAns += ans;
                         totalCorrect += cor;
-                        if (ans > 0) activeDays++;
+                        // 4.2.1 UI优化：0 作答的日子不再逐行列出，30 天全空会刷屏且难看；
+                        // 只展示真正有作答的天，汇总数字仍按全部 30 天统计。
+                        if (ans == 0) continue;
+                        activeDays++;
                         String day = d.optString("day", "");
                         String tail = day.length() >= 10 ? day.substring(5) : day;
-                        int cells = Math.min(20, (ans + 1) / 2);
+                        // 4.2.2 UI优化：每格4题、上限8格，避免柱子过长把数字/百分比挤到下一行。
+                        int cells = Math.min(8, (ans + 3) / 4);
                         StringBuilder bar = new StringBuilder();
                         for (int k = 0; k < cells; k++) bar.append("▉");
                         if (ans == 0) bar.append("·");
 
                         TextView row = new TextView(this);
+                        // 4.2.1 bug修复：云端 accuracy 是 float 转 double，直接拼接会显示
+                        // 33.79999923706055% 这类精度噪声，统一保留 1 位小数。
+                        String accTxt = String.format(java.util.Locale.US, "%.1f",
+                                d.optDouble("accuracy", 0));
                         row.setText(tail + " " + bar + "  " + cor + "/" + ans
-                                + "  (" + d.optDouble("accuracy", 0) + "%)");
+                                + "  (" + accTxt + "%)");
                         row.setTextSize(13);
                         row.setTextColor(ans > 0 ? Ui.INK : P_SUB);
                         row.setPadding(0, Ui.dp(this, 2), 0, 0);
@@ -3164,6 +3172,15 @@ public class MainActivity extends Activity {
                     er.setText("趋势数据异常，稍后再试");
                     er.setTextColor(P_SUB);
                     box.addView(er);
+                }
+
+                if (activeDays == 0) {
+                    TextView empty = new TextView(this);
+                    empty.setText("这 30 天还没有作答记录～\n去闯关或答几道题，就能看到你的进步曲线啦 ✨");
+                    empty.setTextSize(13);
+                    empty.setTextColor(P_SUB);
+                    empty.setPadding(0, Ui.dp(this, 6), 0, 0);
+                    box.addView(empty);
                 }
 
                 TextView sum = new TextView(this);

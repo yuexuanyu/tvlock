@@ -592,6 +592,17 @@ assert 'StatsStore.merge' in m, "未合并本地归档"
 sys.exit(0)
 PYEND
 
+# 4.2.1 趋势周报 UI：accuracy 保留1位小数 + 0 作答日不刷屏 + 空状态提示
+python3 - "$G/MainActivity.java" <<'PYEND' && ok "趋势周报 UI 精度/空状态优化存在" || no "趋势周报 UI 优化缺"
+import sys
+m=open(sys.argv[1],encoding='utf-8').read()
+assert '%.1f' in m and 'optDouble("accuracy"' in m, "accuracy 未保留1位小数"
+assert 'if (ans == 0) continue;' in m, "0 作答日未跳过"
+assert 'activeDays == 0' in m and '还没有作答记录' in m, "缺空状态提示"
+assert 'Math.min(8, (ans + 3) / 4)' in m and '每格约 4 道题' in m, "柱状图未压缩为单行"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]
