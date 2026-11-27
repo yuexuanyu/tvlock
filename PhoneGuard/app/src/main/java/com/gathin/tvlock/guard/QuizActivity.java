@@ -608,7 +608,8 @@ public class QuizActivity extends Activity {
             opts[which].setBackground(Ui.round(Ui.GREEN, 18, this));
             correct++;
             idx++;
-            // 4.2.0：连续答对 3 道发 1 张免答券
+            // 4.2.0：按天归档逐题作答（答对），并记连对发券
+            StatsStore.noteAnswer(this, true);
             boolean got = GuardState.noteAnswerForVoucher(this, true);
             if (got) {
                 Toast.makeText(this, "🎉 连续答对 3 道，得 1 张免答券！", Toast.LENGTH_SHORT).show();
@@ -619,7 +620,8 @@ public class QuizActivity extends Activity {
         } else {
             opts[which].setBackground(Ui.round(Ui.RED, 18, this));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, this));
-            // 4.2.0：答错归零连续计数
+            // 4.2.0：按天归档逐题作答（答错），并归零连对
+            StatsStore.noteAnswer(this, false);
             GuardState.noteAnswerForVoucher(this, false);
             hintView.setTextColor(Ui.BAD_TXT);
             // 2.9.45：答错要给讲解（与电视端对齐）

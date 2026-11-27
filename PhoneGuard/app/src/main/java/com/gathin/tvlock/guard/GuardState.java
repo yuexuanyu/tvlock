@@ -1418,8 +1418,8 @@ public final class GuardState {
                 out.put(arr.get(i));
             }
             prefs(ctx).edit().putString(K_HISTORY, out.toString()).apply();
-            // 4.2.0：同时按天归档，供家长趋势周报读取（本地答题锁那一半数据）。
-            StatsStore.noteRound(ctx, 1, correct);
+            // 4.2.0：同时按天归档——这里只记「轮次」；逐题作答在 onPick 里记（answer/正确分开存）。
+            StatsStore.noteRound(ctx);
         } catch (Throwable ignored) {
         }
     }

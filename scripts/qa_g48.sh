@@ -559,7 +559,15 @@ has server/remote_server.py '"/api/v1/learning-trend"' && ok "learning-trend 路
 # 本地归档
 has "$G/StatsStore.java" 'K_DAILY = "stats_daily_v1"' && ok "StatsStore 按天归档独立存储" || no "StatsStore 缺独立归档 key"
 has "$G/StatsStore.java" 'static JSONArray merge(JSONArray cloud, JSONArray local)' && ok "云端+本地按天合并方法存在" || no "StatsStore.merge 缺"
-has "$G/GuardState.java" 'StatsStore.noteRound(ctx, 1, correct)' && ok "答题轮次写入本地归档" || no "addHistory 未记本地归档"
+has "$G/GuardState.java" 'StatsStore.noteRound(ctx)' && ok "答题轮次写入本地归档" || no "addHistory 未记本地归档"
+has "$G/StatsStore.java" 'static void noteAnswer(Context ctx, boolean correct)' && ok "逐题作答分开记作答/正确数" || no "StatsStore 缺 noteAnswer"
+python3 - "$G/QuizActivity.java" "$G/QuizOverlay.java" <<'PYEND' && ok "两答题页都逐题归档作答" || no "逐题归档钩子不全"
+import sys
+for p in sys.argv[1:]:
+    f=open(p,encoding='utf-8').read()
+    assert f.count('StatsStore.noteAnswer')>=2, p+" 未同时归档答对/答错"
+sys.exit(0)
+PYEND
 # 免答券
 has "$G/GuardState.java" 'noteAnswerForVoucher' && ok "连续答对发券逻辑存在" || no "缺 noteAnswerForVoucher"
 has "$G/GuardState.java" 'static boolean useVoucher(Context ctx)' && ok "用券放行方法存在" || no "缺 useVoucher"

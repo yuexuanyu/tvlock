@@ -1117,7 +1117,8 @@ public final class QuizOverlay {
             opts[which].setBackground(Ui.round(Ui.GREEN, 18, app));
             correct++;
             idx++;
-            // 4.2.0：连续答对 3 道发 1 张免答券
+            // 4.2.0：按天归档逐题作答（答对），并记连对发券
+            StatsStore.noteAnswer(app, true);
             if (GuardState.noteAnswerForVoucher(app, true)) {
                 Toast.makeText(app, "🎉 连续答对 3 道，得 1 张免答券！", Toast.LENGTH_SHORT).show();
             }
@@ -1133,6 +1134,7 @@ public final class QuizOverlay {
         } else {
             opts[which].setBackground(Ui.round(Ui.RED, 18, app));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, app));
+            StatsStore.noteAnswer(app, false);             // 4.2.0：按天归档逐题作答（答错）
             GuardState.noteAnswerForVoucher(app, false);   // 4.2.0：答错归零连对
             if (hintTxt != null) {
                 hintTxt.setBackground(Ui.round(0xFFFFE3E6, 14, app));

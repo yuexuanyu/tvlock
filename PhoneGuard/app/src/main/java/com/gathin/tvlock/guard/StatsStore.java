@@ -42,11 +42,11 @@ public final class StatsStore {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** 记一轮答题锁作答。r=轮次数，c=本轮答对题数。按可信日期归档，跨天自动分桶。 */
-    public static void noteRound(Context ctx, int rounds, int correct) {
-        if (rounds <= 0 && correct <= 0) {
-            return;
-        }
+    /**
+     * 记一道答题锁作答（每答一题都调，答对答错都算作答）。
+     * a=当天作答数，c=当天答对数——两者分开存，正确率才有意义。
+     */
+    public static void noteAnswer(Context ctx, boolean correct) {
         try {
             String day = TrustedClock.day();
             JSONObject all = load(prefs(ctx));
@@ -54,8 +54,27 @@ public final class StatsStore {
             if (d == null) {
                 d = new JSONObject();
             }
-            d.put("r", d.optInt("r", 0) + rounds);
-            d.put("c", d.optInt("c", 0) + correct);
+            d.put("a", d.optInt("a", 0) + 1);
+            if (correct) {
+                d.put("c", d.optInt("c", 0) + 1);
+            }
+            all.put(day, d);
+            prune(all);
+            prefs(ctx).edit().putString(K_DAILY, all.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 记完成一轮答题锁（用于家长看「今天闯了几关」）。 */
+    public static void noteRound(Context ctx) {
+        try {
+            String day = TrustedClock.day();
+            JSONObject all = load(prefs(ctx));
+            JSONObject d = all.optJSONObject(day);
+            if (d == null) {
+                d = new JSONObject();
+            }
+            d.put("r", d.optInt("r", 0) + 1);
             all.put(day, d);
             prune(all);
             prefs(ctx).edit().putString(K_DAILY, all.toString()).apply();
@@ -102,7 +121,9 @@ public final class StatsStore {
                 String k = it.next();
                 JSONObject d = all.optJSONObject(k);
                 if (d != null) {
-                    byDay.put(k, new int[]{d.optInt("c", 0), d.optInt("r", 0)});
+                    // [a=作答数, c=答对数, r=轮次数]；兼容老数据：只有 c/r 时 a 退回 c
+                    byDay.put(k, new int[]{d.optInt("a", d.optInt("c", 0)),
+                            d.optInt("c", 0), d.optInt("r", 0)});
                 }
             }
             java.text.SimpleDateFormat fmt =
@@ -114,8 +135,8 @@ public final class StatsStore {
                 JSONObject o = new JSONObject();
                 o.put("day", day);
                 o.put("answered", v == null ? 0 : v[0]);
-                o.put("correct", v == null ? 0 : v[0]);
-                o.put("rounds", v == null ? 0 : v[1]);
+                o.put("correct", v == null ? 0 : v[1]);
+                o.put("rounds", v == null ? 0 : v[2]);
                 o.put("source", "local");
                 out.put(o);
             }
