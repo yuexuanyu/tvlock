@@ -15,6 +15,9 @@ restore/state/
 server/backups/
 **/_e2e*.db
 
+# ── 视频生成中间帧（成片 mp4 保留）──
+tools/video_producer/out/_work/
+
 # ── 中间 APK（成品交付包在 _delivery/，已入库）──
 apk/
 
