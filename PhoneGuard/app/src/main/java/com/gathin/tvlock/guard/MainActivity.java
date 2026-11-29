@@ -1996,8 +1996,75 @@ public class MainActivity extends Activity {
                 card.addView(themeNote);
             }
 
+            addWindowLimitCard(card);
             addScheduleCard(card);
         }
+    }
+
+    /** 4.3.0：滚动窗口观看时长限制（X 小时内最多看 M 分钟，超出硬锁，家长可 PIN 放行）。 */
+    private void addWindowLimitCard(LinearLayout card) {
+        card.addView(Ui.title(this, "观看时长窗口（滚动限制）"));
+        TextView hint = new TextView(this);
+        hint.setText("最近 X 小时里累计观看不能超过 M 分钟，超了就先锁住，" +
+                "等最早那段时间过去、累计降下来就能继续看（不用答题）。");
+        hint.setTextSize(12);
+        hint.setTextColor(P_SUB);
+        hint.setPadding(0, 0, 0, dp(8));
+        card.addView(hint);
+
+        Switch sw = new Switch(this);
+        sw.setText("启用观看时长窗口限制");
+        sw.setTextSize(14);
+        sw.setChecked(GuardState.windowLimitOn(this));
+        card.addView(sw);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        final EditText hoursEt = new EditText(this);
+        hoursEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        hoursEt.setText(String.valueOf(GuardState.windowHours(this)));
+        hoursEt.setTextSize(14);
+        hoursEt.setWidth(dp(72));
+        hoursEt.setGravity(android.view.Gravity.CENTER);
+        final EditText minsEt = new EditText(this);
+        minsEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        minsEt.setText(String.valueOf(GuardState.windowMinutes(this)));
+        minsEt.setTextSize(14);
+        minsEt.setWidth(dp(72));
+        minsEt.setGravity(android.view.Gravity.CENTER);
+        TextView h1 = Ui.note(this, "小时");
+        TextView h2 = Ui.note(this, "分钟内最多看");
+        TextView h3 = Ui.note(this, "分钟");
+        row.addView(hoursEt); row.addView(h1); row.addView(minsEt);
+        row.addView(h2); row.addView(h3);
+        card.addView(row);
+
+        Button save = Ui.primary(this, "保存窗口设置", v -> {
+            try {
+                int h = Integer.parseInt(hoursEt.getText().toString().trim());
+                int m = Integer.parseInt(minsEt.getText().toString().trim());
+                GuardState.setWindowHours(this, h);
+                GuardState.setWindowMinutes(this, m);
+                GuardState.setWindowLimitOn(this, sw.isChecked());
+                Toast.makeText(this, "已保存：" + GuardState.windowHours(this) + " 小时内最多 "
+                        + GuardState.windowMinutes(this) + " 分钟", Toast.LENGTH_SHORT).show();
+            } catch (NumberFormatException e) {
+                Toast.makeText(this, "请填数字", Toast.LENGTH_SHORT).show();
+            }
+        });
+        save.setPadding(0, dp(4), 0, dp(4));
+        card.addView(save);
+
+        long used = GuardState.windowUsedMs(this);
+        int usedMin = (int) (used / 60_000L);
+        TextView status = Ui.note(this, "最近 " + GuardState.windowHours(this) + " 小时已看 "
+                + usedMin + " / " + GuardState.windowMinutes(this) + " 分钟"
+                + (GuardState.windowExceeded(this)
+                        ? "（已超限，孩子端已锁住）"
+                        : (GuardState.windowReleaseActive(this) ? "（家长临时放行中）" : "")));
+        status.setPadding(0, dp(2), 0, dp(10));
+        card.addView(status);
     }
 
     private void renderDevices(org.json.JSONObject r) {

@@ -621,6 +621,39 @@ assert 'case "posture"' in d, "DebugReceiver 缺 posture 调试入口"
 sys.exit(0)
 PYEND
 
+echo "── 4.3.0 滚动窗口观看时长限制 ──"
+python3 - "$G/GuardState.java" "$G/GuardService.java" "$G/WindowLockOverlay.java" "$G/MainActivity.java" <<'PYEND' && ok "滚动窗口限制完整(记账+硬锁+家长放行+设置项)" || no "滚动窗口限制缺"
+import sys
+gs=open(sys.argv[1],encoding='utf-8').read()
+sv=open(sys.argv[2],encoding='utf-8').read()
+ov=open(sys.argv[3],encoding='utf-8').read()
+ma=open(sys.argv[4],encoding='utf-8').read()
+# GuardState: 开关/配置/记账/判定/临时放行
+assert 'K_WINDOW_ON' in gs and 'windowLimitOn' in gs, "缺窗口开关"
+assert 'K_WINDOW_HOURS' in gs and 'windowHours' in gs, "缺窗口小时配置"
+assert 'K_WINDOW_MINUTES' in gs and 'windowMinutes' in gs, "缺限额分钟配置"
+assert 'noteWindowWatch' in gs, "缺窗口记账"
+assert 'windowExceeded' in gs and 'windowRecoverAt' in gs, "缺超限判定/恢复时刻"
+assert 'tempReleaseWindow' in gs, "缺家长临时放行"
+assert gs.count('noteWindowWatch(ctx, delta)')>=2, "addUsedMs/addEarnTodayUsedMs 未都记账"
+assert 'if (windowExceeded(ctx))' in gs, "isLockedNow 未纳入窗口超限"
+# GuardService: 硬锁接入
+assert 'GuardState.windowExceeded(this)' in sv, "tick 未判窗口超限"
+assert 'WindowLockOverlay.show' in sv and 'WindowLockOverlay.hide' in sv, "未接遮挡页"
+assert 'WindowLockOverlay.justReleased()' in sv, "未抑制重建"
+assert 'pauseMedia()' in sv, "超限未暂停视频"
+# Overlay: 摘窗口+放行+恢复
+assert 'PinGate.verify(app,' in ov, "遮挡页未接 PIN 放行"
+assert 'setVisible(false)' in ov and 'setVisible(true)' in ov, "未先摘窗口/取消恢复"
+assert 'tempReleaseWindow' in ov, "放行未调临时放行"
+assert 'justReleased()' in ov, "缺抑制期"
+# MainActivity: 家长设置项
+assert 'addWindowLimitCard' in ma, "家长端缺设置入口"
+assert 'windowHours(this)' in ma and 'windowMinutes(this)' in ma, "设置项缺配置项"
+assert 'setWindowLimitOn' in ma, "设置项缺开关"
+sys.exit(0)
+PYEND
+
 echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

@@ -49,6 +49,23 @@ public class DebugReceiver extends BroadcastReceiver {
                 // 4.2.3：真机验证坐直遮挡页家长放行用
                 PostureBlockOverlay.show(ctx, "坐直一点，别躺着看手机");
                 break;
+            case "window":
+                // 4.3.0：真机验证滚动窗口超限硬锁用 —— 开限制+设1分钟限额+塞3分钟观看
+                GuardState.setWindowHours(ctx, 1);
+                GuardState.setWindowMinutes(ctx, 1);
+                GuardState.setWindowLimitOn(ctx, true);
+                GuardState.noteWindowWatch(ctx, 3 * 60_000L);
+                WindowLockOverlay.show(ctx, GuardState.windowRecoverAt(ctx));
+                android.util.Log.i("Guard", "DEBUG窗口超限 used="
+                        + GuardState.windowUsedMs(ctx) / 1000 + "s exceeded="
+                        + GuardState.windowExceeded(ctx));
+                break;
+            case "window_clear":
+                // 4.3.0：清掉窗口限制与记录，恢复常态
+                GuardState.endWindowRelease(ctx);
+                GuardState.setWindowLimitOn(ctx, false);
+                WindowLockOverlay.hide();
+                break;
             case "close":
                 QuizOverlay.hide();
                 RestOverlay.hide();

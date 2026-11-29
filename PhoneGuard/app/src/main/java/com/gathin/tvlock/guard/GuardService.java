@@ -421,9 +421,10 @@ public class GuardService extends Service {
             noteSkip("答题页(Activity)正在显示");
             return;
         }
-        if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
-            noteSkip("答题/休息页正在显示");
-            return;                       // 答题/休息中，不计时
+        if (QuizOverlay.isShowing() || RestOverlay.isShowing()
+                || WindowLockOverlay.isShowing()) {
+            noteSkip("答题/休息/窗口锁定页正在显示");
+            return;                       // 这些全屏页挡着，不计时
         }
 
         // 豁免应用（如网课）：前台是豁免 App 时，不计时、不弹题、不弹休息。
@@ -538,6 +539,27 @@ public class GuardService extends Service {
             }
             GuardState.setQuizFailReason(this, ovOk ? "时段控制：超出允许时段"
                     : "时段控制：无悬浮窗权限，仅答题页");
+            return;
+        }
+        // 4.3.0：滚动窗口观看超限 —— 硬锁，不答题解锁，只等窗口恢复或家长 PIN 放行。
+        // 优先级与时段锁同级（硬规则），放在额度弹题之前。
+        boolean windowLock = GuardState.windowExceeded(this);
+        if (!windowLock || GuardState.windowReleaseActive(this)) {
+            WindowLockOverlay.hide();
+        }
+        if (windowLock && !inChallenge
+                && !WindowLockOverlay.justReleased()
+                && !MainActivityGate.isParentUiReallyVisible()) {
+            long recoverAt = GuardState.windowRecoverAt(this);
+            boolean shown = Settings.canDrawOverlays(this)
+                    && WindowLockOverlay.show(this, recoverAt);
+            pauseMedia();   // 把正在播放的视频先停掉
+            GuardState.setQuizFailReason(this, shown ? "滚动窗口超时：等窗口恢复或家长放行"
+                    : "滚动窗口超时：无悬浮窗权限");
+            if (!shown) {
+                notifyQuizFullScreen();   // 无悬浮窗权限时用全屏 Activity 兜底
+            }
+            noteSkip("滚动窗口超限，硬锁等待恢复");
             return;
         }
         if (GuardState.quotaLeftMs(this) <= 0L && !inChallenge) {

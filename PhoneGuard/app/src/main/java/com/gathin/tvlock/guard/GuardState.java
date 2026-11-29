@@ -47,6 +47,16 @@ public final class GuardState {
     private static final String K_VOUCHER = "quiz_voucher";
     /** 4.2.0：连续答对计数（答错归零；跨轮累计，满 3 发一张券并清零重数）。 */
     private static final String K_CORRECT_STREAK = "quiz_correct_streak";
+    /** 4.3.0：滚动窗口观看限制开关（默认关，不影响老用户）。 */
+    private static final String K_WINDOW_ON = "window_limit_on";
+    /** 4.3.0：窗口长度（小时），默认 2。 */
+    private static final String K_WINDOW_HOURS = "window_hours";
+    /** 4.3.0：窗口内观看上限（分钟），默认 30。 */
+    private static final String K_WINDOW_MINUTES = "window_minutes";
+    /** 4.3.0：观看流水（分钟桶："分桶序号:毫秒,..."）。 */
+    private static final String K_WINDOW_BUCKETS = "window_buckets";
+    /** 4.3.0：家长 PIN 临时放行截止时刻（毫秒，可信时钟）。 */
+    private static final String K_WINDOW_RELEASE_UNTIL = "window_release_until";
     /** 3.9.18：闯关背景音乐+答对答错音效（像消消乐），家长可关。默认开。 */
     private static final String K_CHALLENGE_MUSIC = "challenge_music";
     private static final String K_EXPLAIN_TTS = "explain_tts";
@@ -963,6 +973,10 @@ public final class GuardState {
         if (quotaLeftMs(ctx) <= 0L) {
             return true;
         }
+        // 4.3.0：滚动窗口超限也是锁定态（禁改设置同样生效）。
+        if (windowExceeded(ctx)) {
+            return true;
+        }
         if (QuizOverlay.isShowing() || RestOverlay.isShowing()) {
             return true;
         }
@@ -985,6 +999,7 @@ public final class GuardState {
         SharedPreferences p = prefs(ctx);
         long v = p.getLong(K_EARN_USED_MS, 0L) + delta;
         p.edit().putLong(K_EARN_USED_MS, v).apply();
+        noteWindowWatch(ctx, delta);   // 4.3.0：挣时长模式同样受滚动窗口约束
         return v;
     }
 
@@ -1080,6 +1095,8 @@ public final class GuardState {
             e.putLong(K_EARN_USED_MS, p.getLong(K_EARN_USED_MS, 0L) + delta);
         }
         e.apply();
+        // 4.3.0：同一段观看也记进滚动窗口（开关关时 noteWindowWatch 内部直接返回）。
+        noteWindowWatch(ctx, delta);
     }
 
     /**
@@ -1093,6 +1110,214 @@ public final class GuardState {
         }
         long total = watchMinutes(ctx) * 60_000L;
         return Math.max(0L, total - usedMs(ctx));
+    }
+
+    // ── 4.3.0：滚动窗口观看时长限制 ──────────────────────────────
+    // 语义：过去 X 小时内累计观看 ≤ M 分钟；超出即硬锁，等最早的记录滑出窗口、
+    // 累计自然降下来自动恢复（不用答题）。家长可 PIN 临时放行一次应急。
+    // 记账用「分钟桶」：key = 分钟序号（可信时钟 now/60000），value = 该分钟观看毫秒。
+    // 锁定期间不再记桶（否则每 tick 都补新桶 → 永远恢复不了）。
+
+    /** 是否启用滚动窗口限制。默认关——老用户行为完全不变。 */
+    public static boolean windowLimitOn(Context ctx) {
+        return prefs(ctx).getBoolean(K_WINDOW_ON, false);
+    }
+
+    public static void setWindowLimitOn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_WINDOW_ON, on).apply();
+    }
+
+    /** 窗口长度（小时），1~24，默认 2。 */
+    public static int windowHours(Context ctx) {
+        return clamp(prefs(ctx).getInt(K_WINDOW_HOURS, 2), 1, 24);
+    }
+
+    public static void setWindowHours(Context ctx, int hours) {
+        prefs(ctx).edit().putInt(K_WINDOW_HOURS, clamp(hours, 1, 24)).apply();
+        pruneWindowBuckets(ctx, now());
+    }
+
+    /** 窗口内观看上限（分钟），1~1440，默认 30。 */
+    public static int windowMinutes(Context ctx) {
+        return clamp(prefs(ctx).getInt(K_WINDOW_MINUTES, 30), 1, 1440);
+    }
+
+    public static void setWindowMinutes(Context ctx, int minutes) {
+        prefs(ctx).edit().putInt(K_WINDOW_MINUTES, clamp(minutes, 1, 1440)).apply();
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    /** 家长 PIN 临时放行截止时刻（毫秒，可信时钟）。 */
+    public static long windowReleaseUntil(Context ctx) {
+        return prefs(ctx).getLong(K_WINDOW_RELEASE_UNTIL, 0L);
+    }
+
+    /** 临时放行是否仍有效。 */
+    public static boolean windowReleaseActive(Context ctx) {
+        return windowReleaseUntil(ctx) > now();
+    }
+
+    /** 家长临时放行一段时间（分钟）。 */
+    public static void tempReleaseWindow(Context ctx, int minutes) {
+        prefs(ctx).edit().putLong(K_WINDOW_RELEASE_UNTIL,
+                now() + Math.max(1, minutes) * 60_000L).apply();
+    }
+
+    public static void endWindowRelease(Context ctx) {
+        prefs(ctx).edit().putLong(K_WINDOW_RELEASE_UNTIL, 0L).apply();
+    }
+
+    /** 窗口长度（毫秒）。 */
+    private static long windowMs(Context ctx) {
+        return windowHours(ctx) * 3_600_000L;
+    }
+
+    /**
+     * 记一段观看时长进当前分钟桶。
+     *
+     * <p>锁定期间与家长临时放行期间都不记：
+     * 前者防止「锁了还在累加 → 永不恢复」，后者是给家长的应急放行让路。
+     */
+    public static void noteWindowWatch(Context ctx, long delta) {
+        if (!windowLimitOn(ctx) || delta <= 0) {
+            return;
+        }
+        long at = now();
+        if (windowReleaseActive(ctx) || windowExceeded(ctx)) {
+            return;
+        }
+        SharedPreferences p = prefs(ctx);
+        long minute = at / 60_000L;
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets(ctx);
+        long val = buckets.containsKey(minute) ? buckets.get(minute) : 0L;
+        buckets.put(minute, val + delta);
+        long cutoff = at - windowMs(ctx);
+        java.util.Iterator<java.util.Map.Entry<Long, Long>> it = buckets.entrySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().getKey() * 60_000L <= cutoff) {
+                it.remove();
+            }
+        }
+        p.edit().putString(K_WINDOW_BUCKETS, serializeBuckets(buckets, cutoff)).apply();
+    }
+
+    /** 窗口内已观看毫秒数（顺带清理过期桶）。 */
+    public static long windowUsedMs(Context ctx) {
+        if (!windowLimitOn(ctx)) {
+            return 0L;
+        }
+        long at = now();
+        long cutoff = at - windowMs(ctx);
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets(ctx);
+        long sum = 0L;
+        boolean changed = false;
+        java.util.Iterator<java.util.Map.Entry<Long, Long>> it = buckets.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Long, Long> e = it.next();
+            if (e.getKey() * 60_000L <= cutoff) {
+                it.remove();
+                changed = true;
+            } else {
+                sum += e.getValue();
+            }
+        }
+        if (changed) {
+            prefs(ctx).edit().putString(K_WINDOW_BUCKETS, serializeBuckets(buckets, cutoff)).apply();
+        }
+        return sum;
+    }
+
+    /** 是否已超出窗口上限（锁定态）。 */
+    public static boolean windowExceeded(Context ctx) {
+        if (!windowLimitOn(ctx) || windowReleaseActive(ctx)) {
+            return false;
+        }
+        return windowUsedMs(ctx) >= windowMinutes(ctx) * 60_000L;
+    }
+
+    /**
+     * 预计恢复时刻（毫秒，可信时钟）；0 表示当前未超限或无法估算。
+     *
+     * <p>按分钟从旧到新丢桶，直到累计 ≤ 上限；最后一个被丢掉的桶的过期时刻即恢复点。
+     */
+    public static long windowRecoverAt(Context ctx) {
+        if (!windowExceeded(ctx)) {
+            return 0L;
+        }
+        long limit = windowMinutes(ctx) * 60_000L;
+        long winMs = windowMs(ctx);
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets(ctx);
+        long sum = 0L;
+        for (java.util.Map.Entry<Long, Long> e : buckets.entrySet()) {
+            sum += e.getValue();
+        }
+        long recover = 0L;
+        for (java.util.Map.Entry<Long, Long> e : buckets.entrySet()) {
+            if (sum <= limit) {
+                break;
+            }
+            sum -= e.getValue();
+            recover = (e.getKey() + 1) * 60_000L + winMs;
+        }
+        return recover;
+    }
+
+    private static void pruneWindowBuckets(Context ctx, long at) {
+        long cutoff = at - windowMs(ctx);
+        java.util.LinkedHashMap<Long, Long> b = readWindowBuckets(ctx);
+        java.util.Iterator<Long> it = b.keySet().iterator();
+        while (it.hasNext()) {
+            if (it.next() * 60_000L <= cutoff) {
+                it.remove();
+            }
+        }
+        prefs(ctx).edit().putString(K_WINDOW_BUCKETS, serializeBuckets(b, cutoff)).apply();
+    }
+
+    private static java.util.LinkedHashMap<Long, Long> readWindowBuckets(Context ctx) {
+        java.util.LinkedHashMap<Long, Long> out = new java.util.LinkedHashMap<>();
+        String raw = prefs(ctx).getString(K_WINDOW_BUCKETS, "");
+        if (raw == null || raw.isEmpty()) {
+            return out;
+        }
+        String[] parts = raw.split(",");
+        java.util.ArrayList<long[]> tmp = new java.util.ArrayList<>();
+        for (String part : parts) {
+            int colon = part.indexOf(':');
+            if (colon <= 0 || colon >= part.length() - 1) {
+                continue;
+            }
+            try {
+                long m = Long.parseLong(part.substring(0, colon));
+                long v = Long.parseLong(part.substring(colon + 1));
+                if (m > 0 && v > 0) {
+                    tmp.add(new long[]{m, v});
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        java.util.Collections.sort(tmp, (a, b) -> Long.compare(a[0], b[0]));
+        for (long[] kv : tmp) {
+            out.put(kv[0], kv[1]);
+        }
+        return out;
+    }
+
+    private static String serializeBuckets(java.util.LinkedHashMap<Long, Long> buckets, long cutoff) {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<Long, Long> e : buckets.entrySet()) {
+            if (e.getKey() * 60_000L <= cutoff) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(e.getKey()).append(':').append(e.getValue());
+        }
+        return sb.toString();
     }
 
     /**
