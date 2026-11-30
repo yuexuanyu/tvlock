@@ -720,6 +720,50 @@ if bad:
     sys.exit(1)
 print("TV-ALIGN-OK %d" % len(checks))
 PY
+
+echo "── 3.9.21 电视题库扩容 + 出题窗口放宽（解决「老重复」）──"
+python3 - "$(pwd)" <<'PY'
+import json, sys, os
+root = sys.argv[1]
+ok = fail = 0
+def ck(cond, msg):
+    global ok, fail
+    if cond:
+        ok += 1; print("  ok  ", msg)
+    else:
+        fail += 1; print("  FAIL", msg)
+
+qs = json.load(open(os.path.join(root, "KioskLauncher/app/src/main/assets/questions.json")))
+qs = qs if isinstance(qs, list) else qs.get("questions", [])
+ck(len(qs) >= 4000, "内置题库已扩容到 %d 题（原 2467）" % len(qs))
+
+usable = [q for q in qs if isinstance(q.get("options"), list) and len(q["options"]) >= 2
+          and isinstance(q.get("answer"), int) and 0 <= q["answer"] < len(q["options"])]
+ck(len(usable) >= 4000, "选择题可用 %d 道" % len(usable))
+
+def pool(grade, term, lo, hi):
+    return [q for q in usable if q.get("grade") == grade and q.get("term") == term
+            and lo <= int(q.get("order", 1)) <= hi]
+p35 = pool("二年级", "上册", 3, 5)
+p45 = pool("二年级", "上册", 4, 5)
+ck(len(p35) >= 120, "二上 order3~5 池 %d 题（改前 %d）" % (len(p35), len(p45)))
+ck(len(p35) > len(p45) * 1.8, "放宽窗口后池子翻倍以上")
+
+for subj in ("语文", "数学", "英语"):
+    n = len([q for q in qs if q.get("subject") == subj])
+    ck(n >= 500, "%s %d 题" % (subj, n))
+
+g = open(os.path.join(root, "KioskLauncher/app/src/main/java/com/gathin/tvhome/GateState.java")).read()
+ck("learnedOrder() - 2" in g, "出题下界放宽到前 2 个单元")
+ck("learnedOrder() - 1" not in g, "旧的 -1 已移除")
+
+q = open(os.path.join(root, "KioskLauncher/app/src/main/java/com/gathin/tvhome/Questions.java")).read()
+ck("boolean ignoreOrder" in q, "pool 支持放宽单元限制")
+ck("pool(ctx, gate, usedThisRound, true)" in q, "兜底链先放宽单元再退全库")
+ck("gate.questionDue(q.id)" in q, "到期过滤仍在")
+print("TV-REPEAT-OK", ok)
+raise SystemExit(0 if fail == 0 else 1)
+PY
 if [ $? -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 
 echo

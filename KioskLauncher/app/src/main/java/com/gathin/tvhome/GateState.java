@@ -1454,8 +1454,13 @@ public final class GateState {
      * g42：出题下限——「当前单元 + 前 30 天」约等于当前单元与前 1 个单元。
      * 只用 {@link #learnedOrder()} 做上限、这个做下限，太久远的单元不再出题。
      */
+    /**
+     * 出题下界。3.9.21：从「当前-1」放宽到「当前-2」——只留 2 个单元时池子太小
+     * （二年级上册全科 ~50 道），一轮 5 道、一天多轮必然重复。放宽到 3 个单元
+     * 后池子翻倍，仍不会考到还没学的单元。
+     */
     public int learnedOrderFloor() {
-        return Math.max(MIN_LEARNED_ORDER, learnedOrder() - 1);
+        return Math.max(MIN_LEARNED_ORDER, learnedOrder() - 2);
     }
 
     public JSONArray subjects() {

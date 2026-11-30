@@ -32,12 +32,35 @@ def answer_of(q):
     """返回该题的正确值（字符串），无法判定时返回 None。"""
     stem = q.get("stem", "")
 
-    # ① 排队：前面有 A 个人 → 排第 A+1
-    m = re.search(r"前面有\s*(\d+)\s*个人", stem)
-    if m:
-        return str(int(m.group(1)) + 1), ("前面 %s 人，再加上小明自己，"
-                                          "所以排第 %d 个。"
-                                          % (m.group(1), int(m.group(1)) + 1))
+    # ① 排队：先按「问的是什么」分型，再套各自公式。
+    #    2026-11-30 修：旧版只认「前面有 A 个人 → A+1」，把「一共 T 人、前面 A 人、
+    #    后面几人？」这类题误判成错题（正确答案是 T-A-1），导致门禁 8 道红。
+    #    问法不同公式不同，必须按问句判定，不能只看前半句。
+    total_m = re.search(r"一共(?:有)?\s*(\d+)\s*个人", stem)
+    front_m = re.search(r"前面有\s*(\d+)\s*个人", stem)
+    if front_m:
+        front = int(front_m.group(1))
+        total = int(total_m.group(1)) if total_m else None
+        if "后面" in stem:
+            if total is not None:
+                back = total - front - 1
+                return str(back), ("一共 %d 人，前面 %d 人，减去小明自己，"
+                                   "所以后面有 %d 人。" % (total, front, back))
+        elif "一共" in stem and total is None:
+            pass
+        else:
+            # 「排第几」「前面几人」类：小明自己算一个
+            return str(front + 1), ("前面 %s 人，再加上小明自己，"
+                                    "所以排第 %d 个。"
+                                    % (front_m.group(1), front + 1))
+
+    # ①b 排队：两人之间隔几人 = |A-B|-1
+    m = re.search(r"排第\s*(\d+)\s*(?:个|位).{0,20}?排第\s*(\d+)\s*(?:个|位)", stem)
+    if m and "之间" in stem:
+        a, b = int(m.group(1)), int(m.group(2))
+        n = abs(a - b) - 1
+        if n >= 0:
+            return str(n), ("第 %d 和第 %d 之间还有 %d 个人。" % (a, b, n))
 
     # ② 纯算式 a op b = ?
     m = re.fullmatch(r"\s*(\d+)\s*([+\-×x*÷/])\s*(\d+)\s*=\s*[?？]\s*", stem)

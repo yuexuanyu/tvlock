@@ -239,6 +239,18 @@ public final class Questions {
 
     /** 按当前档案过滤出的可出题池（已学范围内、科目匹配、未在本轮用过）。 */
     public static List<Q> pool(Context ctx, GateState gate, List<Q> usedThisRound) {
+        return pool(ctx, gate, usedThisRound, false);
+    }
+
+    /**
+     * 3.9.21：{@code ignoreOrder=true} 时放宽「只出最近几个单元」的限制，但仍守
+     * 科目 / 年级 / 学期 / 题库来源 —— 用来兜底「这个年级学期 order 窗口里真没题」
+     * （语文某些年级一学期只有十几道题）。
+     *
+     * <p>旧兜底直接跳到「整个题库」，孩子会抽到别的年级的题，观感就是「乱出、老重复」。
+     * 先放宽单元、再退全库，才是正确顺序。
+     */
+    public static List<Q> pool(Context ctx, GateState gate, List<Q> usedThisRound, boolean ignoreOrder) {
         List<Q> out = new ArrayList<>();
         JSONArray subjects = gate.subjects();
         for (Q q : all(ctx)) {
@@ -246,9 +258,14 @@ public final class Questions {
             if (!subjectMatches(q.subject, subjects)) continue;
             if (!blankOrEqual(q.grade, gate.grade())) continue;
             if (!blankOrEqual(q.term, gate.term())) continue;
-            if (q.order > gate.learnedOrder()) continue;
-            // g42：太久远的单元不再出题（当前 + 前 1 个单元 ≈ 前 30 天学的内容）。
-            if (q.order < gate.learnedOrderFloor()) continue;
+            if (!ignoreOrder) {
+                if (q.order > gate.learnedOrder()) continue;
+                // g42：太久远的单元不再出题（当前 + 前 2 个单元 ≈ 近 60 天学的内容）。
+                // 3.9.21：原来是「前 1 个单元」（-1），窗口只有 2 个单元，二上全科才 50 道
+                // 题，一轮 5 道、一天好几轮，孩子必然说「老重复」。放宽到前 2 个单元
+                // （-2）让池子翻倍，同时仍守住「不考还没学的单元」这条硬规则。
+                if (q.order < gate.learnedOrderFloor()) continue;
+            }
             // g46：题库来源过滤——system 只出系统题，user 只出家长导入的题。
             String src = gate.bankSource();
             if ("system".equals(src) && q.user) continue;
@@ -320,6 +337,10 @@ public final class Questions {
         }
         Q q = randomFrom(pool(ctx, gate, usedThisRound));
         if (q == null) q = randomFrom(pool(ctx, gate, null));
+        // 3.9.21：单元窗口里没题时，先把单元限制放宽（仍同年级/学期/科目），
+        // 再退整个题库 —— 否则会抽到别的年级的题，孩子看到的就是「乱出 + 老重复」。
+        if (q == null) q = randomFrom(pool(ctx, gate, usedThisRound, true));
+        if (q == null) q = randomFrom(pool(ctx, gate, null, true));
         if (q == null) q = randomFrom(wholeBank(ctx, usedThisRound));
         if (q == null) q = randomFrom(bank);
         return q;
