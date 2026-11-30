@@ -9,7 +9,6 @@ import org.json.JSONObject;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +21,7 @@ import java.util.Set;
  * <p>背景：固定题库无论多大，孩子做得多了必然会重复。数学题的「变量」其实是有限的
  * ——排队题就是「一共几人 / 前面几人」，比多比少就是「谁比谁多几」。把这些变量抽出来
  * 随机取值，就能用几十个模板覆盖上百万种不同的题面，做到**实际上永不重复**。
+ * 语文/英语的词条题同理：词库里的每一条都能拿来出题，答案与干扰项都从同一词库里随机取。
  *
  * <p>模板放在 assets/quiz_templates.json，手机端（com.gathin.tvlock.guard）与电视端
  * （com.gathin.tvhome）**用的是同一份文件、同一套求值逻辑**，只是各自转成自己的题目结构，
@@ -36,6 +36,13 @@ import java.util.Set;
  *   "answer": "T - A - 1",                          // 算式
  *   "distractors": ["T - A", "A + 1"],              // 干扰项算式（不足时自动补位）
  *   "explain": "……后面有{T-A-1}人。" }               // {……} 里可以是算式
+ * </pre>
+ *
+ * <p>词条型（语文/英语）额外用顶层 pools：
+ * <pre>
+ * "pools": { "colour": [ {"en":"red","zh":"红色"}, {"en":"green","zh":"绿色"} ] }
+ * "vars": { "W":{"from":"colour"}, "D1":{"from":"colour"} }   // 同 pool 自动取不同行
+ * "stem": "「{W.en}」是什么意思？", "answer": "W.zh", "distractors": ["D1.zh"]
  * </pre>
  */
 public final class QuestionGen {
@@ -69,6 +76,24 @@ public final class QuestionGen {
         }
     }
 
+    /** 词库里的一行（例如 {"en":"red","zh":"红色"}）。 */
+    static final class Row {
+        final String pool;
+        final int idx;
+        final Map<String, Object> f;
+
+        Row(String pool, int idx, Map<String, Object> f) {
+            this.pool = pool;
+            this.idx = idx;
+            this.f = f;
+        }
+
+        @Override
+        public String toString() {
+            return pool + "#" + idx;
+        }
+    }
+
     // ==================== 模板 ====================
 
     private static final class Tpl {
@@ -76,9 +101,12 @@ public final class QuestionGen {
         String subject;
         int[] grades;                 // 1~6；空数组表示不限年级
         String kp;
-        /** 变量名 -> 取值来源（区间或候选列表）。 */
+        /** 变量名 -> 整数区间。 */
         final Map<String, int[]> ranges = new LinkedHashMap<>();
-        final Map<String, int[]> picks = new LinkedHashMap<>();
+        /** 变量名 -> 候选值（整数或字符串）。 */
+        final Map<String, List<Object>> picks = new LinkedHashMap<>();
+        /** 变量名 -> 词库名（取一行；同词库的多个变量自动不同行）。 */
+        final Map<String, String> froms = new LinkedHashMap<>();
         final List<String> where = new ArrayList<>();
         String stem;
         String answer;
@@ -86,6 +114,8 @@ public final class QuestionGen {
         String explain;
     }
 
+    /** 词库：名字 -> 行列表。 */
+    private static volatile Map<String, List<Map<String, Object>>> POOLS = new LinkedHashMap<>();
     private static volatile List<Tpl> TEMPLATES = null;
     private static final Object LOCK = new Object();
     private static final Random RND = new Random();
@@ -104,6 +134,7 @@ public final class QuestionGen {
                 return TEMPLATES;
             }
             List<Tpl> list = new ArrayList<>();
+            Map<String, List<Map<String, Object>>> pools = new LinkedHashMap<>();
             try {
                 InputStream in = ctx.getApplicationContext().getAssets()
                         .open("quiz_templates.json");
@@ -115,6 +146,7 @@ public final class QuestionGen {
                 }
                 in.close();
                 JSONObject root = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                pools = parsePools(root.optJSONObject("pools"));
                 JSONArray arr = root.optJSONArray("templates");
                 for (int i = 0; arr != null && i < arr.length(); i++) {
                     Tpl p = parseTpl(arr.optJSONObject(i));
@@ -125,10 +157,42 @@ public final class QuestionGen {
             } catch (Throwable e) {
                 android.util.Log.w("QuestionGen", "模板读取失败，退回固定题库：" + e);
                 list.clear();
+                pools.clear();
             }
+            POOLS = pools;
             TEMPLATES = list;
             return TEMPLATES;
         }
+    }
+
+    private static Map<String, List<Map<String, Object>>> parsePools(JSONObject o) {
+        Map<String, List<Map<String, Object>>> out = new LinkedHashMap<>();
+        if (o == null) {
+            return out;
+        }
+        java.util.Iterator<String> it = o.keys();
+        while (it.hasNext()) {
+            String name = it.next();
+            JSONArray rows = o.optJSONArray(name);
+            List<Map<String, Object>> list = new ArrayList<>();
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject r = rows.optJSONObject(i);
+                if (r == null) {
+                    continue;
+                }
+                Map<String, Object> f = new LinkedHashMap<>();
+                java.util.Iterator<String> fit = r.keys();
+                while (fit.hasNext()) {
+                    String k = fit.next();
+                    f.put(k, r.opt(k));
+                }
+                list.add(f);
+            }
+            if (!list.isEmpty()) {
+                out.put(name, list);
+            }
+        }
+        return out;
     }
 
     private static Tpl parseTpl(JSONObject o) {
@@ -171,16 +235,21 @@ public final class QuestionGen {
                 } else if (pk != null) {
                     JSONArray cand = pk.optJSONArray("pick");
                     if (cand != null && cand.length() > 0) {
-                        int[] v = new int[cand.length()];
+                        List<Object> v = new ArrayList<>();
                         for (int i = 0; i < cand.length(); i++) {
-                            v[i] = cand.optInt(i, 0);
+                            v.add(cand.opt(i));
                         }
                         t.picks.put(k, v);
+                    } else {
+                        String pool = pk.optString("from", "");
+                        if (!pool.isEmpty()) {
+                            t.froms.put(k, pool);
+                        }
                     }
                 }
             }
         }
-        if (t.ranges.isEmpty() && t.picks.isEmpty()) {
+        if (t.ranges.isEmpty() && t.picks.isEmpty() && t.froms.isEmpty()) {
             return null;
         }
         JSONArray wh = o.optJSONArray("where");
@@ -204,7 +273,7 @@ public final class QuestionGen {
 
     /**
      * 生成 {@code count} 道题。指定科目/年级时只出对应的模板；某科目没有可用模板
-     * （比如语文阅读理解）返回空表，调用方自己回退到固定题库。
+     * （比如阅读理解）返回空表，调用方自己回退到固定题库。
      *
      * @param exclude 已出过的签名集合（不再重复）；不能为 null
      */
@@ -258,14 +327,13 @@ public final class QuestionGen {
     private static GQ one(Context ctx, List<Tpl> usable, Set<String> used) {
         for (int tryIdx = 0; tryIdx < MAX_TRIES; tryIdx++) {
             Tpl t = usable.get(RND.nextInt(usable.size()));
-            Map<String, Integer> env = rollVars(t);
+            Map<String, Object> env = rollVars(t);
             if (env == null) {
                 continue;
             }
             boolean okWhere = true;
             for (String w : t.where) {
-                Integer v = eval(w, env);
-                if (v == null || v == 0) {
+                if (!cond(w, env)) {
                     okWhere = false;
                     break;
                 }
@@ -273,42 +341,63 @@ public final class QuestionGen {
             if (!okWhere) {
                 continue;
             }
-            Integer ans = eval(t.answer, env);
-            if (ans == null || ans <= 0) {
+            Object ansObj = resolve(t.answer, env);
+            if (ansObj == null || ansObj instanceof Row) {
+                continue;
+            }
+            String ansStr = String.valueOf(ansObj);
+            Integer ansInt = ansObj instanceof Integer ? (Integer) ansObj : null;
+            if (ansInt != null && ansInt <= 0) {
                 continue;
             }
             String stem = fill(t.stem, env);
             if (stem == null) {
                 continue;
             }
-            List<Integer> distract = new ArrayList<>();
+            List<String> distract = new ArrayList<>();
             for (String d : t.distractors) {
-                Integer v = eval(d, env);
-                if (v != null && v > 0 && v != ans && !distract.contains(v)) {
-                    distract.add(v);
+                Object dv = resolve(d, env);
+                if (dv == null || dv instanceof Row) {
+                    continue;
+                }
+                if (ansInt != null && !(dv instanceof Integer)) {
+                    continue;
+                }
+                if (dv instanceof Integer && ((Integer) dv) <= 0) {
+                    continue;
+                }
+                String ds = String.valueOf(dv);
+                if (!ds.equals(ansStr) && !distract.contains(ds)) {
+                    distract.add(ds);
                 }
             }
-            // 干扰项不够（答案很小的时候 ±1 会撞 0）就用 ±k 补齐，保证 4 个选项。
-            for (int k = 1; distract.size() < 3 && k < 400; k++) {
-                int up = ans + k;
-                int dn = ans - k;
-                if (up > 0 && up != ans && !distract.contains(up)) {
-                    distract.add(up);
-                }
-                if (distract.size() < 3 && dn > 0 && dn != ans && !distract.contains(dn)) {
-                    distract.add(dn);
+            // 纯数字题干扰项不够（答案很小时 ±1 会撞 0）就用 ±k 补齐，保证 4 个选项。
+            if (ansInt != null) {
+                for (int k = 1; distract.size() < 3 && k < 400; k++) {
+                    int up = ansInt + k;
+                    int dn = ansInt - k;
+                    if (up > 0 && !String.valueOf(up).equals(ansStr)
+                            && !distract.contains(String.valueOf(up))) {
+                        distract.add(String.valueOf(up));
+                    }
+                    if (distract.size() < 3 && dn > 0
+                            && !String.valueOf(dn).equals(ansStr)
+                            && !distract.contains(String.valueOf(dn))) {
+                        distract.add(String.valueOf(dn));
+                    }
                 }
             }
             if (distract.size() < 2) {
                 continue;
             }
-            String sig = signature(t.id, env);
+            // 去重键 = 题干本身：同一个词条配不同干扰项，孩子看到的是同一道题，也算重复
+            String sig = stem;
             if (used.contains(sig)) {
                 continue;
             }
             // 4 个选项（答案 + 前 2~3 个干扰项）打乱顺序，答案位置随机
-            List<Integer> opts = new ArrayList<>();
-            opts.add(ans);
+            List<String> opts = new ArrayList<>();
+            opts.add(ansStr);
             for (int di = 0; di < 3 && di < distract.size(); di++) {
                 opts.add(distract.get(di));
             }
@@ -316,15 +405,23 @@ public final class QuestionGen {
             String[] options = new String[opts.size()];
             int answerIdx = 0;
             for (int i = 0; i < opts.size(); i++) {
-                options[i] = String.valueOf(opts.get(i));
-                if (opts.get(i).intValue() == ans.intValue()) {
+                options[i] = opts.get(i);
+                if (opts.get(i).equals(ansStr)) {
                     answerIdx = i;
                 }
             }
             String explain = t.explain == null ? "" : t.explain;
             explain = fill(explain, env);
+            // 知识点也可以参数化（词条型模板写 "{W.kp}"，即「Colours 颜色」这类每行自带的知识点）
+            String kp = t.kp == null ? "" : t.kp;
+            if (kp.indexOf('{') >= 0) {
+                String k2 = fill(kp, env);
+                if (k2 != null) {
+                    kp = k2;
+                }
+            }
             return new GQ(stem, options, answerIdx, explain == null ? "" : explain,
-                    t.subject, gradeName(firstGrade(t)), t.kp, sig);
+                    t.subject, gradeName(firstGrade(t)), kp, sig);
         }
         return null;
     }
@@ -333,21 +430,47 @@ public final class QuestionGen {
         return (t.grades != null && t.grades.length > 0) ? t.grades[0] : 0;
     }
 
-    private static Map<String, Integer> rollVars(Tpl t) {
-        Map<String, Integer> env = new HashMap<>();
+    private static Map<String, Object> rollVars(Tpl t) {
+        Map<String, Object> env = new LinkedHashMap<>();
         for (Map.Entry<String, int[]> e : t.ranges.entrySet()) {
             int lo = e.getValue()[0];
             int hi = e.getValue()[1];
             env.put(e.getKey(), lo + RND.nextInt(hi - lo + 1));
         }
-        for (Map.Entry<String, int[]> e : t.picks.entrySet()) {
-            int[] cand = e.getValue();
-            env.put(e.getKey(), cand[RND.nextInt(cand.length)]);
+        for (Map.Entry<String, List<Object>> e : t.picks.entrySet()) {
+            List<Object> cand = e.getValue();
+            env.put(e.getKey(), cand.get(RND.nextInt(cand.size())));
+        }
+        // 词库变量：同词库内自动取不同行（W / D1 / D2 / D3 各占一行）
+        Map<String, List<Integer>> taken = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : t.froms.entrySet()) {
+            String pool = e.getValue();
+            List<Map<String, Object>> rows = POOLS.get(pool);
+            if (rows == null || rows.size() < 2) {
+                return null;
+            }
+            List<Integer> used = taken.get(pool);
+            if (used == null) {
+                used = new ArrayList<>();
+                taken.put(pool, used);
+            }
+            List<Integer> cand = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                if (!used.contains(i)) {
+                    cand.add(i);
+                }
+            }
+            if (cand.isEmpty()) {
+                return null;
+            }
+            int idx = cand.get(RND.nextInt(cand.size()));
+            used.add(idx);
+            env.put(e.getKey(), new Row(pool, idx, rows.get(idx)));
         }
         return env;
     }
 
-    private static String signature(String tplId, Map<String, Integer> env) {
+    private static String signature(String tplId, Map<String, Object> env) {
         List<String> keys = new ArrayList<>(env.keySet());
         Collections.sort(keys);
         StringBuilder sb = new StringBuilder(tplId);
@@ -357,10 +480,60 @@ public final class QuestionGen {
         return sb.toString();
     }
 
+    // ==================== 取值 ====================
+
+    /** 纯变量路径：{@code W} 或 {@code W.zh}。 */
+    private static boolean isPath(String s) {
+        int i = 0;
+        int dot = -1;
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            if (c == '.') {
+                if (dot >= 0 || k == 0) {
+                    return false;
+                }
+                dot = k;
+            } else if (!(Character.isLetterOrDigit(c) || c == '_')) {
+                return false;
+            }
+            i++;
+        }
+        if (i == 0 || Character.isDigit(s.charAt(0))) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 求值一个「值表达式」：整数算式、变量名、或 变量名.字段（词条）。
+     * 失败返回 null。
+     */
+    static Object resolve(String expr, Map<String, Object> env) {
+        if (expr == null) {
+            return null;
+        }
+        String s = expr.trim();
+        if (s.isEmpty()) {
+            return null;
+        }
+        if (isPath(s)) {
+            int dot = s.indexOf('.');
+            if (dot < 0) {
+                return env.get(s);
+            }
+            Object base = env.get(s.substring(0, dot));
+            if (!(base instanceof Row)) {
+                return null;
+            }
+            return ((Row) base).f.get(s.substring(dot + 1));
+        }
+        return eval(s, env);
+    }
+
     // ==================== 填充 ====================
 
     /** 把 {@code {表达式}} 全部换成求值结果；有算不出来的返回 null。 */
-    static String fill(String s, Map<String, Integer> env) {
+    static String fill(String s, Map<String, Object> env) {
         if (s == null) {
             return null;
         }
@@ -373,8 +546,8 @@ public final class QuestionGen {
                 if (j < 0) {
                     return null;
                 }
-                Integer v = eval(s.substring(i + 1, j), env);
-                if (v == null) {
+                Object v = resolve(s.substring(i + 1, j), env);
+                if (v == null || v instanceof Row) {
                     return null;
                 }
                 sb.append(v);
@@ -391,8 +564,8 @@ public final class QuestionGen {
     // 支持：整数、变量名、+ - * / % 、括号、比较（== != > < >= <=，'=' 等同 '=='）。
     // 比较运算返回 1/0，供 where 约束使用；除数为 0 返回 null。
 
-    /** 求值；失败（语法错/除零/未知变量）返回 null。 */
-    static Integer eval(String expr, Map<String, Integer> env) {
+    /** 整数求值；失败（语法错/除零/非整数变量）返回 null。 */
+    static Integer eval(String expr, Map<String, Object> env) {
         if (expr == null) {
             return null;
         }
@@ -409,12 +582,77 @@ public final class QuestionGen {
         }
     }
 
+    /** 约束求值：先按整数比较，失败再按「值相等」（词条/字符串）比较。 */
+    private static boolean cond(String expr, Map<String, Object> env) {
+        Integer v = eval(expr, env);
+        if (v != null) {
+            return v != 0;
+        }
+        // 找顶层比较运算符（跳过括号内）
+        int depth = 0;
+        int opPos = -1;
+        String op = null;
+        for (int i = 0; i < expr.length(); i++) {
+            char c = expr.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0) {
+                for (String cand : new String[]{"==", "!=", ">=", "<=", ">", "<", "="}) {
+                    if (expr.startsWith(cand, i)) {
+                        opPos = i;
+                        op = cand;
+                        break;
+                    }
+                }
+                if (op != null) {
+                    break;
+                }
+            }
+        }
+        if (op == null) {
+            return false;
+        }
+        Object l = resolve(expr.substring(0, opPos), env);
+        Object r = resolve(expr.substring(opPos + op.length()), env);
+        if (l == null || r == null) {
+            return false;
+        }
+        if (l instanceof Integer && r instanceof Integer) {
+            int a = (Integer) l;
+            int b = (Integer) r;
+            switch (op) {
+                case "==":
+                case "=":
+                    return a == b;
+                case "!=":
+                    return a != b;
+                case ">":
+                    return a > b;
+                case "<":
+                    return a < b;
+                case ">=":
+                    return a >= b;
+                case "<=":
+                    return a <= b;
+                default:
+                    return false;
+            }
+        }
+        boolean eq = String.valueOf(l).equals(String.valueOf(r));
+        if ("!=".equals(op)) {
+            return !eq;
+        }
+        return eq;
+    }
+
     private static final class Parser {
         final String s;
-        final Map<String, Integer> env;
+        final Map<String, Object> env;
         int pos;
 
-        Parser(String s, Map<String, Integer> env) {
+        Parser(String s, Map<String, Object> env) {
             this.s = s;
             this.env = env;
         }
@@ -550,11 +788,11 @@ public final class QuestionGen {
                     pos++;
                 }
                 String name = s.substring(start, pos);
-                Integer v = env.get(name);
-                if (v == null) {
-                    throw new IllegalArgumentException("unknown " + name);
+                Object v = env.get(name);
+                if (!(v instanceof Integer)) {
+                    throw new IllegalArgumentException("not int " + name);
                 }
-                return v;
+                return (Integer) v;
             }
             throw new IllegalArgumentException("bad char " + c);
         }

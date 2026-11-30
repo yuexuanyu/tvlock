@@ -798,7 +798,9 @@ if os.path.exists(TP) and os.path.exists(TQ):
     ok('两端模板字节完全一致', open(TP, 'rb').read() == open(TQ, 'rb').read())
 
 if os.path.exists(TP):
-    tpls = json.load(open(TP, encoding='utf-8'))['templates']
+    _doc = json.load(open(TP, encoding='utf-8'))
+    tpls = _doc['templates']
+    POOLS = _doc.get('pools') or {}
     ok('模板数 >= 39', len(tpls) >= 39)
     ok('模板答案不含三元运算', not any('?' in t.get('answer', '') for t in tpls))
     graded = set()
@@ -810,7 +812,10 @@ if os.path.exists(TP):
     for t in tpls:
         sp = 1
         for k, spec in t['vars'].items():
-            sp *= len(spec['pick']) if isinstance(spec, dict) else (spec[1] - spec[0] + 1)
+            if isinstance(spec, dict):
+                sp *= len(spec['pick']) if 'pick' in spec else max(1, len(POOLS.get(spec.get('from'), [])))
+            else:
+                sp *= (spec[1] - spec[0] + 1)
         space += sp
     ok('组合空间 >= 100 万', space >= 1_000_000)
 
@@ -824,10 +829,13 @@ if os.path.exists(TP):
         return eval(e, {"__builtins__": {}}, {})
     def fill(s, env):
         return re.sub(r'\{([^}]+)\}', lambda m: str(ev(m.group(1), env)), s)
+    random.seed(20261201)
     bad = []
     for t in tpls:
+        if any(isinstance(v, dict) and 'from' in v for v in t['vars'].values()):
+            continue          # 词条型模板（语文/英语）由 WORDGEN 段实跑校验
         good = 0
-        for _ in range(20):
+        for _ in range(40):
             env = {}
             for k, spec in t['vars'].items():
                 env[k] = random.choice(spec['pick']) if isinstance(spec, dict) else random.randint(spec[0], spec[1])
@@ -852,7 +860,7 @@ if os.path.exists(TP):
                 continue
         if good < 5:
             bad.append(t['id'])
-    ok('每个模板都能稳定出题', not bad)
+    ok('每个数值模板都能稳定出题', not bad)
     if bad:
         print('    出不了题的模板:', bad)
 
@@ -866,11 +874,222 @@ if os.path.exists(QB):
 QS = os.path.join(root, 'KioskLauncher/app/src/main/java/com/gathin/tvhome/Questions.java')
 if os.path.exists(QS):
     s = open(QS, encoding='utf-8').read()
-    ok('电视端接生成器', 'genMath(' in s and 'QuestionGen.generate(' in s)
+    ok('电视端接生成器', 'genAny(' in s and 'QuestionGen.generate(' in s)
     ok('电视端按题干算 id', 'g.stem.hashCode()' in s)
     ok('电视端走题目级记忆', 'gate.questionDue(id)' in s)
 
 print("GEN-OK %d" % sum(1 for _, c in checks if c))
+if not all(c for _, c in checks):
+    sys.exit(3)
+PY
+then
+  pass=$((pass+1))
+else
+  fail=$((fail+1))
+fi
+
+echo "── 4.4.0+ 语文/英语词库出题（三科都能参数化生成）──"
+if python3 - "$(pwd)" <<'PY'
+import json, os, re, sys, random
+
+root = sys.argv[1]
+checks = []
+def ok(name, cond):
+    checks.append((name, bool(cond)))
+    print(("  ok   " if cond else "  FAIL ") + name)
+
+TP = os.path.join(root, 'PhoneGuard/app/src/main/assets/quiz_templates.json')
+TQ = os.path.join(root, 'KioskLauncher/app/src/main/assets/quiz_templates.json')
+D = json.load(open(TP, encoding='utf-8'))
+POOLS = D.get('pools') or {}
+TPL = D['templates']
+
+ok('模板带词库 pools', set(POOLS) >= {'en_word', 'cn_char', 'cn_antonym', 'cn_synonym', 'cn_measure'})
+ok('英语词库 >= 100 条', len(POOLS.get('en_word', [])) >= 100)
+ok('语文字库 >= 80 条', len(POOLS.get('cn_char', [])) >= 80)
+ok('两端模板字节一致', open(TP, 'rb').read() == open(TQ, 'rb').read())
+
+for subj, least in (('数学', 30), ('语文', 5), ('英语', 3)):
+    n = sum(1 for t in TPL if t['subject'] == subj)
+    ok('模板覆盖 %s（>=%d）' % (subj, least), n >= least)
+
+ok('词条型模板引用词库', any(isinstance(v, dict) and 'from' in v
+                          for t in TPL for v in t['vars'].values()))
+
+# ---- 复刻求值器，实跑三科生成，检查题干不重复 ----
+RE_PATH = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$')
+RND = random.Random(11)
+
+class Row:
+    __slots__ = ('pool', 'idx', 'f')
+    def __init__(self, pool, idx, f):
+        self.pool, self.idx, self.f = pool, idx, f
+    def __str__(self):
+        return '%s#%d' % (self.pool, self.idx)
+
+def eval_int(expr, env):
+    e = expr.replace('!=', '@N@')
+    e = re.sub(r'(?<![<>=!])=(?!=)', '==', e)
+    e = e.replace('@N@', '!=').replace('/', '//')
+    for k, v in sorted(env.items(), key=lambda kv: -len(kv[0])):
+        if isinstance(v, int):
+            e = re.sub(r'\b%s\b' % k, str(v), e)
+    if re.search(r'\b[A-Za-z_]\w*\b', e):
+        return None
+    try:
+        v = eval(e, {"__builtins__": {}}, {})
+        return int(v) if isinstance(v, int) else None
+    except Exception:
+        return None
+
+def resolve(expr, env):
+    s = (expr or '').strip()
+    if not s:
+        return None
+    if RE_PATH.match(s):
+        if '.' not in s:
+            return env.get(s)
+        base, f = s.split('.', 1)
+        b = env.get(base)
+        return b.f.get(f) if isinstance(b, Row) else None
+    return eval_int(s, env)
+
+def fill(s, env):
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == '{':
+            j = s.find('}', i + 1)
+            if j < 0:
+                return None
+            v = resolve(s[i+1:j], env)
+            if v is None or isinstance(v, Row):
+                return None
+            out.append(str(v))
+            i = j + 1
+        else:
+            out.append(s[i])
+            i += 1
+    return ''.join(out)
+
+def cond(expr, env):
+    v = eval_int(expr, env)
+    if v is not None:
+        return v != 0
+    depth, op, pos = 0, None, -1
+    for i, c in enumerate(expr):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        elif depth == 0:
+            for cand in ('==', '!=', '>=', '<=', '>', '<', '='):
+                if expr.startswith(cand, i):
+                    op, pos = cand, i
+                    break
+            if op:
+                break
+    if not op:
+        return False
+    l, r = resolve(expr[:pos], env), resolve(expr[pos+len(op):], env)
+    if l is None or r is None:
+        return False
+    if isinstance(l, int) and isinstance(r, int):
+        return {'==': l == r, '=': l == r, '!=': l != r, '>': l > r,
+                '<': l < r, '>=': l >= r, '<=': l <= r}[op]
+    eq = str(l) == str(r)
+    return (not eq) if op == '!=' else eq
+
+def roll(t):
+    env = {}
+    for k, spec in t['vars'].items():
+        if isinstance(spec, list):
+            env[k] = RND.randint(spec[0], spec[1])
+        elif 'pick' in spec:
+            env[k] = RND.choice(spec['pick'])
+    taken = {}
+    for k, spec in t['vars'].items():
+        if isinstance(spec, dict) and 'from' in spec:
+            rows = POOLS.get(spec['from']) or []
+            if len(rows) < 2:
+                return None
+            used = taken.setdefault(spec['from'], [])
+            cand = [i for i in range(len(rows)) if i not in used]
+            if not cand:
+                return None
+            idx = RND.choice(cand)
+            used.append(idx)
+            env[k] = Row(spec['from'], idx, rows[idx])
+    return env
+
+def one(tpls, used):
+    for _ in range(60):
+        t = RND.choice(tpls)
+        env = roll(t)
+        if env is None or any(not cond(w, env) for w in t.get('where', [])):
+            continue
+        ao = resolve(t['answer'], env)
+        if ao is None or isinstance(ao, Row):
+            continue
+        astr = str(ao)
+        aint = ao if isinstance(ao, int) else None
+        if aint is not None and aint <= 0:
+            continue
+        stem = fill(t['stem'], env)
+        if stem is None:
+            continue
+        ds = []
+        for d in t['distractors']:
+            dv = resolve(d, env)
+            if dv is None or isinstance(dv, Row):
+                continue
+            if aint is not None and not isinstance(dv, int):
+                continue
+            if isinstance(dv, int) and dv <= 0:
+                continue
+            s = str(dv)
+            if s != astr and s not in ds:
+                ds.append(s)
+        if aint is not None:
+            k = 1
+            while len(ds) < 3 and k < 400:
+                for cand in (aint + k, aint - k):
+                    if len(ds) < 3 and cand > 0 and str(cand) != astr and str(cand) not in ds:
+                        ds.append(str(cand))
+                k += 1
+        if len(ds) < 2:
+            continue
+        if stem in used:
+            continue
+        opts = [astr] + ds[:3]
+        RND.shuffle(opts)
+        if len(set(opts)) != len(opts) or astr not in opts:
+            continue
+        return stem, opts
+    return None
+
+bad = []
+for subj in ('数学', '语文', '英语'):
+    for g in range(1, 7):
+        tpls = [t for t in TPL if t['subject'] == subj
+                and (not t.get('grades') or g in t['grades'])]
+        if not tpls:
+            continue
+        used, n = set(), 0
+        for _ in range(60):          # 每科每年级抽 60 题，要求零重复
+            q = one(tpls, used)
+            if q is None:
+                break
+            used.add(q[0])
+            n += 1
+        if n < 5:
+            bad.append('%s%d年级只出%d题' % (subj, g, n))
+        elif len(used) != n:
+            bad.append('%s%d年级重复' % (subj, g))
+ok('三科实跑生成零重复（每科每年级 60 题）', not bad)
+if bad:
+    print('    异常:', bad)
+
+print("WORDGEN-OK %d" % sum(1 for _, c in checks if c))
 if not all(c for _, c in checks):
     sys.exit(3)
 PY

@@ -328,7 +328,7 @@ public final class Questions {
         // 语文/英语的阅读理解没法参数化，仍走下面固定题库那套。
         // 追问题（knowledge 非空）不抢——那是「刚答错，先弄懂这个考点」的路径。
         if (knowledge == null || knowledge.isEmpty()) {
-            Q gen = genMath(ctx, gate, usedThisRound);
+            Q gen = genAny(ctx, gate, usedThisRound);
             if (gen != null) {
                 return gen;
             }
@@ -390,17 +390,25 @@ public final class Questions {
      * </ul>
      * 不满足科目/来源/年级条件时返回 null，交回下面的固定题库流程。
      */
-    private static Q genMath(Context ctx, GateState gate, List<Q> usedThisRound) {
-        if (!subjectMatches("数学", gate.subjects())) {
-            return null;                       // 家长只勾了语文/英语
-        }
+    private static Q genAny(Context ctx, GateState gate, List<Q> usedThisRound) {
         if ("user".equals(gate.bankSource())) {
             return null;                       // 只出家长自己导入的题时，不掺系统生成题
+        }
+        // 家长勾了哪几科就轮流试（数学变量最丰富，语文/英语走词库 × 句式）
+        java.util.List<String> subs = new java.util.ArrayList<>();
+        for (String s : new String[]{"数学", "语文", "英语"}) {
+            if (subjectMatches(s, gate.subjects())) {
+                subs.add(s);
+            }
+        }
+        if (subs.isEmpty()) {
+            return null;
         }
         String grade = gate.grade();
         java.util.Set<String> ban = new java.util.HashSet<>();
         for (int attempt = 0; attempt < 24; attempt++) {
-            List<QuestionGen.GQ> one = QuestionGen.generate(ctx, "数学", grade, 1, ban);
+            String subject = subs.get(attempt % subs.size());
+            List<QuestionGen.GQ> one = QuestionGen.generate(ctx, subject, grade, 1, ban);
             if (one.isEmpty()) {
                 return null;
             }
@@ -418,7 +426,7 @@ public final class Questions {
             try {
                 org.json.JSONObject j = new org.json.JSONObject();
                 j.put("id", id);
-                j.put("subject", "数学");
+                j.put("subject", subject);
                 j.put("grade", grade == null ? "" : grade);
                 j.put("term", gate.term() == null ? "" : gate.term());
                 j.put("knowledge_point", g.kp);

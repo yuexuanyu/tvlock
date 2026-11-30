@@ -79,8 +79,13 @@ public final class QuestionBank {
     }
 
     /**
-     * 参数化生成数学题（4.4.0）。语文/英语暂时走固定题库。
-     * 生成题的题干本身包含变量取值，所以把题干存进 seen 就等于「这个组合不再出」。
+     * 参数化生成题（4.4.0）：数学、语文、英语三科都能出。
+     *
+     * <p>数学的变量最丰富（几十个模板 × 合理区间随机 = 上百万种题面），语文/英语走
+     * 词库 × 句式（每个词条配不同干扰项也算同一道题，按题干去重）。某一科池子先耗尽时
+     * 剩下的额度交给别的科目，最后由固定题库补位。
+     *
+     * <p>生成题的题干本身就包含变量取值，所以把题干存进 seen 就等于「这个组合不再出」。
      */
     private static List<Q> genQuestions(int need, java.util.Set<String> exclude,
                                         java.util.LinkedHashSet<String> seen) {
@@ -90,8 +95,14 @@ public final class QuestionBank {
             return out;
         }
         java.util.Set<String> subs = subjects;
-        if (!subs.isEmpty() && !subs.contains("数学")) {
-            return out;                      // 只勾了语文/英语：不生成数学
+        List<String> want = new ArrayList<>();
+        for (String s : new String[]{"数学", "语文", "英语"}) {
+            if (subs.isEmpty() || subs.contains(s)) {
+                want.add(s);
+            }
+        }
+        if (want.isEmpty()) {
+            return out;
         }
         java.util.Set<String> ban = new java.util.HashSet<>();
         if (exclude != null) {
@@ -99,11 +110,21 @@ public final class QuestionBank {
         }
         ban.addAll(seen);
         String g = grade;
-        List<QuestionGen.GQ> gs = QuestionGen.generate(c, "数学", g, need, ban);
-        for (QuestionGen.GQ q : gs) {
-            seen.add(q.stem);
-            out.add(new Q(q.stem, q.options, q.answer,
-                    g.isEmpty() ? q.grade : g, "数学", 0, q.explain));
+        int remaining = need;
+        for (int i = 0; i < want.size() && remaining > 0; i++) {
+            String sub = want.get(i);
+            int quota = remaining / (want.size() - i);
+            if (quota <= 0) {
+                quota = 1;
+            }
+            List<QuestionGen.GQ> gs = QuestionGen.generate(c, sub, g, quota, ban);
+            for (QuestionGen.GQ q : gs) {
+                seen.add(q.stem);
+                ban.add(q.stem);
+                out.add(new Q(q.stem, q.options, q.answer,
+                        g.isEmpty() ? q.grade : g, sub, 0, q.explain));
+                remaining--;
+            }
         }
         return out;
     }
