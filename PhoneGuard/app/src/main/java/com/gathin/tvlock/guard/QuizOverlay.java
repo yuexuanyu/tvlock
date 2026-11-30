@@ -378,6 +378,7 @@ public final class QuizOverlay {
 
     /** 显示答题页；已有则忽略。返回是否成功显示。 */
     public static boolean show(Context ctx) {
+        QuestionBank.setAppContext(ctx);
         return show(ctx, 0);
     }
 
@@ -504,6 +505,7 @@ public final class QuizOverlay {
     }
 
     public static boolean show(Context ctx, int overrideNeed) {
+        QuestionBank.setAppContext(ctx);
         if (root != null) {
             // 2.9.61：**早退也必须复位进度**。
             // 真机死循环：root 是上一个僵尸窗口的残留引用，非 null 直接 return true，

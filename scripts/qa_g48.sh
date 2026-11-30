@@ -767,5 +767,118 @@ PY
 if [ $? -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
 
 echo
+echo "── 4.4.0 参数化随机出题（手机+电视同一套逻辑）──"
+if python3 - "$(pwd)" <<'PY'
+import json, os, re, sys, random
+
+root = sys.argv[1]
+checks = []
+def ok(name, cond):
+    checks.append((name, bool(cond)))
+    print(("  ok   " if cond else "  FAIL ") + name)
+
+GP = os.path.join(root, 'PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuestionGen.java')
+GT = os.path.join(root, 'KioskLauncher/app/src/main/java/com/gathin/tvhome/QuestionGen.java')
+TP = os.path.join(root, 'PhoneGuard/app/src/main/assets/quiz_templates.json')
+TQ = os.path.join(root, 'KioskLauncher/app/src/main/assets/quiz_templates.json')
+
+ok('手机端 QuestionGen 存在', os.path.exists(GP))
+ok('电视端 QuestionGen 存在', os.path.exists(GT))
+if os.path.exists(GP) and os.path.exists(GT):
+    a = open(GP, encoding='utf-8').read()
+    b = open(GT, encoding='utf-8').read()
+    ok('两端生成器只有包名不同', a.split('\n', 1)[1] == b.split('\n', 1)[1])
+    ok('有 generate/MAX_TRIES', 'List<GQ> generate(' in a and 'MAX_TRIES = 60' in a)
+    ok('有表达式求值四层', all(x in a for x in ('parseCompare', 'parseAdd', 'parseMul', 'parsePrimary')))
+    ok('有去重签名', 'private static String signature(' in a)
+    ok('支持区间与候选两种取值', 't.ranges' in a and 't.picks' in a)
+
+ok('手机端模板存在', os.path.exists(TP))
+if os.path.exists(TP) and os.path.exists(TQ):
+    ok('两端模板字节完全一致', open(TP, 'rb').read() == open(TQ, 'rb').read())
+
+if os.path.exists(TP):
+    tpls = json.load(open(TP, encoding='utf-8'))['templates']
+    ok('模板数 >= 39', len(tpls) >= 39)
+    ok('模板答案不含三元运算', not any('?' in t.get('answer', '') for t in tpls))
+    graded = set()
+    for t in tpls:
+        for g in (t.get('grades') or []):
+            graded.add(g)
+    ok('覆盖 1~6 年级', graded == {1, 2, 3, 4, 5, 6})
+    space = 0
+    for t in tpls:
+        sp = 1
+        for k, spec in t['vars'].items():
+            sp *= len(spec['pick']) if isinstance(spec, dict) else (spec[1] - spec[0] + 1)
+        space += sp
+    ok('组合空间 >= 100 万', space >= 1_000_000)
+
+    # 实跑：每模板采样 20 次，答案必须为正整数、4 选项互不相同、答案在选项里
+    def ev(expr, env):
+        e = expr.replace('!=', '@N@')
+        e = re.sub(r'(?<![<>=!])=(?!=)', '==', e)
+        e = e.replace('@N@', '!=').replace('/', '//')
+        for k, v in sorted(env.items(), key=lambda kv: -len(kv[0])):
+            e = re.sub(r'\b%s\b' % k, str(v), e)
+        return eval(e, {"__builtins__": {}}, {})
+    def fill(s, env):
+        return re.sub(r'\{([^}]+)\}', lambda m: str(ev(m.group(1), env)), s)
+    bad = []
+    for t in tpls:
+        good = 0
+        for _ in range(20):
+            env = {}
+            for k, spec in t['vars'].items():
+                env[k] = random.choice(spec['pick']) if isinstance(spec, dict) else random.randint(spec[0], spec[1])
+            try:
+                if any(not ev(w, env) for w in t.get('where', [])):
+                    continue
+                ans = ev(t['answer'], env)
+                if not isinstance(ans, int) or ans <= 0:
+                    continue
+                ds = []
+                for d in t['distractors']:
+                    v = ev(d, env)
+                    if isinstance(v, int) and v > 0 and v != ans and v not in ds:
+                        ds.append(v)
+                if len(ds) < 2:
+                    continue
+                stem = fill(t['stem'], env)
+                if '{' in stem:
+                    continue
+                good += 1
+            except Exception:
+                continue
+        if good < 5:
+            bad.append(t['id'])
+    ok('每个模板都能稳定出题', not bad)
+    if bad:
+        print('    出不了题的模板:', bad)
+
+QB = os.path.join(root, 'PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuestionBank.java')
+if os.path.exists(QB):
+    s = open(QB, encoding='utf-8').read()
+    ok('手机端接生成器', 'genQuestions(' in s and 'QuestionGen.generate(' in s)
+    ok('手机端有跨会话已出记录', 'K_SEEN' in s and 'readSeen(' in s)
+    ok('手机端有 appCtx 注入', 'setAppContext' in s)
+
+QS = os.path.join(root, 'KioskLauncher/app/src/main/java/com/gathin/tvhome/Questions.java')
+if os.path.exists(QS):
+    s = open(QS, encoding='utf-8').read()
+    ok('电视端接生成器', 'genMath(' in s and 'QuestionGen.generate(' in s)
+    ok('电视端按题干算 id', 'g.stem.hashCode()' in s)
+    ok('电视端走题目级记忆', 'gate.questionDue(id)' in s)
+
+print("GEN-OK %d" % sum(1 for _, c in checks if c))
+if not all(c for _, c in checks):
+    sys.exit(3)
+PY
+then
+  pass=$((pass+1))
+else
+  fail=$((fail+1))
+fi
+
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

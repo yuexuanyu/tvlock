@@ -17,6 +17,98 @@ public final class QuestionBank {
     private QuestionBank() {
     }
 
+    // ==================== 4.4.0 参数化出题接入 ====================
+
+    /** 生成题的已出记录（跨会话不重复）。存 premfs("guard")。 */
+    private static final String K_SEEN = "gen_seen_v1";
+    private static final int SEEN_CAP = 1200;
+    private static volatile android.content.Context appCtx = null;
+
+    /** 由 MainActivity / ConfigSync 初始化时调用一次，供出题器读模板与已出记录。 */
+    public static void setAppContext(android.content.Context c) {
+        if (c != null) {
+            appCtx = c.getApplicationContext();
+        }
+    }
+
+    private static java.util.LinkedHashSet<String> readSeen() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        android.content.Context c = appCtx;
+        if (c == null) {
+            return out;
+        }
+        try {
+            String s = c.getSharedPreferences("guard", android.content.Context.MODE_PRIVATE)
+                    .getString(K_SEEN, "");
+            if (s != null && !s.isEmpty()) {
+                org.json.JSONArray a = new org.json.JSONArray(s);
+                for (int i = 0; i < a.length(); i++) {
+                    String v = a.optString(i, "");
+                    if (!v.isEmpty()) {
+                        out.add(v);
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return out;
+    }
+
+    private static void writeSeen(java.util.LinkedHashSet<String> seen) {
+        android.content.Context c = appCtx;
+        if (c == null) {
+            return;
+        }
+        try {
+            while (seen.size() > SEEN_CAP) {
+                java.util.Iterator<String> it = seen.iterator();
+                if (!it.hasNext()) {
+                    break;
+                }
+                it.next();
+                it.remove();
+            }
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (String v : seen) {
+                a.put(v);
+            }
+            c.getSharedPreferences("guard", android.content.Context.MODE_PRIVATE)
+                    .edit().putString(K_SEEN, a.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /**
+     * 参数化生成数学题（4.4.0）。语文/英语暂时走固定题库。
+     * 生成题的题干本身包含变量取值，所以把题干存进 seen 就等于「这个组合不再出」。
+     */
+    private static List<Q> genQuestions(int need, java.util.Set<String> exclude,
+                                        java.util.LinkedHashSet<String> seen) {
+        List<Q> out = new ArrayList<>();
+        android.content.Context c = appCtx;
+        if (c == null || need <= 0) {
+            return out;
+        }
+        java.util.Set<String> subs = subjects;
+        if (!subs.isEmpty() && !subs.contains("数学")) {
+            return out;                      // 只勾了语文/英语：不生成数学
+        }
+        java.util.Set<String> ban = new java.util.HashSet<>();
+        if (exclude != null) {
+            ban.addAll(exclude);
+        }
+        ban.addAll(seen);
+        String g = grade;
+        List<QuestionGen.GQ> gs = QuestionGen.generate(c, "数学", g, need, ban);
+        for (QuestionGen.GQ q : gs) {
+            seen.add(q.stem);
+            out.add(new Q(q.stem, q.options, q.answer,
+                    g.isEmpty() ? q.grade : g, "数学", 0, q.explain));
+        }
+        return out;
+    }
+
+
     public static final class Q {
         public final String text;
         public final String[] options;
@@ -136,6 +228,23 @@ public final class QuestionBank {
      * 而 pick 是纯随机，新一批很可能和刚答过的重复。
      */
     public static List<Q> pick(int count, java.util.Set<String> excludeTexts) {
+        int want = Math.max(1, count);
+        List<Q> out = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen = readSeen();
+        boolean genAttempted = appCtx != null;
+        List<Q> gen = genQuestions(want, excludeTexts, seen);
+        out.addAll(gen);
+        if (out.size() < want) {
+            out.addAll(pickFixed(want - out.size(), excludeTexts));
+        }
+        if (genAttempted && !seen.isEmpty()) {
+            writeSeen(seen);
+        }
+        return out;
+    }
+
+    /** 固定题库抽题（原 pick 逻辑，4.4.0 起作为参数化出题的补充）。 */
+    private static List<Q> pickFixed(int count, java.util.Set<String> excludeTexts) {
         List<Q> all = new ArrayList<>();
         List<Q> src = remote;
         if (src != null) {
@@ -183,6 +292,23 @@ public final class QuestionBank {
 
     /** 抽 {@code count} 道不重复的题，优先取当前年级的。 */
     public static List<Q> pick(int count) {
+        int want = Math.max(1, count);
+        List<Q> out = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen = readSeen();
+        boolean genAttempted = appCtx != null;
+        List<Q> gen = genQuestions(want, null, seen);
+        out.addAll(gen);
+        if (out.size() < want) {
+            out.addAll(pickFixed(want - out.size(), null));
+        }
+        if (genAttempted && !seen.isEmpty()) {
+            writeSeen(seen);
+        }
+        return out;
+    }
+
+    /** 原单参 pick 的固定题库逻辑。 */
+    private static List<Q> pickFixed(int count) {
         List<Q> all = new ArrayList<>();
         List<Q> src = remote;
         if (src != null) {

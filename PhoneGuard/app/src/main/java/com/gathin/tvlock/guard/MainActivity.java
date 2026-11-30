@@ -2514,6 +2514,7 @@ public class MainActivity extends Activity {
             final String g = GRADES[i];
             gradeBtns[i] = Ui.chip(this, g.replace("年级", ""), false, v -> {
                 GuardState.setGrade(this, g);
+                QuestionBank.setAppContext(this);
                 QuestionBank.setGrade(g);
                 pushConfigAsync();
                 refresh();

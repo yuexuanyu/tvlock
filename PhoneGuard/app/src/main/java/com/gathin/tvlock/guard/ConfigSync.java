@@ -242,6 +242,7 @@ public final class ConfigSync {
             String g = cfg.optString("grade", "");
             if (!g.isEmpty()) {
                 GuardState.setGrade(ctx, g);
+                QuestionBank.setAppContext(ctx);
                 QuestionBank.setGrade(g);
             }
             org.json.JSONArray subs = cfg.optJSONArray("subjects");

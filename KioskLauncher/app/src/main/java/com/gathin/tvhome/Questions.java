@@ -324,6 +324,15 @@ public final class Questions {
                 }
             }
         }
+        // 4.4.0：数学题优先参数化生成（模板 × 变量随机，组合空间上百万，实际上不重复）。
+        // 语文/英语的阅读理解没法参数化，仍走下面固定题库那套。
+        // 追问题（knowledge 非空）不抢——那是「刚答错，先弄懂这个考点」的路径。
+        if (knowledge == null || knowledge.isEmpty()) {
+            Q gen = genMath(ctx, gate, usedThisRound);
+            if (gen != null) {
+                return gen;
+            }
+        }
         if (knowledge != null && !knowledge.isEmpty()) {
             Q fresh = randomFrom(sameKnowledge(ctx, gate, knowledge, usedThisRound, true));
             if (fresh != null) return fresh;
@@ -367,6 +376,74 @@ public final class Questions {
     }
 
     /** 绕过全部档案过滤的题库（只保留 used 去重），配置写错时的最后一道保险。 */
+
+    // ==================== 4.4.0 参数化出题 ====================
+
+    /** 生成题的 id 前缀：q_mastery 靠这个 id 记住「10 天内别再出」。 */
+    private static final String GEN_ID_PREFIX = "gen-";
+
+    /**
+     * 参数化生成一道数学题。题目 id 由模板签名派生，所以：
+     * <ul>
+     *   <li>答过的题会进 q_mastery，10 天内不会再出现（跨会话、跨开机都有效）；</li>
+     *   <li>同一轮里也不会重复（usedThisRound 比 id）。</li>
+     * </ul>
+     * 不满足科目/来源/年级条件时返回 null，交回下面的固定题库流程。
+     */
+    private static Q genMath(Context ctx, GateState gate, List<Q> usedThisRound) {
+        if (!subjectMatches("数学", gate.subjects())) {
+            return null;                       // 家长只勾了语文/英语
+        }
+        if ("user".equals(gate.bankSource())) {
+            return null;                       // 只出家长自己导入的题时，不掺系统生成题
+        }
+        String grade = gate.grade();
+        java.util.Set<String> ban = new java.util.HashSet<>();
+        for (int attempt = 0; attempt < 24; attempt++) {
+            List<QuestionGen.GQ> one = QuestionGen.generate(ctx, "数学", grade, 1, ban);
+            if (one.isEmpty()) {
+                return null;
+            }
+            QuestionGen.GQ g = one.get(0);
+            // 用题干算 id：不同模板也可能生成一模一样的题干，按题干去重才彻底。
+            String id = GEN_ID_PREFIX + Integer.toHexString(g.stem.hashCode());
+            if (!gate.questionDue(id)) {
+                ban.add(g.signature);
+                continue;                      // 10 天内做过同样的题，换一个
+            }
+            if (usedThisRound != null && contains(usedThisRound, id)) {
+                ban.add(g.signature);
+                continue;
+            }
+            try {
+                org.json.JSONObject j = new org.json.JSONObject();
+                j.put("id", id);
+                j.put("subject", "数学");
+                j.put("grade", grade == null ? "" : grade);
+                j.put("term", gate.term() == null ? "" : gate.term());
+                j.put("knowledge_point", g.kp);
+                j.put("stem", g.stem);
+                org.json.JSONArray opts = new org.json.JSONArray();
+                for (String o : g.options) {
+                    opts.put(o);
+                }
+                j.put("options", opts);
+                j.put("answer", g.answer);
+                j.put("tip", g.explain);
+                j.put("explanation", g.explain);
+                j.put("order", 0);
+                Q q = new Q(j);
+                if (q.valid()) {
+                    android.util.Log.i("GateDiag", "GEN picked " + id + " " + g.kp);
+                    return q;
+                }
+            } catch (org.json.JSONException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static List<Q> wholeBank(Context ctx, List<Q> usedThisRound) {
         List<Q> out = new ArrayList<>();
         for (Q q : all(ctx)) {
