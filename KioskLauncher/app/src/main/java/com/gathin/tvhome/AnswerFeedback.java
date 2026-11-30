@@ -83,6 +83,16 @@ public final class AnswerFeedback {
         }
     }
 
+    /**
+     * 3.9.20：朗读一段讲解（分步讲解逐步念出来）。
+     *
+     * <p>与 {@link #play(boolean, String)} 的区别：不响提示音、不打断当前讲解节奏，
+     * 只把文字念出来；TTS 不可用时静默降级（和提示音那套一样，绝不抛异常）。
+     */
+    public void say(String text) {
+        speak(text);
+    }
+
     private void speak(String text) {
         if (text == null || text.isEmpty() || !ttsReady || tts == null || released) {
             return;

@@ -186,11 +186,19 @@ public class ParentSettingsActivity extends Activity {
             newRoot();
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE);
-            long cd = gate.enterCooldownLeft();
-            if (cd > 0) {
-                renderCooldown(cd);
+            // 3.9.17：免打扰统一放行（与手机端 4.1.5/4.1.7 同语义）——家长刚在别的入口
+            // 设过免打扰，紧接着要进家长端看设置，不该再被要一次口令；到期自动恢复。
+            if (gate.paused()) {
+                gate.markEntered();
+                unlocked = true;
+                renderDash();
             } else {
-                renderPin();
+                long cd = gate.enterCooldownLeft();
+                if (cd > 0) {
+                    renderCooldown(cd);
+                } else {
+                    renderPin();
+                }
             }
         } catch (Throwable t) {
             AppCrash.record(this, "家长设置启动", t);
@@ -693,6 +701,179 @@ public class ParentSettingsActivity extends Activity {
         // 与上面「每看多少分钟出题」是两本账：那个管节奏（弹不弹），这个管总量（还能不能看）。
         stepper("每天最多看（0=不限）", gate.dailyLimitMinutes(), 0, 720, 15,
                 v -> put("daily_limit_minutes", v));
+
+        // ---- 3.9.16：滚动窗口观看时长限制（最近 X 小时内最多看 M 分钟） ----
+        // 与上面「每天最多看」是两本账：那个按自然日重置，孩子熬到第二天就绕过去了；
+        // 这个按最近 X 小时的滑动窗口算，看满就硬锁，要等最早那几分钟滑出窗口才自动解锁。
+        LinearLayout winHead = row();
+        winHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView winLabel = new TextView(this);
+        winLabel.setText("滚动窗口限制");
+        winLabel.setTextColor(TEXT);
+        winLabel.setTextSize(21);
+        winLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        winHead.addView(winLabel);
+        TextView winSw = btn(gate.windowLimitOn() ? "已开启" : "已关闭");
+        winSw.setId(View.generateViewId());
+        winSw.setGravity(Gravity.CENTER);
+        winSw.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
+        winSw.setOnClickListener(v -> {
+            put("window_limit_on", gate.windowLimitOn() ? "false" : "true");
+            renderRules();
+        });
+        winHead.addView(winSw);
+        root.addView(winHead);
+        stepper("窗口小时数（最近 N 小时）", gate.windowHours(), 1, 24, 1,
+                v -> put("window_hours", v));
+        stepper("窗口内最多看（分钟）", gate.windowMinutes(), 1, 1440, 5,
+                v -> put("window_minutes", v));
+        note("最近 " + gate.windowHours() + " 小时已看 " + (gate.windowUsedMs() / 60_000L)
+                + " 分钟　上限 " + gate.windowMinutes() + " 分钟"
+                + (gate.windowLimitOn() ? "" : "（未开启）"));
+
+        // ---- 3.9.18：时段控制 + 节假日识别（与手机端 3.9.4/3.9.5 同语义） ----
+        // 手机上是 7×48 的格子墙；电视用遥控器点 336 个格子不现实，所以这里给
+        // 「开关 + 两档模式 + 三个模板 + 工作日/周末起止小时」，写的还是同一张 336 格表。
+        LinearLayout schHead = row();
+        schHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView schLabel = new TextView(this);
+        schLabel.setText("时段控制");
+        schLabel.setTextColor(TEXT);
+        schLabel.setTextSize(21);
+        schLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        schHead.addView(schLabel);
+        TextView schSw = btn(gate.scheduleOn() ? "已开启" : "已关闭");
+        schSw.setId(View.generateViewId());
+        schSw.setGravity(Gravity.CENTER);
+        schSw.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
+        schSw.setOnClickListener(v -> {
+            gate.setScheduleOn(!gate.scheduleOn());
+            renderRules();
+        });
+        schHead.addView(schSw);
+        root.addView(schHead);
+
+        LinearLayout modeRow = row();
+        String[] modeLabels = {"允许时段外锁定", "允许时段外自由"};
+        for (int i = 0; i < 2; i++) {
+            final int mv = i;
+            TextView mb = btn(modeLabels[i]);
+            mb.setTextSize(20);
+            mb.setId(View.generateViewId());
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            mp.leftMargin = dp(4);
+            mp.rightMargin = dp(4);
+            mb.setLayoutParams(mp);
+            if (gate.scheduleMode() == mv) {
+                mb.setText("● " + modeLabels[i]);
+            }
+            mb.setOnClickListener(v -> {
+                gate.setScheduleMode(mv);
+                renderRules();
+            });
+            modeRow.addView(mb);
+        }
+        root.addView(modeRow);
+
+        note("常用时段模板（按下即生效）");
+        LinearLayout tplRow = row();
+        String[] tplLabels = {"睡觉 22:00–06:30", "上学 周一~五", "全部允许"};
+        for (int i = 0; i < tplLabels.length; i++) {
+            final int ti = i;
+            TextView tb = btn(tplLabels[i]);
+            tb.setTextSize(19);
+            tb.setId(View.generateViewId());
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tp.leftMargin = dp(4);
+            tp.rightMargin = dp(4);
+            tb.setLayoutParams(tp);
+            tb.setOnClickListener(v -> {
+                if (ti == 0) {
+                    gate.applySleepTemplate();
+                } else if (ti == 1) {
+                    gate.applySchoolTemplate();
+                } else {
+                    gate.applyAllAllowed();
+                }
+                gate.setScheduleOn(true);
+                Log.i("GateDiag", "SCHEDULE template applied idx=" + ti);
+                renderRules();
+            });
+            tplRow.addView(tb);
+        }
+        root.addView(tplRow);
+
+        final int[] wd = {gate.scheduleWdayStart(), gate.scheduleWdayEnd()};
+        final int[] we = {gate.scheduleWendStart(), gate.scheduleWendEnd()};
+        stepper("工作日允许（起，0–23 时）", wd[0], 0, 23, 1, v -> wd[0] = v);
+        stepper("工作日允许（止，0–23 时）", wd[1], 0, 23, 1, v -> wd[1] = v);
+        stepper("周末允许（起，0–23 时）", we[0], 0, 23, 1, v -> we[0] = v);
+        stepper("周末允许（止，0–23 时）", we[1], 0, 23, 1, v -> we[1] = v);
+        TextView winApply = btn("按上面的起止时间生效");
+        winApply.setId(View.generateViewId());
+        winApply.setTextSize(21);
+        LinearLayout.LayoutParams wa = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wa.topMargin = dp(10);
+        winApply.setLayoutParams(wa);
+        winApply.setOnClickListener(v -> {
+            gate.applyWindowTemplate(wd[0], wd[1], we[0], we[1]);
+            gate.setScheduleOn(true);
+            Log.i("GateDiag", "SCHEDULE window applied wd=" + wd[0] + "-" + wd[1]
+                    + " we=" + we[0] + "-" + we[1]);
+            renderRules();
+        });
+        root.addView(winApply);
+
+        LinearLayout holHead = row();
+        holHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView holLabel = new TextView(this);
+        holLabel.setText("节假日按周末规则");
+        holLabel.setTextColor(TEXT);
+        holLabel.setTextSize(21);
+        holLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        holHead.addView(holLabel);
+        TextView holSw = btn(gate.holidayAsWeekend() ? "已开启" : "已关闭");
+        holSw.setId(View.generateViewId());
+        holSw.setGravity(Gravity.CENTER);
+        holSw.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
+        holSw.setOnClickListener(v -> {
+            gate.setHolidayAsWeekend(!gate.holidayAsWeekend());
+            renderRules();
+        });
+        holHead.addView(holSw);
+        root.addView(holHead);
+
+        TextView holFill = btn("按 " + TrustedClock.yearHint() + " 年国务院安排填好");
+        holFill.setId(View.generateViewId());
+        holFill.setTextSize(20);
+        LinearLayout.LayoutParams hf = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hf.topMargin = dp(8);
+        holFill.setLayoutParams(hf);
+        holFill.setOnClickListener(v -> {
+            gate.fillHolidayTable(TrustedClock.yearHint());
+            Log.i("GateDiag", "SCHEDULE holiday table filled year=" + TrustedClock.yearHint());
+            renderRules();
+        });
+        root.addView(holFill);
+
+        note("时段：" + (gate.scheduleOn()
+                ? (gate.allowedNow() ? "现在是允许时段" : "现在不在允许时段（已锁）")
+                        + "　下一段 " + nextAllowedText(gate)
+                : "未开启")
+                + "　节假日 " + gate.holidayDayCount() + " 天 / 调休 " + gate.makeupWorkdayCount() + " 天");
+        // 3.9.19：学习记忆与加练欠账的诊断行——家长能一眼看出「为什么今天出的题和昨天不同」。
+        note("学习记忆：已记录 " + gate.questionMasteryCount() + " 道题　加练欠账 "
+                + gate.debtLeft() + " 道");
         // g32：下限 1。题库最小 order=1，设成 0 会把所有题过滤掉 → 答题页白屏死锁。
         // g42：学习进度改为按日期自动推算（用户要求不让家长选），这里只显示、不提供修改。
         note("学习进度：第 " + gate.learnedOrder() + " 单元（按日期自动，出题范围 "
@@ -2043,6 +2224,21 @@ public class ParentSettingsActivity extends Activity {
 
     private interface OnSet {
         void set(int v);
+    }
+
+    /** 3.9.18：把「下一个允许时段」格式化成 HH:mm 给状态行用。 */
+    private String nextAllowedText(GateState g) {
+        try {
+            long at = g.nextAllowedAt();
+            if (at <= 0L) {
+                return "—";
+            }
+            java.text.SimpleDateFormat f =
+                    new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA);
+            return f.format(new java.util.Date(at));
+        } catch (RuntimeException e) {
+            return "—";
+        }
     }
 
     private void stepper(String label, int value, int min, int max, int step, OnSet on) {

@@ -255,6 +255,18 @@ public final class Questions {
             if ("user".equals(src) && !q.user) continue;
             out.add(q);
         }
+        // 3.9.19：题目级记忆（与手机端 q_mastery 同语义）——已经答对过的题 10 天内
+        // 不再出，答错的 3 天后再练。过滤后如果一道不剩（题库小 / 记忆条目多），
+        // 立刻放开限制回落到全部候选：宁可重复一道，也不能让答题页空白死锁。
+        List<Q> due = new ArrayList<>();
+        for (Q q : out) {
+            if (gate.questionDue(q.id)) {
+                due.add(q);
+            }
+        }
+        if (!due.isEmpty()) {
+            return due;
+        }
         return out;
     }
 

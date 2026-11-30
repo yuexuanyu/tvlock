@@ -70,7 +70,13 @@ public class RestActivity extends Activity {
     private boolean restDone;
     /** 2.2.12：本页是「今天的时间用完了」而不是用眼休息（同一套布局与口令流程，两种语义）。 */
     public static final String EXTRA_DAYOVER = "dayover";
+    /** 3.9.16：本页是「滚动窗口看满了」——第三种语义，家长放行 = 临时放行 10 分钟。 */
+    public static final String EXTRA_WINDOW_LOCK = "window_lock";
+    /** 3.9.18：本页是「不在家长允许的时段里」——第四种语义，家长放行 = 临时放行 30 分钟。 */
+    public static final String EXTRA_SCHEDULE_LOCK = "schedule_lock";
     private boolean dayOver;
+    private boolean windowLock;
+    private boolean scheduleLock;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -82,7 +88,9 @@ public class RestActivity extends Activity {
         GateState gate = GateState.get(this);
         gate.refresh();
         dayOver = getIntent().getBooleanExtra(EXTRA_DAYOVER, false);
-        if (!dayOver && !gate.restDue()) {
+        windowLock = getIntent().getBooleanExtra(EXTRA_WINDOW_LOCK, false);
+        scheduleLock = getIntent().getBooleanExtra(EXTRA_SCHEDULE_LOCK, false);
+        if (!dayOver && !windowLock && !scheduleLock && !gate.restDue()) {
             // 休息时长设成 0 / 休息周期设成 0 都表示关掉：别弹一个做不完的休息页。
             gate.releaseRest();
             blocking = false;
@@ -90,7 +98,8 @@ public class RestActivity extends Activity {
             return;
         }
         // restMinutes 的单位是分钟；下限 1 分钟（③④ 段共 34 秒，不能出现负倒计时）。
-        totalMs = dayOver ? 0L : Math.max(60_000L, (long) gate.restMinutes() * 60_000L);
+        totalMs = (dayOver || windowLock || scheduleLock) ? 0L
+                : Math.max(60_000L, (long) gate.restMinutes() * 60_000L);
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -125,7 +134,7 @@ public class RestActivity extends Activity {
         sp.topMargin = dp(24);
         root.addView(small, sp);
 
-        if (!dayOver) {
+        if (!dayOver && !windowLock && !scheduleLock) {
             playGuide();
         }
         // g36：常驻底部的「家长放行（输入口令）」。
@@ -166,6 +175,30 @@ public class RestActivity extends Activity {
             parentBtn.setText("家长放行（再加 30 分钟）");
             Log.i("GateDiag", "DAYOVER page shown today=" + gate.todayWatchedMinutes()
                     + "min limit=" + gate.dailyLimitMinutes() + "min");
+        } else if (windowLock) {
+            // 3.9.16：滚动窗口页——说明「最近 N 小时看满 M 分钟」，家长放行 = 临时放行 10 分钟。
+            big.setText("看的时间到啦");
+            long recoverAt = gate.windowRecoverAt();
+            long waitMin = recoverAt > 0 ? Math.max(1L, (recoverAt - System.currentTimeMillis()) / 60_000L) : 0L;
+            small.setText(waitMin > 0
+                    ? "约 " + waitMin + " 分钟后能看　·　家长可以临时放行 10 分钟"
+                    : "家长可以临时放行 10 分钟");
+            parentBtn.setText("家长放行（临时 10 分钟）");
+            Log.i("GateDiag", "WINDOW page shown used=" + (gate.windowUsedMs() / 60_000L) + "min"
+                    + " limit=" + gate.windowMinutes() + "min window=" + gate.windowHours() + "h"
+                    + " recoverIn=" + waitMin + "min");
+        } else if (scheduleLock) {
+            // 3.9.18：时段锁页——说明「现在不是家长允许的时间」，家长放行 = 临时放行 30 分钟。
+            big.setText("现在是休息时间");
+            long nextAt = gate.nextAllowedAt();
+            long waitMin = nextAt > 0
+                    ? Math.max(1L, (nextAt - System.currentTimeMillis()) / 60_000L) : 0L;
+            small.setText(waitMin > 0
+                    ? "约 " + waitMin + " 分钟后能看　·　家长可以临时放行 30 分钟"
+                    : "家长可以临时放行 30 分钟");
+            parentBtn.setText("家长放行（临时 30 分钟）");
+            Log.i("GateDiag", "SCHEDULE page shown day=" + gate.scheduleDayIndex()
+                    + " nextIn=" + waitMin + "min");
         } else {
             startPhase1();
         }
@@ -187,6 +220,26 @@ public class RestActivity extends Activity {
     private void askParentPin() {
         try {
             final GateState gate = GateState.get(this);
+            // 3.9.17：免打扰统一放行（与手机端 4.1.7 同语义）——家长刚设了免打扰，
+            // 再让他输一遍口令才能关掉眼前这一页，等于把刚给的授权又收回一次。
+            if (gate.paused()) {
+                Log.i("GateDiag", "REST parent release auto (paused) dayOver=" + dayOver
+                        + " windowLock=" + windowLock);
+                if (dayOver) {
+                    gate.addDailyGrantMs(30L * 60_000L);
+                } else if (windowLock) {
+                    gate.tempReleaseWindow(10);
+                } else if (scheduleLock) {
+                    gate.tempReleaseWindow(30);
+                } else {
+                    gate.releaseRest();
+                }
+                restDone = true;
+                blocking = false;
+                cancelTimers();
+                finish();
+                return;
+            }
             if (gate.pinLocked()) {
                 hint("口令已锁定，请等 " + lockLeft(gate) + " 后再试");
                 return;
@@ -407,6 +460,29 @@ public class RestActivity extends Activity {
                 gate.addDailyGrantMs(30L * 60_000L);
                 Log.i("GateDiag", "DAYOVER grant +30min -> left="
                         + (gate.dailyLeftMs() / 60_000L) + "min");
+                restDone = true;
+                blocking = false;
+                cancelTimers();
+                finish();
+                return;
+            }
+            if (scheduleLock) {
+                // 3.9.18：时段锁页放行 = 临时放行 30 分钟（同样记在窗口的临时放行账上），
+                // 然后关页回原来那一片。30 分钟够家长看完手头这一集，又不至于把整晚放开。
+                gate.tempReleaseWindow(30);
+                Log.i("GateDiag", "SCHEDULE temp release +30min");
+                restDone = true;
+                blocking = false;
+                cancelTimers();
+                finish();
+                return;
+            }
+            if (windowLock) {
+                // 3.9.16：滚动窗口页放行 = 临时放行 10 分钟，然后关页回原来的片。
+                gate.tempReleaseWindow(10);
+                Log.i("GateDiag", "WINDOW temp release +10min until="
+                        + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                        .format(new java.util.Date(gate.windowReleaseUntil())));
                 restDone = true;
                 blocking = false;
                 cancelTimers();

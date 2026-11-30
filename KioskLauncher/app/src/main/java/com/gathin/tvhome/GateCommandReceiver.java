@@ -60,12 +60,26 @@ public class GateCommandReceiver extends BroadcastReceiver {
         putInt(e, intent, "rest_every_minutes", 0, 600);
         putInt(e, intent, "extra_cap", 0, 10);
         putInt(e, intent, "learned_order", GateState.MIN_LEARNED_ORDER, GateState.MAX_LEARNED_ORDER);
+        // 3.9.16：滚动窗口观看时长限制（最近 N 小时最多看 M 分钟）
+        putInt(e, intent, "window_hours", 1, 24);
+        putInt(e, intent, "window_minutes", 1, 1440);
         putString(e, intent, "grade");
         putString(e, intent, "term");
         putString(e, intent, "subjects");
         putString(e, intent, "pin");
         // g33：在线题库源地址（空 = 关闭联网，只用内置题库）
         putString(e, intent, "quiz_url");
+        // 3.9.16：滚动窗口开关（"true"/"false"，readBoolean 认字符串）
+        putString(e, intent, "window_limit_on");
+        // 3.9.18：时段控制 + 节假日（adb 下发便于真机验证；schedule_slots 是 336 格串）
+        putString(e, intent, "schedule_on");
+        putInt(e, intent, "schedule_mode", 0, 1);
+        putString(e, intent, "schedule_slots");
+        putInt(e, intent, "schedule_wday_start", 0, 23);
+        putInt(e, intent, "schedule_wday_end", 0, 23);
+        putInt(e, intent, "schedule_wend_start", 0, 23);
+        putInt(e, intent, "schedule_wend_end", 0, 23);
+        putString(e, intent, "schedule_holiday_on");
         e.commit();
         // g32：改完立刻重读，不用等服务下一次 5 秒心跳（也不会把新值写脏）。
         GateState.get(ctx).refresh();
@@ -83,6 +97,11 @@ public class GateCommandReceiver extends BroadcastReceiver {
         //   3. 只写一个 cmd 分支，不要拆成几处独立的 if：以后加命令只改这一处，
         //      不会出现「某条命令忘了鉴权」或「放错位置读不到最终值」。
         String cmd = readCmd(intent);
+        if ("clear_qmastery".equals(cmd)) {
+            // 3.9.19：清空题目级记忆与加练欠账（换年级/换学期时用，让题库重新全是新题）。
+            GateState.get(ctx).clearLearningMemory();
+            android.util.Log.i("GateDiag", "GATE_CONFIG clear_qmastery done");
+        }
         if ("clear_pin_lock".equals(cmd)) {
             // 2.1.2：PIN_FAIL_CAP=1，家长口令**只错 1 次**就写 pin_lock_until，
             // 锁定 = watchMinutes 分钟（默认 10 分钟，不是写死的）；锁定期间

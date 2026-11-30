@@ -119,6 +119,17 @@ public class QuizActivity extends Activity {
     private String lastSkipKind;
     /** 2.1.3：听觉反馈（TTS + 提示音）。onDestroy 里释放。 */
     private AnswerFeedback feedback;
+    /**
+     * 3.9.20：讲解分步（与手机端 3.9.32 的「分步讲解」同语义）。
+     *
+     * <p>低识字孩子面对一大段讲解会直接放弃；一次只显示一步、按确认键往下走，
+     * 同时把这一步念出来，理解成本就降下来了。数据来源不依赖题库重生成：
+     * 有换行就按换行拆，只有一段就按句号/问号/叹号/分号切（每 2 句一步）。
+     */
+    private String[] explainSteps = new String[0];
+    private int explainStep = 0;
+    /** 已经为哪道题拆过步骤（换题才重拆，重绘同一题不重置进度）。 */
+    private String explainForId = "";
     /** 2.1.3：反馈页的自动跳转 Runnable，换页时先摘掉，防止旧计时器把新题冲掉。 */
     private Runnable feedbackAdvance;
     /** 2.1.3：每页两个「逃生口」按钮的引用，供 dispatchKeyEvent 判断焦点。 */
@@ -245,7 +256,8 @@ public class QuizActivity extends Activity {
     private void nextQuestion() {
         mode = MODE_QUESTION;
         selected = -1;
-        target = Math.max(1, gate.questionsPerRound());
+        // 3.9.19：本轮题量 = 家长设的题数 + 欠着的加练题（最多 2 道，取时即扣）。
+        target = Math.max(1, gate.questionsPerRound()) + gate.takeRoundDebt();
         current = Questions.pick(this, gate, used, lastKnowledge);
         if (current == null) {
             // 题库真的空了：画明确的诊断页 + 家长放行入口，绝不 return 留空白帧死锁。
@@ -797,7 +809,97 @@ public class QuizActivity extends Activity {
         root.postDelayed(feedbackAdvance, FEEDBACK_MS);
     }
 
+    /**
+     * 3.9.20：把讲解拆成不多于 6 步。
+     *
+     * <p>优先按换行（题库里本来就有分步数据的直接用）；只有一段时按句末标点切，
+     * 每 2 句一步 —— 让「一大段」变成「两三行」，低识字孩子跟得上。
+     * 念出来和屏幕上是同一份文字，不做改写（讲解内容必须与题库一致）。
+     */
+    private String[] splitExplainSteps(String tip) {
+        if (tip == null) {
+            return new String[0];
+        }
+        String t = tip.replace("\r\n", "\n").replace("\\n", "\n").trim();
+        if (t.isEmpty()) {
+            return new String[0];
+        }
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (String part : t.split("\n")) {
+            String line = part.trim();
+            if (!line.isEmpty()) {
+                lines.add(line);
+            }
+        }
+        if (lines.size() >= 2) {
+            return lines.size() <= 6
+                    ? lines.toArray(new String[0])
+                    : new String[]{lines.get(0)};
+        }
+        // 单段：按句末标点切，每 2 句一步
+        java.util.List<String> sents = new java.util.ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            cur.append(c);
+            if (c == '。' || c == '！' || c == '？' || c == '；'
+                    || c == '.' || c == '!' || c == '?' || c == ';') {
+                String one = cur.toString().trim();
+                if (!one.isEmpty()) {
+                    sents.add(one);
+                }
+                cur.setLength(0);
+            }
+        }
+        String tail = cur.toString().trim();
+        if (!tail.isEmpty()) {
+            sents.add(tail);
+        }
+        if (sents.size() <= 1) {
+            return new String[]{t};
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (int i = 0; i < sents.size(); i += 2) {
+            String merged = sents.get(i) + (i + 1 < sents.size() ? sents.get(i + 1) : "");
+            out.add(merged);
+            if (out.size() >= 6) {
+                break;
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** 3.9.20：确认键在讲解页的动作——还有下一步就推进，最后一步才进下一题。 */
+    private void advanceExplainOrNext() {
+        if (explainStep + 1 < explainSteps.length) {
+            explainStep++;
+            android.util.Log.i("GateDiag", "EXPLAIN step " + explainStep + "/"
+                    + explainSteps.length);
+            if (feedback != null) {
+                feedback.say(explainSteps[explainStep]);
+            }
+            render();
+            return;
+        }
+        if (correct >= target) {
+            mode = MODE_RESULT;
+            render();
+        } else {
+            nextQuestion();
+        }
+    }
+
     private void renderExplain() {
+        // 3.9.20：进讲解页时按题拆步（同一题重绘不重置，换题才重拆），并朗读第一步。
+        if (current != null && !nvl(current.id).equals(explainForId)) {
+            explainForId = nvl(current.id);
+            explainSteps = splitExplainSteps(current.tip);
+            explainStep = 0;
+            if (explainSteps.length > 0 && feedback != null) {
+                feedback.say(explainSteps[0]);
+                android.util.Log.i("GateDiag", "EXPLAIN steps=" + explainSteps.length);
+            }
+        }
         boolean right = lastAnswerRight;
         // 2.1.3：走「我不会 / 没学过」进来的，不能说「答错了」——它不是错。
         String head;
@@ -832,30 +934,45 @@ public class QuizActivity extends Activity {
                 cheer.setLayoutParams(cp);
                 root.addView(cheer);
             }
-            if (!nvl(current.tip).isEmpty()) {
+            // 3.9.20：分步讲解——每次只显示一步，并把这一步念出来。
+            // explainSteps 在进讲解页时算好（nextQuestion/answer 里重置 explainStep）。
+            if (explainSteps.length > 0) {
+                int idx = Math.max(0, Math.min(explainStep, explainSteps.length - 1));
+                if (explainSteps.length > 1) {
+                    TextView stepLine = new TextView(this);
+                    stepLine.setText("讲解 " + (idx + 1) + "/" + explainSteps.length);
+                    stepLine.setTextColor(Design.SUCCESS);
+                    stepLine.setTextSize(24);
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    slp.topMargin = dp(20);
+                    stepLine.setLayoutParams(slp);
+                    root.addView(stepLine);
+                }
                 TextView tip = new TextView(this);
-                tip.setText("讲解：" + current.tip);
+                tip.setText(explainSteps[idx]);
                 tip.setTextColor(TEXT);
-                tip.setTextSize(28);
-                tip.setLineSpacing(dp(10), 1f);
+                tip.setTextSize(30);
+                tip.setLineSpacing(dp(12), 1f);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                tp.topMargin = dp(20);
+                tp.topMargin = dp(14);
                 tip.setLayoutParams(tp);
                 root.addView(tip);
             }
         }
-        String goText = right ? "确认键：下一题"
-                : (lastSkipKind != null ? "确认键：看完了，换一道" : "确认键：弄懂了，再做一道同类型的");
+        boolean moreSteps = explainStep + 1 < explainSteps.length;
+        String goText;
+        if (moreSteps) {
+            goText = "确认键：下一步（" + (explainStep + 2) + "/" + explainSteps.length + "）";
+        } else {
+            goText = right ? "确认键：下一题"
+                    : (lastSkipKind != null ? "确认键：看完了，换一道"
+                            : "确认键：弄懂了，再做一道同类型的");
+        }
         TextView go = option(goText);
-        go.setOnClickListener(v -> {
-            if (correct >= target) {
-                mode = MODE_RESULT;
-                render();
-            } else {
-                nextQuestion();
-            }
-        });
+        go.setOnClickListener(v -> advanceExplainOrNext());
         root.addView(go);
         root.post(go::requestFocus);
     }
@@ -1197,6 +1314,17 @@ public class QuizActivity extends Activity {
 
     /** 进「家长放行」口令页。菜单键与上键连按 5 次都走这里，保证两条入口口径一致。 */
     private void enterReleasePin() {
+        // 3.9.17：免打扰统一放行（与手机端 4.1.7 同语义）——免打扰期内家长放行不再要口令。
+        GateState g = GateState.get(this);
+        if (g.paused()) {
+            // 与口令校验成功后的分支完全同一套收尾：released 必须先于 finish()，
+            // 否则 onPause 会挂 quizScreenClosed 补弹标志，2 秒内又被心跳弹回来。
+            android.util.Log.i("GateDiag", "QUIZ parent release auto (paused)");
+            released = true;
+            g.release();
+            PauseChooser.show(this, root, g, this::finish);
+            return;
+        }
         modeBeforePin = mode;
         mode = MODE_PIN;
         pinPick = -1;
@@ -1232,6 +1360,8 @@ public class QuizActivity extends Activity {
         gate.noteAnswer(current.knowledge, current.subject, lastAnswerRight);
         // 2.2.12：错题本——答对出池、答错入池（借鉴 StudyOnTV 的错题加练）。
         // 走「我不会 / 没学过」的不进错题本：那是孩子诚实地求助，不是做错。
+        // 3.9.19：题目级记忆——答对 10 天内不再出这道，答错 3 天后再练。
+        gate.noteQuestionResult(current.id, lastAnswerRight);
         if (lastAnswerRight) {
             gate.clearWrong(current.id);
         } else {

@@ -47,6 +47,13 @@ public class LanServer {
             "watch_minutes", "questions_per_round", "pass_percent", "extra_cap",
             "rest_every_minutes", "rest_minutes", "learned_order",
             "grade", "term", "subjects", "pin", "pin_mode", "pin_with_hour", "wake_to_home",
+            // 3.9.16：滚动窗口观看时长限制（与手机端同语义，电视端按最近 X 小时滑动窗口硬锁）
+            "window_limit_on", "window_hours", "window_minutes",
+            // 3.9.18：时段控制 + 节假日识别（schedule_slots 是 336 格的 '0'/'1' 串）
+            "schedule_on", "schedule_mode", "schedule_slots",
+            "schedule_wday_start", "schedule_wday_end",
+            "schedule_wend_start", "schedule_wend_end",
+            "schedule_holiday_on", "schedule_holiday_days", "schedule_workdays",
             // g33：在线题库源地址。手机端填一次，电视自己定时出站拉取（不依赖公网 IP / ADB）。
             // 空字符串表示关闭联网，只用内置题库——交付默认就是关闭。
             "quiz_url"));
@@ -257,6 +264,13 @@ public class LanServer {
             case "rest_minutes": return new int[]{0, 240};
             case "learned_order": return new int[]{GateState.MIN_LEARNED_ORDER,
                     GateState.MAX_LEARNED_ORDER};
+            case "window_hours": return new int[]{1, 24};
+            case "window_minutes": return new int[]{1, 1440};
+            case "schedule_mode": return new int[]{0, 1};
+            case "schedule_wday_start":
+            case "schedule_wday_end":
+            case "schedule_wend_start":
+            case "schedule_wend_end": return new int[]{0, 23};
             default: return null;
         }
     }
@@ -287,6 +301,23 @@ public class LanServer {
         o.put("subjects", g.subjects());
         o.put("pin_mode", g.pinModeName());
         o.put("today_minutes", g.todayMinutes());
+        // 3.9.16：滚动窗口状态，手机管理页据此显示「最近 N 小时已看 M 分钟」与是否锁着。
+        o.put("window_limit_on", g.windowLimitOn());
+        o.put("window_hours", g.windowHours());
+        o.put("window_minutes", g.windowMinutes());
+        o.put("window_used_minutes", g.windowUsedMs() / 60_000L);
+        o.put("window_exceeded", g.windowExceeded());
+        o.put("window_release_until_ms", g.windowReleaseUntil());
+        // 3.9.18：时段控制状态，手机管理页据此显示「现在不在允许时段／下一段 HH:mm」。
+        o.put("schedule_on", g.scheduleOn());
+        o.put("schedule_mode", g.scheduleMode());
+        o.put("schedule_allowed_now", g.allowedNow());
+        o.put("schedule_locked_now", g.scheduleLockedNow());
+        o.put("schedule_next_allowed_ms", g.nextAllowedAt());
+        o.put("schedule_day_index", g.scheduleDayIndex());
+        o.put("schedule_holiday_on", g.holidayAsWeekend());
+        o.put("schedule_holiday_days", g.holidayDayCount());
+        o.put("schedule_makeup_days", g.makeupWorkdayCount());
         o.put("accumulated_ms", g.accumulatedMs());
         // 2.1.4：手机管理页要显示「电视当前时间（24 小时制）」但不能显示口令规则。
         // 直接给可信时间的 epoch 毫秒（与 GateState.datePinMatches 同源），

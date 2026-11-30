@@ -144,4 +144,11 @@ public final class TrustedClock {
     public static String day() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(now()));
     }
+
+    /** 3.9.18：可信时间的年份（节假日表按年填）。 */
+    public static int yearHint() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(now());
+        return c.get(java.util.Calendar.YEAR);
+    }
 }

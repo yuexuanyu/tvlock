@@ -137,7 +137,18 @@ public class GateService extends Service {
                             + " " + gate.describe());
                     lastRestDue = restDue;
                 }
-                if (gate.dailyLimitDue()) {
+                if (gate.scheduleLockedNow()) {
+                    // 3.9.18：时段锁是硬规则——优先于答题/休息/日限/窗口，答多少题都不解锁，
+                    // 要等家长允许的时段到来（与手机端 3.9.4 同语义）。
+                    if (away && !quizVisible && !restVisible) {
+                        openScheduleLock(gate, front);
+                    }
+                } else if (gate.windowExceeded()) {
+                    // 3.9.16：滚动窗口超限（优先级高于每日总量）。
+                    if (away && !quizVisible && !restVisible) {
+                        openWindowLock(gate, front);
+                    }
+                } else if (gate.dailyLimitDue()) {
                     // 2.2.12：每日总量用完就不再弹题（弹了也放行不了），直接进日限页。
                     // 只在离开桌面时拉，避免站在自家桌面上反复闪页。
                     if (away && !quizVisible && !restVisible) {
@@ -539,6 +550,30 @@ public class GateService extends Service {
                 .putExtra(RestActivity.EXTRA_DAYOVER, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         postFullScreen("今天看够啦", "每日时长已用完，明天再来", it, NOTI_DAYOVER);
+    }
+
+    /** 3.9.16：滚动窗口超时的拦截页（复用 RestActivity 的布局与口令流程）。 */
+    private void openWindowLock(GateState gate, String front) {
+        gate.setReturnPkg(front);
+        gate.setReturnTask(frontTaskId(front));
+        android.util.Log.i("GateDiag", "WINDOW exceeded -> 拉滚动窗口锁页 used="
+                + gate.windowUsedMs() + "ms limit=" + (gate.windowMinutes() * 60_000L) + "ms");
+        Intent it = new Intent(this, RestActivity.class)
+                .putExtra(RestActivity.EXTRA_WINDOW_LOCK, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        postFullScreen("看的时间到啦", "休息一下，稍后再看", it, NOTI_DAYOVER);
+    }
+
+    /** 3.9.18：时段锁（不在家长允许的时间段里）的拦截页，复用 RestActivity。 */
+    private void openScheduleLock(GateState gate, String front) {
+        gate.setReturnPkg(front);
+        gate.setReturnTask(frontTaskId(front));
+        android.util.Log.i("GateDiag", "SCHEDULE locked -> 拉时段锁页 day="
+                + gate.scheduleDayIndex() + " next=" + gate.nextAllowedAt());
+        Intent it = new Intent(this, RestActivity.class)
+                .putExtra(RestActivity.EXTRA_SCHEDULE_LOCK, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        postFullScreen("现在是休息时间", "等家长设的时间到了就能继续看", it, NOTI_DAYOVER);
     }
 
     private void openRest(GateState gate, String front) {

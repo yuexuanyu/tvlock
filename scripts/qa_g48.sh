@@ -655,5 +655,73 @@ sys.exit(0)
 PYEND
 
 echo
+echo "── 3.9.16~3.9.20 电视端对齐手机端通用能力 ──"
+python3 - "$(pwd)" <<'PY'
+import io, os, sys
+root = sys.argv[1]
+tv = os.path.join(root, "KioskLauncher/app/src/main/java/com/gathin/tvhome")
+def read(name):
+    p = os.path.join(tv, name)
+    return io.open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+gs = read("GateState.java")
+gv = read("GateService.java")
+ra = read("RestActivity.java")
+ps = read("ParentSettingsActivity.java")
+qa = read("QuizActivity.java")
+ln = read("LanServer.java")
+rc = read("GateCommandReceiver.java")
+qs = read("Questions.java")
+tr = read("TrustedClock.java")
+fb = read("AnswerFeedback.java")
+checks = [
+    ("TV 3.9.16 滚动窗口字段", "windowLimitOn" in gs and "windowBuckets" in gs),
+    ("TV 3.9.16 windowExceeded/RecoverAt", "windowExceeded()" in gs and "windowRecoverAt()" in gs),
+    ("TV 3.9.16 tempReleaseWindow", "tempReleaseWindow(" in gs),
+    ("TV 3.9.16 GateService 窗口锁优先于日限", "gate.windowExceeded()" in gv and "openWindowLock" in gv),
+    ("TV 3.9.16 RestActivity 窗口锁页", "EXTRA_WINDOW_LOCK" in ra and "windowLock" in ra),
+    ("TV 3.9.16 家长端窗口设置卡", "window_limit_on" in ps and "window_hours" in ps),
+    ("TV 3.9.16 LanServer 白名单", '"window_limit_on"' in ln and '"window_minutes"' in ln),
+    ("TV 3.9.17 RestActivity 免打扰统一放行", "gate.paused()" in ra and "parent release auto (paused)" in ra),
+    ("TV 3.9.17 QuizActivity 免打扰统一放行", "parent release auto (paused)" in qa),
+    ("TV 3.9.17 家长端免打扰免 PIN", "gate.paused()" in ps and "markEntered()" in ps),
+    ("TV 3.9.18 时段 336 格", "SLOT_COUNT = 7 * 48" in gs and "slotAllowed(" in gs),
+    ("TV 3.9.18 scheduleLockedNow/nextAllowedAt", "scheduleLockedNow()" in gs and "nextAllowedAt()" in gs),
+    ("TV 3.9.18 睡眠/上学/窗口模板", "applySleepTemplate()" in gs and "applySchoolTemplate()" in gs
+        and "applyWindowTemplate(" in gs),
+    ("TV 3.9.18 工作日=周一~周五(1..5)", "d >= 1 && d <= 5" in gs),
+    ("TV 3.9.18 节假日识别", "isHolidayToday()" in gs and "isMakeupWorkdayToday()" in gs
+        and "scheduleDayIndex()" in gs),
+    ("TV 3.9.18 国务院表 2025/2026", "2026-10-07" in gs and "2025-10-08" in gs),
+    ("TV 3.9.18 GateService 时段锁", "gate.scheduleLockedNow()" in gv and "openScheduleLock" in gv),
+    ("TV 3.9.18 RestActivity 时段锁页", "EXTRA_SCHEDULE_LOCK" in ra and "scheduleLock" in ra),
+    ("TV 3.9.18 家长端时段 UI", "applyWindowTemplate" in ps and "fillHolidayTable" in ps),
+    ("TV 3.9.18 TrustedClock.yearHint", "yearHint()" in tr),
+    ("TV 3.9.18 LanServer 时段字段", '"schedule_locked_now"' in ln and '"schedule_next_allowed_ms"' in ln),
+    ("TV 3.9.18 Receiver 时段下发", '"schedule_slots"' in rc and 'clear_qmastery' in rc),
+    ("TV 3.9.19 题目级记忆", "noteQuestionResult(" in gs and "questionDue(" in gs),
+    ("TV 3.9.19 记忆间隔 10天/3天", "Q_RIGHT_GAP_MS" in gs and "Q_WRONG_GAP_MS" in gs),
+    ("TV 3.9.19 加练债务", "practice_debt" in gs and "takeRoundDebt()" in gs and "debtLeft()" in gs),
+    ("TV 3.9.19 pool 到期过滤", "gate.questionDue(q.id)" in qs),
+    ("TV 3.9.19 题量含债务", "takeRoundDebt()" in qa),
+    ("TV 3.9.19 判分记记忆", "noteQuestionResult(current.id" in qa),
+    ("TV 3.9.20 分步讲解", "explainSteps" in qa and "splitExplainSteps(" in qa),
+    ("TV 3.9.20 讲解朗读", "feedback.say(" in qa and "public void say(" in fb),
+    ("TV 3.9.20 逐步推进", "advanceExplainOrNext()" in qa),
+]
+bad = 0
+for name, ok in checks:
+    if ok:
+        print("  ok   " + name)
+    else:
+        print("  FAIL " + name)
+        bad += 1
+if bad:
+    print("TV-ALIGN-FAIL %d" % bad)
+    sys.exit(1)
+print("TV-ALIGN-OK %d" % len(checks))
+PY
+if [ $? -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); fi
+
+echo
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

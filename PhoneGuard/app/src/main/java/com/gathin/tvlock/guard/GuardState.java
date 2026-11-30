@@ -2005,7 +2005,9 @@ public final class GuardState {
         char[] arr = slotsRaw(ctx).toCharArray();
         for (int d = 0; d < 7; d++) {
             for (int i = 0; i < 48; i++) {
-                boolean weekday = d <= 4;
+                // 0=周日：真正的「周一~周五」是 1~5。旧版写成 d <= 4（周日~周四），
+                // 与本方法注释「周一~周五」差一天，会把周日误锁、把周五误放开。
+                boolean weekday = d >= 1 && d <= 5;
                 // 07:00 = 第 14 格；21:30 = 第 43 格（含）
                 boolean win = i >= 14 && i <= 43;
                 arr[d * 48 + i] = (!weekday || win) ? '1' : '0';

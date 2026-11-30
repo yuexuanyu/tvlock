@@ -56,6 +56,12 @@ public final class GateState {
     private int watchMinutes = 45;
     /** 2.2.12：每天最多看多少分钟（0 = 不限）。与 watchMinutes 是两本账：一个管节奏，一个管总量。 */
     private int dailyLimitMinutes = 0;
+    // 3.9.16：滚动窗口观看时长限制（X 小时内最多看 M 分钟）。
+    private boolean windowLimitOn = false;
+    private int windowHours = 2;
+    private int windowMinutes = 30;
+    private String windowBuckets = ""; // "分钟序号:毫秒,..." 分钟序号 = trusted 分钟序号
+    private long windowReleaseUntil = 0L; // 家长临时放行截止时刻
     private int questionsPerRound = 5;
     /** 历史字段：只保留 getter/clamp 与管理端兼容，放行判定不用它。 */
     private int passPercent = 100;
@@ -149,6 +155,16 @@ public final class GateState {
         restClock.watching = prefs.getBoolean("rest_watching", false);
         // g43：免打扰截止时刻（家长看片时不想被弹题/休息打断）。
         pauseUntilMs = prefs.getLong("pause_until_ms", 0L);
+        // 3.9.16：滚动窗口状态恢复。
+        windowLimitOn = prefs.getBoolean("window_limit_on", false);
+        windowHours = clamp(prefs.getInt("window_hours", 2), 1, 24);
+        windowMinutes = clamp(prefs.getInt("window_minutes", 30), 1, 1440);
+        windowBuckets = prefs.getString("window_buckets", "");
+        windowReleaseUntil = prefs.getLong("window_release_until", 0L);
+        // 3.9.18：时段控制 + 节假日状态恢复。
+        scheduleHolidayOn = prefs.getBoolean("schedule_holiday_on", true);
+        scheduleHolidayDays = prefs.getString("schedule_holiday_days", "");
+        scheduleWorkdays = prefs.getString("schedule_workdays", "");
         bankSource = prefs.getString("bank_source", "all");
         // g32：quizing 绝不从 prefs 读回来。旧版读过且没有任何地方置 true/false，
         // 一旦历史值残留 true，onForeground 就永远不 startWatching，闸门等于自己解开。
@@ -320,6 +336,7 @@ public final class GateState {
         if (credited > 0L) {
             restClock.tick(elapsed, wall);
             rollDay(credited);
+            noteWindowWatch(credited); // 3.9.16：滚动窗口记账
             persist();
         }
         return clock.isDue(watchMinutes);
@@ -638,6 +655,19 @@ public final class GateState {
         }
         prefs.edit().putString("wrong_ids", android.text.TextUtils.join(",", ids)).commit();
         android.util.Log.i("GateDiag", "WRONGBOOK +1 -> " + ids.size() + " (" + id + ")");
+        // 3.9.19：加练债务——每累计错 5 题欠 2 道，封顶 20 道（别让欠账滚成一座山）。
+        try {
+            int wrongTotal = prefs.getInt("wrong_total", 0) + 1;
+            int debt = prefs.getInt("practice_debt", 0);
+            if (wrongTotal % 5 == 0) {
+                debt = Math.min(20, debt + 2);
+                android.util.Log.i("GateDiag", "DEBT +2 (wrongTotal=" + wrongTotal
+                        + ") -> " + debt);
+            }
+            prefs.edit().putInt("wrong_total", wrongTotal)
+                    .putInt("practice_debt", debt).commit();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     /** 答对：出池。返回是否真的移除了（给日志/统计用）。 */
@@ -696,6 +726,673 @@ public final class GateState {
     public boolean dailyLimitDue() {
         return dailyLeftMs() <= 0L;
     }
+
+    // ==================== 3.9.16 滚动窗口观看时长限制 ====================
+
+    /** 滚动窗口限制是否开启。 */
+    public boolean windowLimitOn() {
+        return windowLimitOn;
+    }
+
+    public void setWindowLimitOn(boolean on) {
+        windowLimitOn = on;
+        prefs.edit().putBoolean("window_limit_on", on).commit();
+    }
+
+    /** 窗口小时数（clamp 1~24）。 */
+    public int windowHours() {
+        return windowHours;
+    }
+
+    public void setWindowHours(int h) {
+        windowHours = clamp(h, 1, 24);
+        prefs.edit().putInt("window_hours", windowHours).commit();
+    }
+
+    /** 窗口内限额分钟数（clamp 1~1440）。 */
+    public int windowMinutes() {
+        return windowMinutes;
+    }
+
+    public void setWindowMinutes(int m) {
+        windowMinutes = clamp(m, 1, 1440);
+        prefs.edit().putInt("window_minutes", windowMinutes).commit();
+    }
+
+    /** 可信时钟的当前分钟序号（分钟级精度即可）。 */
+    private static long trustedMinuteKey() {
+        return TrustedClock.now() / 60_000L;
+    }
+
+    /** 记一笔观看时长到滚动窗口（delta 毫秒）。 */
+    public void noteWindowWatch(long delta) {
+        if (!windowLimitOn || delta <= 0L) {
+            return;
+        }
+        long key = trustedMinuteKey();
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets();
+        long before = buckets.getOrDefault(key, 0L);
+        long after = before + delta;
+        // 单分钟上限 = 窗口限额（避免单次 credit 极大把历史桶顶穿）
+        long cap = windowMinutes * 60_000L;
+        if (after > cap) {
+            after = cap;
+        }
+        buckets.put(key, after);
+        pruneWindowBuckets(buckets);
+        windowBuckets = serializeBuckets(buckets);
+        prefs.edit().putString("window_buckets", windowBuckets).commit();
+    }
+
+    /** 滚动窗口内已用毫秒。 */
+    public long windowUsedMs() {
+        if (!windowLimitOn) {
+            return 0L;
+        }
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets();
+        long sum = 0L;
+        for (long ms : buckets.values()) {
+            sum += ms;
+        }
+        return sum;
+    }
+
+    /** 滚动窗口是否已超限。 */
+    public boolean windowExceeded() {
+        if (!windowLimitOn || windowReleaseActive()) {
+            return false;
+        }
+        return windowUsedMs() >= windowMinutes * 60_000L;
+    }
+
+    /** 预计何时自动解锁（最早旧桶滑出窗口后的时刻）。 */
+    public long windowRecoverAt() {
+        if (!windowLimitOn) {
+            return 0L;
+        }
+        java.util.LinkedHashMap<Long, Long> buckets = readWindowBuckets();
+        if (buckets.isEmpty()) {
+            return 0L;
+        }
+        long oldestKey = buckets.keySet().iterator().next();
+        // 最早桶的过期时刻 = 该分钟序号 + 窗口小时数 * 60
+        return oldestKey * 60_000L + (windowHours * 60_000L);
+    }
+
+    /** 家长临时放行 N 分钟。 */
+    public void tempReleaseWindow(int minutes) {
+        windowReleaseUntil = System.currentTimeMillis() + minutes * 60_000L;
+        prefs.edit().putLong("window_release_until", windowReleaseUntil).commit();
+    }
+
+    public void endWindowRelease() {
+        windowReleaseUntil = 0L;
+        prefs.edit().remove("window_release_until").commit();
+    }
+
+    public boolean windowReleaseActive() {
+        return windowReleaseUntil > System.currentTimeMillis();
+    }
+
+    /** 临时放行截止时刻（毫秒时间戳，0 = 没放行）。 */
+    public long windowReleaseUntil() {
+        return windowReleaseUntil;
+    }
+
+    /** 反序列化分钟桶。 */
+    private java.util.LinkedHashMap<Long, Long> readWindowBuckets() {
+        java.util.LinkedHashMap<Long, Long> map = new java.util.LinkedHashMap<>();
+        if (windowBuckets == null || windowBuckets.isEmpty()) {
+            return map;
+        }
+        String[] parts = windowBuckets.split(",");
+        for (String p : parts) {
+            String[] kv = p.split(":");
+            if (kv.length != 2) {
+                continue;
+            }
+            try {
+                long k = Long.parseLong(kv[0]);
+                long v = Long.parseLong(kv[1]);
+                if (k > 0 && v >= 0) {
+                    map.put(k, v);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return map;
+    }
+
+    /** 序列化分钟桶（按 key 升序）。 */
+    private String serializeBuckets(java.util.LinkedHashMap<Long, Long> buckets) {
+        StringBuilder sb = new StringBuilder();
+        boolean first = true;
+        for (java.util.Map.Entry<Long, Long> e : buckets.entrySet()) {
+            if (!first) {
+                sb.append(',');
+            }
+            sb.append(e.getKey()).append(':').append(e.getValue());
+            first = false;
+        }
+        return sb.toString();
+    }
+
+    /** 丢弃窗口外的旧桶。 */
+    private void pruneWindowBuckets(java.util.LinkedHashMap<Long, Long> buckets) {
+        if (!windowLimitOn || windowHours <= 0) {
+            buckets.clear();
+            return;
+        }
+        long cutoff = trustedMinuteKey() - windowHours * 60L;
+        java.util.Iterator<java.util.Map.Entry<Long, Long>> it = buckets.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Long, Long> e = it.next();
+            if (e.getKey() < cutoff) {
+                it.remove();
+            }
+        }
+    }
+
+    // ==================== 结束 滚动窗口 ====================
+
+    // ==================== 3.9.18 时段控制 + 节假日识别 ====================
+    //
+    // 与手机端 3.9.4 / 3.9.5 同一套语义，只是电视上用遥控器操作，所以界面不能是
+    // 手机那种 7×48 的格子墙（遥控器点 336 个格子没人受得了），改成：
+    //   开关 + 「允许时段外锁定/自由」两档 + 三个模板按钮 + 工作日/周末起止小时旋钮。
+    // 数据仍然是 336 格（7 天 × 48 个半小时），因为它是语义最准的表达，
+    // 模板和旋钮都只是往这份表里写值。
+
+    /** 7 天 × 48 个半小时 = 336 格。'1' 允许、'0' 不允许。 */
+    private static final int SLOT_COUNT = 7 * 48;
+    /** 允许时段内可正常用；允许时段外锁定。 */
+    public static final int MODE_LOCK_OUT = 0;
+    /** 允许时段内答题解锁；允许时段外自由看（不锁）。 */
+    public static final int MODE_FREE_OUT = 1;
+
+    private boolean scheduleOn = false;
+    private int scheduleMode = MODE_LOCK_OUT;
+    private String scheduleSlots = "";
+    private int scheduleWdayStart = 7;
+    private int scheduleWdayEnd = 22;
+    private int scheduleWendStart = 7;
+    private int scheduleWendEnd = 22;
+    private boolean scheduleHolidayOn = true;
+    private String scheduleHolidayDays = "";
+    private String scheduleWorkdays = "";
+
+    public boolean scheduleOn() {
+        return scheduleOn;
+    }
+
+    public void setScheduleOn(boolean on) {
+        scheduleOn = on;
+        prefs.edit().putBoolean("schedule_on", on).commit();
+        try {
+            app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit().putBoolean("schedule_on", on).commit();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    public int scheduleMode() {
+        return scheduleMode;
+    }
+
+    public void setScheduleMode(int mode) {
+        scheduleMode = mode == MODE_FREE_OUT ? MODE_FREE_OUT : MODE_LOCK_OUT;
+        prefs.edit().putInt("schedule_mode", scheduleMode).commit();
+        try {
+            app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit().putInt("schedule_mode", scheduleMode).commit();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** 读格子表：长度不对就当作「全允许」——家长没动过就不该挡孩子。 */
+    private String slotsRaw() {
+        String raw = scheduleSlots;
+        if (raw == null || raw.length() != SLOT_COUNT) {
+            StringBuilder sb = new StringBuilder(SLOT_COUNT);
+            for (int i = 0; i < SLOT_COUNT; i++) {
+                sb.append('1');
+            }
+            return sb.toString();
+        }
+        return raw;
+    }
+
+    public boolean slotAllowed(int day, int slot) {
+        if (day < 0 || day > 6 || slot < 0 || slot > 47) {
+            return true;
+        }
+        return slotsRaw().charAt(day * 48 + slot) == '1';
+    }
+
+    public void setSlot(int day, int slot, boolean allowed) {
+        if (day < 0 || day > 6 || slot < 0 || slot > 47) {
+            return;
+        }
+        char[] arr = slotsRaw().toCharArray();
+        arr[day * 48 + slot] = allowed ? '1' : '0';
+        saveSlots(arr);
+    }
+
+    private void saveSlots(char[] arr) {
+        scheduleSlots = new String(arr);
+        prefs.edit().putString("schedule_slots", scheduleSlots).commit();
+    }
+
+    /** 全部允许——家长想临时解除限制时的最简操作。 */
+    public void applyAllAllowed() {
+        char[] arr = slotsRaw().toCharArray();
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            arr[i] = '1';
+        }
+        saveSlots(arr);
+    }
+
+    /** 睡觉模板：每天 22:00–06:30 全禁（家长最常用的一键）。 */
+    public void applySleepTemplate() {
+        char[] arr = slotsRaw().toCharArray();
+        for (int d = 0; d < 7; d++) {
+            for (int i = 0; i < 48; i++) {
+                boolean night = i >= 44 || i < 13;   // 22:00 起 / 06:30 前
+                arr[d * 48 + i] = night ? '0' : '1';
+            }
+        }
+        saveSlots(arr);
+    }
+
+    /**
+     * 上学模板：周一~周五 07:00–21:30 之外锁；周末放开。
+     *
+     * <p>注意 day 索引是 0=周日：真正的「周一~周五」是 d 在 1~5。
+     * 手机端 3.9.4 那版写成 d &lt;= 4（= 周日~周四），与它自己的注释差一天，
+     * 会把周日误锁、把周五误放开；这里连同手机端一起按注释语义修正。
+     */
+    public void applySchoolTemplate() {
+        char[] arr = slotsRaw().toCharArray();
+        for (int d = 0; d < 7; d++) {
+            for (int i = 0; i < 48; i++) {
+                boolean weekday = d >= 1 && d <= 5;
+                boolean win = i >= 14 && i <= 43;    // 07:00 – 21:30
+                arr[d * 48 + i] = (!weekday || win) ? '1' : '0';
+            }
+        }
+        saveSlots(arr);
+    }
+
+    /**
+     * 按「工作日/周末允许起止小时」重写整张表。
+     *
+     * <p>起止相同 = 那天不限（0 点到 24 点都允许）；start &gt; end 视为跨夜窗口
+     * （比如 18 点到次日 2 点），与家长直觉一致。
+     */
+    public void applyWindowTemplate(int wdStart, int wdEnd, int weStart, int weEnd) {
+        scheduleWdayStart = clamp(wdStart, 0, 23);
+        scheduleWdayEnd = clamp(wdEnd, 0, 23);
+        scheduleWendStart = clamp(weStart, 0, 23);
+        scheduleWendEnd = clamp(weEnd, 0, 23);
+        char[] arr = new char[SLOT_COUNT];
+        for (int d = 0; d < 7; d++) {
+            // 0=周日，所以工作日是 1~5（周一~周五）
+            boolean weekday = d >= 1 && d <= 5;
+            int st = weekday ? scheduleWdayStart : scheduleWendStart;
+            int en = weekday ? scheduleWdayEnd : scheduleWendEnd;
+            for (int i = 0; i < 48; i++) {
+                int hour = i / 2;
+                boolean in;
+                if (st == en) {
+                    in = true;                                    // 不限
+                } else if (st < en) {
+                    in = hour >= st && hour < en;
+                } else {
+                    in = hour >= st || hour < en;                 // 跨夜
+                }
+                arr[d * 48 + i] = in ? '1' : '0';
+            }
+        }
+        saveSlots(arr);
+        try {
+            app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit()
+                    .putInt("schedule_wday_start", scheduleWdayStart)
+                    .putInt("schedule_wday_end", scheduleWdayEnd)
+                    .putInt("schedule_wend_start", scheduleWendStart)
+                    .putInt("schedule_wend_end", scheduleWendEnd)
+                    .commit();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    public int scheduleWdayStart() { return scheduleWdayStart; }
+    public int scheduleWdayEnd() { return scheduleWdayEnd; }
+    public int scheduleWendStart() { return scheduleWendStart; }
+    public int scheduleWendEnd() { return scheduleWendEnd; }
+
+    // ---------- 节假日识别 ----------
+    //
+    // 只按星期几分工作日/周末，一到寒假、国庆就全错：放假第一天孩子还在按上学日
+    // 07:00–21:30 被限制，调休的周六（要上学）又被当成周末放开。
+    // 所以额外记两张表：节假日表（按周末规则）、调休日表（按工作日规则，优先于节假日）。
+
+    public boolean holidayAsWeekend() {
+        return scheduleHolidayOn;
+    }
+
+    public void setHolidayAsWeekend(boolean on) {
+        scheduleHolidayOn = on;
+        try {
+            app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit().putBoolean("schedule_holiday_on", on).commit();
+        } catch (RuntimeException ignored) {
+        }
+        prefs.edit().putBoolean("schedule_holiday_on", on).commit();
+    }
+
+    public int holidayDayCount() {
+        return splitDays(scheduleHolidayDays).size();
+    }
+
+    public int makeupWorkdayCount() {
+        return splitDays(scheduleWorkdays).size();
+    }
+
+    private static java.util.Set<String> splitDays(String csv) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (csv == null || csv.isEmpty()) {
+            return out;
+        }
+        for (String part : csv.split(",")) {
+            String d = normalizeDay(part);
+            if (d != null) {
+                out.add(d);
+            }
+        }
+        return out;
+    }
+
+    /** 把 "2026-1-5" / "2026/01/05" / "20260105" 统一成 yyyy-MM-dd；认不出返回 null。 */
+    private static String normalizeDay(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim().replace('/', '-').replace('.', '-');
+        if (t.isEmpty()) {
+            return null;
+        }
+        String[] parts;
+        if (t.indexOf('-') >= 0) {
+            parts = t.split("-");
+        } else if (t.length() == 8) {
+            parts = new String[]{t.substring(0, 4), t.substring(4, 6), t.substring(6, 8)};
+        } else {
+            return null;
+        }
+        if (parts.length != 3) {
+            return null;
+        }
+        try {
+            int y = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            int d = Integer.parseInt(parts[2].trim());
+            if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) {
+                return null;
+            }
+            return String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d);
+        } catch (NumberFormatException bad) {
+            return null;
+        }
+    }
+
+    /** 今天是调休上班日（周末要上学）。 */
+    public boolean isMakeupWorkdayToday() {
+        return splitDays(scheduleWorkdays).contains(LanServer.today());
+    }
+
+    /** 今天是节假日（放假）。调休日优先，两者冲突时按调休算。 */
+    public boolean isHolidayToday() {
+        if (isMakeupWorkdayToday()) {
+            return false;
+        }
+        return splitDays(scheduleHolidayDays).contains(LanServer.today());
+    }
+
+    /**
+     * 今天该按哪个「星期」的时段规则走（0=周日 … 6=周六）。
+     *
+     * <p>调休的周末当周一用（要上学的作息），放假的工作日当周六用（周末作息）。
+     */
+    public int scheduleDayIndex() {
+        int raw = dayOfWeekNow();
+        if (!scheduleHolidayOn) {
+            return raw;
+        }
+        if (isMakeupWorkdayToday() && (raw == 0 || raw == 6)) {
+            return 1;
+        }
+        if (isHolidayToday() && raw != 0 && raw != 6) {
+            return 6;
+        }
+        return raw;
+    }
+
+    /** 按国务院安排一键填表（电视端不提供手工输入日期，遥控器打字太痛苦）。 */
+    public void fillHolidayTable(int year) {
+        String holidays;
+        String workdays;
+        if (year == 2025) {
+            holidays = "2025-01-01,2025-01-28,2025-01-29,2025-01-30,2025-01-31,"
+                    + "2025-02-01,2025-02-02,2025-02-03,2025-02-04,"
+                    + "2025-04-04,2025-04-05,2025-04-06,"
+                    + "2025-05-01,2025-05-02,2025-05-03,2025-05-04,2025-05-05,"
+                    + "2025-05-31,2025-06-01,2025-06-02,"
+                    + "2025-10-01,2025-10-02,2025-10-03,2025-10-04,"
+                    + "2025-10-05,2025-10-06,2025-10-07,2025-10-08";
+            workdays = "2025-01-26,2025-02-08,2025-04-27,2025-09-28,2025-10-11";
+        } else if (year == 2026) {
+            holidays = "2026-01-01,2026-01-02,2026-01-03,"
+                    + "2026-02-16,2026-02-17,2026-02-18,2026-02-19,2026-02-20,"
+                    + "2026-02-21,2026-02-22,"
+                    + "2026-04-04,2026-04-05,2026-04-06,"
+                    + "2026-05-01,2026-05-02,2026-05-03,2026-05-04,2026-05-05,"
+                    + "2026-06-19,2026-06-20,2026-06-21,"
+                    + "2026-09-25,2026-09-26,2026-09-27,"
+                    + "2026-10-01,2026-10-02,2026-10-03,2026-10-04,"
+                    + "2026-10-05,2026-10-06,2026-10-07";
+            workdays = "2026-02-14,2026-02-28,2026-04-26,2026-10-10";
+        } else {
+            holidays = "";
+            workdays = "";
+        }
+        scheduleHolidayDays = holidays;
+        scheduleWorkdays = workdays;
+        try {
+            app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit()
+                    .putString("schedule_holiday_days", holidays)
+                    .putString("schedule_workdays", workdays)
+                    .commit();
+        } catch (RuntimeException ignored) {
+        }
+        prefs.edit()
+                .putString("schedule_holiday_days", holidays)
+                .putString("schedule_workdays", workdays).commit();
+    }
+
+    /** 现在是星期几（0=周日，与 java Calendar 一致），走可信时钟。 */
+    private static int dayOfWeekNow() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(TrustedClock.now());
+        return cal.get(java.util.Calendar.DAY_OF_WEEK) - 1;
+    }
+
+    /** 现在是第几格（0–47，半点一格）。 */
+    private static int slotOfNow() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(TrustedClock.now());
+        return cal.get(java.util.Calendar.HOUR_OF_DAY) * 2
+                + (cal.get(java.util.Calendar.MINUTE) >= 30 ? 1 : 0);
+    }
+
+    /** 当前这一刻是否落在家长允许的时段里。 */
+    public boolean allowedNow() {
+        if (!scheduleOn) {
+            return true;
+        }
+        return slotAllowed(scheduleDayIndex(), slotOfNow());
+    }
+
+    /**
+     * 现在是不是被时段锁住了（硬锁，答多少题都不解锁——要等允许时段到来）。
+     *
+     * <p>只有「允许时段外锁定」模式才硬锁；「允许时段外自由」模式时段外是自由的。
+     */
+    public boolean scheduleLockedNow() {
+        if (!scheduleOn) {
+            return false;
+        }
+        if (scheduleMode == MODE_FREE_OUT) {
+            return false;
+        }
+        return !allowedNow();
+    }
+
+    /** 下一个允许时段开始的可信时刻（毫秒）；当前已允许则返回 0。 */
+    public long nextAllowedAt() {
+        if (!scheduleLockedNow()) {
+            return 0L;
+        }
+        long nowMs = TrustedClock.now();
+        int s0 = slotOfNow();
+        for (int step = 1; step <= 7 * 48; step++) {
+            int idx = s0 + step;
+            int day = (scheduleDayIndex() + idx / 48) % 7;
+            int slot = idx % 48;
+            if (slotAllowed(day, slot)) {
+                return nowMs + step * 30L * 60_000L;
+            }
+        }
+        return 0L;
+    }
+
+    // ==================== 结束 时段控制 ====================
+
+    // ==================== 3.9.19 题目级记忆 + 错题加练债务 ====================
+    //
+    // 与手机端 3.9.1（q_mastery）/ 服务端 practice_debt 同一套语义，改成纯本地：
+    // 电视没有账号主体、判分也在本地，所以记忆状态就存在自己的 gate prefs 里。
+    //   题目级记忆：答对 → 10 天内不再出这道（已经会了，别浪费孩子时间）；
+    //               答错 → 3 天后再练（当天连着出同一题只会背答案）。
+    //   加练债务：每累计错 5 题欠 2 道，跨天保留 —— 错题不能靠「跨过零点」赖掉。
+
+    private static final long Q_RIGHT_GAP_MS = 10L * 24 * 3600 * 1000;
+    private static final long Q_WRONG_GAP_MS = 3L * 24 * 3600 * 1000;
+    /** 题目记忆条目的自愈上限：超过就整批清掉重来（防止 prefs 无限长大）。 */
+    private static final int Q_MASTERY_CAP = 3000;
+
+    /** 记一条作答结果（题目级记忆的写入口）。 */
+    public void noteQuestionResult(String qid, boolean correct) {
+        if (qid == null || qid.isEmpty()) {
+            return;
+        }
+        try {
+            long now = TrustedClock.now();
+            long gap = correct ? Q_RIGHT_GAP_MS : Q_WRONG_GAP_MS;
+            int r = 0;
+            int w = 0;
+            String prev = prefs.getString("qm_" + qid, "");
+            if (!prev.isEmpty()) {
+                String[] p = prev.split(",");
+                if (p.length >= 3) {
+                    r = Integer.parseInt(p[1]);
+                    w = Integer.parseInt(p[2]);
+                }
+            }
+            if (correct) {
+                r++;
+            } else {
+                w++;
+            }
+            int total = prefs.getInt("qm_total", 0);
+            if (total >= Q_MASTERY_CAP) {
+                wipeQuestionMastery();
+                total = 0;
+            }
+            prefs.edit()
+                    .putString("qm_" + qid, (now + gap) + "," + r + "," + w)
+                    .putInt("qm_total", total + 1)
+                    .commit();
+        } catch (RuntimeException ignored) {
+            // 记忆写失败只是复习节奏不准，绝不允许影响判分/放行
+        }
+    }
+
+    /** 这道题现在是不是「该复习了」（没记录过 = 该出）。 */
+    public boolean questionDue(String qid) {
+        if (qid == null || qid.isEmpty()) {
+            return true;
+        }
+        String v = prefs.getString("qm_" + qid, "");
+        if (v.isEmpty()) {
+            return true;
+        }
+        try {
+            String[] p = v.split(",");
+            return Long.parseLong(p[0]) <= TrustedClock.now();
+        } catch (RuntimeException bad) {
+            return true;
+        }
+    }
+
+    /** 已经有记忆记录的题数（家长端诊断用）。 */
+    public int questionMasteryCount() {
+        return prefs.getInt("qm_total", 0);
+    }
+
+    /** 3.9.19：清空全部题目级记忆与加练欠账（家长端/售后命令用）。 */
+    public void clearLearningMemory() {
+        wipeQuestionMastery();
+        try {
+            prefs.edit().putInt("practice_debt", 0).putInt("wrong_total", 0).commit();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void wipeQuestionMastery() {
+        try {
+            java.util.Map<String, ?> all = prefs.getAll();
+            SharedPreferences.Editor e = prefs.edit();
+            for (String k : all.keySet()) {
+                if (k.startsWith("qm_")) {
+                    e.remove(k);
+                }
+            }
+            e.putInt("qm_total", 0).commit();
+            android.util.Log.i("GateDiag", "QMASTERY wiped (cap reached)");
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** 当前欠着几道加练题。 */
+    public int debtLeft() {
+        return prefs.getInt("practice_debt", 0);
+    }
+
+    /**
+     * 取本轮要加的加练题数（最多 2 道），并立即从债务里扣掉。
+     *
+     * <p>在答题页 onCreate 里取一次：这样「欠 2 道」就体现为「这一轮答 7 道」，
+     * 而不是悄悄把放行门槛抬高。
+     */
+    public int takeRoundDebt() {
+        int d = debtLeft();
+        if (d <= 0) {
+            return 0;
+        }
+        int take = Math.min(2, d);
+        prefs.edit().putInt("practice_debt", d - take).commit();
+        android.util.Log.i("GateDiag", "DEBT take=" + take + " left=" + (d - take));
+        return take;
+    }
+
+    // ==================== 结束 题目级记忆 + 加练债务 ====================
 
     /** g46：题库来源。all = 系统 + 我导入；system = 只用系统；user = 只练我导入的。 */
     private String bankSource = "all";
@@ -1000,6 +1697,21 @@ public final class GateState {
         SharedPreferences cfg = app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE);
         watchMinutes = readInt(cfg, "watch_minutes", watchMinutes, 1, 600);
         dailyLimitMinutes = readInt(cfg, "daily_limit_minutes", dailyLimitMinutes, 0, 720);
+        // 3.9.16：滚动窗口限制配置。
+        windowLimitOn = readBoolean(cfg, "window_limit_on", windowLimitOn);
+        windowHours = readInt(cfg, "window_hours", windowHours, 1, 24);
+        windowMinutes = readInt(cfg, "window_minutes", windowMinutes, 1, 1440);
+        // 3.9.18：时段控制 + 节假日识别。
+        scheduleOn = readBoolean(cfg, "schedule_on", scheduleOn);
+        scheduleMode = readInt(cfg, "schedule_mode", scheduleMode, 0, 1);
+        scheduleSlots = readString(cfg, "schedule_slots", scheduleSlots);
+        scheduleWdayStart = readInt(cfg, "schedule_wday_start", scheduleWdayStart, 0, 23);
+        scheduleWdayEnd = readInt(cfg, "schedule_wday_end", scheduleWdayEnd, 0, 23);
+        scheduleWendStart = readInt(cfg, "schedule_wend_start", scheduleWendStart, 0, 23);
+        scheduleWendEnd = readInt(cfg, "schedule_wend_end", scheduleWendEnd, 0, 23);
+        scheduleHolidayOn = readBoolean(cfg, "schedule_holiday_on", scheduleHolidayOn);
+        scheduleHolidayDays = readString(cfg, "schedule_holiday_days", scheduleHolidayDays);
+        scheduleWorkdays = readString(cfg, "schedule_workdays", scheduleWorkdays);
         questionsPerRound = readInt(cfg, "questions_per_round", questionsPerRound,
                 MIN_QUESTIONS_PER_ROUND, MAX_QUESTIONS_PER_ROUND);
         passPercent = readInt(cfg, "pass_percent", passPercent, 1, 100);
@@ -1317,6 +2029,9 @@ public final class GateState {
                 .putString("today_day", today).putLong("today_ms", base + credited);
         if (newDay) {
             e.putLong("daily_grant_ms", 0L);   // 2.2.12：跨天额度清零
+            // 3.9.16：跨天清掉滚动窗口的分钟桶，旧桶不可跨天继承。
+            e.putString("window_buckets", "");
+            windowBuckets = "";
         }
         e.commit();
     }
