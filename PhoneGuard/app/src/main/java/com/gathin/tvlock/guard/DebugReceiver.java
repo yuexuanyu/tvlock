@@ -34,11 +34,7 @@ public class DebugReceiver extends BroadcastReceiver {
         if (action == null || action.isEmpty()) {
             return;
         }
-        if (!GuardState.enabled(ctx)) {
-            android.util.Log.w("Guard", "DebugReceiver: 开关未开，忽略");
-            return;
-        }
-        // enable_on / enable_off 必须在 L36 enabled 检查之前执行
+        // enable_on / enable_off 必须在 L37 enabled 检查之前执行（否则会被同一条检查拦截）
         if ("enable_on".equals(action)) {
             GuardState.setEnabled(ctx, true);
             android.util.Log.i("Guard", "DEBUG: GuardState.enabled set true");
@@ -47,6 +43,10 @@ public class DebugReceiver extends BroadcastReceiver {
         if ("enable_off".equals(action)) {
             GuardState.setEnabled(ctx, false);
             android.util.Log.i("Guard", "DEBUG: GuardState.enabled set false");
+            return;
+        }
+        if (!GuardState.enabled(ctx)) {
+            android.util.Log.w("Guard", "DebugReceiver: 开关未开，忽略");
             return;
         }
 
