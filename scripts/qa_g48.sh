@@ -1099,5 +1099,29 @@ else
   fail=$((fail+1))
 fi
 
+# ── 4.4.2 电视端 genAny 科目轮换修复（数学不再永远抢头名）──
+if python3 - "$(pwd)" <<'PYEOF'
+import io, os, sys
+root = sys.argv[1]
+q = io.open(os.path.join(root, 'KioskLauncher/app/src/main/java/com/gathin/tvhome/Questions.java'), encoding='utf-8').read()
+checks = [
+    ('科目轮换游标字段', 'GEN_SUBJECT_CURSOR' in q),
+    ('游标自增 getAndIncrement', 'getAndIncrement()' in q),
+    ('起始科目用游标 start', 'subs.get((start + attempt)' in q),
+    ('不再写死 subs.get(0)/attempt%size', 'subs.get(attempt % subs.size())' not in q),
+    ('手机端逐科额度仍在', 'quota = remaining / (want.size() - i)' in io.open(
+        os.path.join(root, 'PhoneGuard/app/src/main/java/com/gathin/tvlock/guard/QuestionBank.java'), encoding='utf-8').read()),
+]
+for name, ok in checks:
+    print(('  ok   ' if ok else '  FAIL ') + name)
+print('GENSUBJ-OK %d' % sum(1 for _, c in checks if c))
+sys.exit(0 if all(c for _, c in checks) else 3)
+PYEOF
+then
+  pass=$((pass+1))
+else
+  fail=$((fail+1))
+fi
+
 echo "通过 $pass / 失败 $fail"
 [ "$fail" -eq 0 ]

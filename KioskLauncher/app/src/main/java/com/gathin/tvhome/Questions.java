@@ -381,6 +381,9 @@ public final class Questions {
 
     /** 生成题的 id 前缀：q_mastery 靠这个 id 记住「10 天内别再出」。 */
     private static final String GEN_ID_PREFIX = "gen-";
+    // 科目轮换游标：每次 genAny 从不同科目起试，避免数学模板空间大导致语文/英语永远轮不到。
+    private static final java.util.concurrent.atomic.AtomicInteger GEN_SUBJECT_CURSOR =
+            new java.util.concurrent.atomic.AtomicInteger(0);
 
     /**
      * 参数化生成一道数学题。题目 id 由模板签名派生，所以：
@@ -406,8 +409,11 @@ public final class Questions {
         }
         String grade = gate.grade();
         java.util.Set<String> ban = new java.util.HashSet<>();
+        // 每次调用从游标指定的科目起试并递增，让三科轮流坐头把交椅；
+        // 之前写死 subs.get(0)=数学，数学首个即生成成功，语文/英语永远出不来。
+        int start = Math.abs(GEN_SUBJECT_CURSOR.getAndIncrement()) % subs.size();
         for (int attempt = 0; attempt < 24; attempt++) {
-            String subject = subs.get(attempt % subs.size());
+            String subject = subs.get((start + attempt) % subs.size());
             List<QuestionGen.GQ> one = QuestionGen.generate(ctx, subject, grade, 1, ban);
             if (one.isEmpty()) {
                 return null;
