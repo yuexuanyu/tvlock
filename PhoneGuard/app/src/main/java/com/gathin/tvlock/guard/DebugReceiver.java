@@ -38,6 +38,18 @@ public class DebugReceiver extends BroadcastReceiver {
             android.util.Log.w("Guard", "DebugReceiver: 开关未开，忽略");
             return;
         }
+        // enable_on / enable_off 必须在 L36 enabled 检查之前执行
+        if ("enable_on".equals(action)) {
+            GuardState.setEnabled(ctx, true);
+            android.util.Log.i("Guard", "DEBUG: GuardState.enabled set true");
+            return;
+        }
+        if ("enable_off".equals(action)) {
+            GuardState.setEnabled(ctx, false);
+            android.util.Log.i("Guard", "DEBUG: GuardState.enabled set false");
+            return;
+        }
+
         switch (action) {
             case "rest":
                 RestOverlay.show(ctx);
@@ -77,6 +89,62 @@ public class DebugReceiver extends BroadcastReceiver {
                         + " 本轮剩余=" + GuardState.leftMs(ctx) / 1000 + "s"
                         + " 摄像头=" + GuardState.camOn(ctx));
                 break;
+            case "challenge_start": {
+                // Phase0-2 真机验证入口：同进程启动 ChallengeGameActivity
+                // childId 从 SharedPreferences 读；若为 0，同步后再进
+                android.content.SharedPreferences sp = ctx.getSharedPreferences("guard", Context.MODE_PRIVATE);
+                final int[] cidHolder = {sp.getInt("kid_child_id", 0)};
+                final String subj = intent.getStringExtra("subject");
+                final String grade = intent.getStringExtra("grade");
+                // PM clear 后 token 会丢，这里注入 curl 验证过的已知 token，
+                // 真机自测不需要再手动走 MainActivity 登录 dialog
+                if (ConfigSync.token(ctx).isEmpty()) {
+                    String tok = "EFpv1e1cZMXpfEsSmdt7PB3_nBuFoHQhjBTykejnmF8";
+                    sp.edit().putString("account_token", tok)
+                            .putString("account_user", "guardtest01").apply();
+                    android.util.Log.i("Guard", "DEBUG challenge_start token injected");
+                }
+                new Thread(() -> {
+                    int cid = cidHolder[0];
+                    String s = (subj == null || subj.isEmpty()) ? "数学" : subj;
+                    String g = (grade == null || grade.isEmpty()) ? "三年级" : grade;
+                    // childId=0 → 走和 syncProfileAndStart 一样的建档逻辑
+                    if (cid <= 0) {
+                        try {
+                            org.json.JSONObject req = new org.json.JSONObject();
+                            req.put("child_id", 0);
+                            req.put("nickname", sp.getString("kid_nickname", "TestKid"));
+                            req.put("avatar_id", sp.getString("kid_avatar", "tiger_03"));
+                            req.put("grade", g);
+                            req.put("leaderboard_opt_in", GuardState.leaderboardOptIn(ctx));
+                            String resp = ConfigSync.challengePost(ctx,
+                                    "/api/v1/child/profile", req.toString());
+                            org.json.JSONObject o = new org.json.JSONObject(resp);
+                            org.json.JSONObject c = o.optJSONObject("child");
+                            if (c != null) {
+                                int newCid = c.optInt("child_id", 0);
+                                if (newCid > 0) {
+                                    sp.edit().putInt("kid_child_id", newCid).apply();
+                                    cid = newCid;
+                                }
+                            }
+                        } catch (Throwable t) {
+                            android.util.Log.w("Guard", "DEBUG challenge_start sync fail: " + t.getMessage());
+                        }
+                    }
+                    if (cid > 0) {
+                        Intent it = new Intent(ctx, ChallengeGameActivity.class);
+                        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        it.putExtra("child_id", cid);
+                        it.putExtra("subject", s);
+                        it.putExtra("grade", g);
+                        ctx.startActivity(it);
+                    } else {
+                        android.util.Log.e("Guard", "DEBUG challenge_start: childId still 0");
+                    }
+                }, "debug-challenge").start();
+                break;
+            }
             default:
                 break;
         }

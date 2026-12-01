@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -3223,11 +3226,62 @@ public class MainActivity extends Activity {
                 TextView sub = new TextView(this);
                 sub.setText("闯关+每日练习(云端) 与 答题锁(本机) 合并的全量作答\n"
                         + (cloudOk ? "☁ 云端已同步" : "☁ 云端暂不可用，仅显示本机记录")
-                        + "　▉ 每格约 4 道题");
+                        + "　下方柱图 每格≈4道题");
                 sub.setTextSize(12);
                 sub.setTextColor(P_SUB);
                 sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
                 box.addView(sub);
+
+                // Canvas 柱图（学习趋势）
+                TrendChartView chart = new TrendChartView(this, merged);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this, TrendChartView.heightDp()));
+                clp.topMargin = Ui.dp(this, 4);
+                clp.bottomMargin = Ui.dp(this, 4);
+                chart.setLayoutParams(clp);
+                box.addView(chart);
+
+                // 分科目进度条（如果 merged 里带 subject 字段才显示）
+                JSONArray subjectStats = null;
+                try {
+                    for (int i = 0; i < merged.length(); i++) {
+                        if (merged.optJSONObject(i) != null
+                                && merged.optJSONObject(i).has("subject")) {
+                            subjectStats = new JSONArray();
+                            break;
+                        }
+                    }
+                    if (subjectStats != null) {
+                        java.util.HashMap<String, int[]> agg = new java.util.HashMap<>();
+                        for (int i = 0; i < merged.length(); i++) {
+                            JSONObject o = merged.optJSONObject(i);
+                            if (o == null) continue;
+                            String s = o.optString("subject", "");
+                            if (s.isEmpty()) continue;
+                            int[] v = agg.get(s);
+                            if (v == null) { v = new int[2]; agg.put(s, v); }
+                            v[0] += o.optInt("answered");
+                            v[1] += o.optInt("wrong");
+                        }
+                        for (java.util.Map.Entry<String, int[]> e : agg.entrySet()) {
+                            JSONObject o = new JSONObject();
+                            o.put("subject", e.getKey());
+                            o.put("answered", e.getValue()[0]);
+                            o.put("wrong", e.getValue()[1]);
+                            subjectStats.put(o);
+                        }
+                        if (subjectStats.length() > 0) {
+                            SubjectChartView sc = new SubjectChartView(this, subjectStats);
+                            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    Ui.dp(this, SubjectChartView.heightDp(subjectStats.length())));
+                            slp.topMargin = Ui.dp(this, 6);
+                            sc.setLayoutParams(slp);
+                            box.addView(sc);
+                        }
+                    }
+                } catch (Exception ignored) {}
 
                 int totalAns = 0, totalCorrect = 0, activeDays = 0;
                 try {
@@ -3238,35 +3292,11 @@ public class MainActivity extends Activity {
                         int cor = d.optInt("correct");
                         totalAns += ans;
                         totalCorrect += cor;
-                        // 4.2.1 UI优化：0 作答的日子不再逐行列出，30 天全空会刷屏且难看；
-                        // 只展示真正有作答的天，汇总数字仍按全部 30 天统计。
                         if (ans == 0) continue;
                         activeDays++;
-                        String day = d.optString("day", "");
-                        String tail = day.length() >= 10 ? day.substring(5) : day;
-                        // 4.2.2 UI优化：每格4题、上限8格，避免柱子过长把数字/百分比挤到下一行。
-                        int cells = Math.min(8, (ans + 3) / 4);
-                        StringBuilder bar = new StringBuilder();
-                        for (int k = 0; k < cells; k++) bar.append("▉");
-                        if (ans == 0) bar.append("·");
-
-                        TextView row = new TextView(this);
-                        // 4.2.1 bug修复：云端 accuracy 是 float 转 double，直接拼接会显示
-                        // 33.79999923706055% 这类精度噪声，统一保留 1 位小数。
-                        String accTxt = String.format(java.util.Locale.US, "%.1f",
-                                d.optDouble("accuracy", 0));
-                        row.setText(tail + " " + bar + "  " + cor + "/" + ans
-                                + "  (" + accTxt + "%)");
-                        row.setTextSize(13);
-                        row.setTextColor(ans > 0 ? Ui.INK : P_SUB);
-                        row.setPadding(0, Ui.dp(this, 2), 0, 0);
-                        box.addView(row);
                     }
                 } catch (Exception e) {
-                    TextView er = new TextView(this);
-                    er.setText("趋势数据异常，稍后再试");
-                    er.setTextColor(P_SUB);
-                    box.addView(er);
+                    totalAns = 0; totalCorrect = 0; activeDays = 0;
                 }
 
                 if (activeDays == 0) {
@@ -3559,6 +3589,115 @@ public class MainActivity extends Activity {
         EditText e = Ui.edit(this, "", String.valueOf(value), inputType);
         root.addView(e);
         return e;
+    }
+
+    /** Canvas 图表复用：学习趋势竖条柱（日回答数）。颜色走 Ui.PRIMARY / Ui.SOFT / Ui.SUB。 */
+    private static final class TrendChartView extends View {
+        private final JSONArray days;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bar = new RectF();
+        private final float d;
+
+        TrendChartView(Context c, JSONArray arr) {
+            super(c);
+            days = arr;
+            d = c.getResources().getDisplayMetrics().density;
+        }
+
+        static int heightDp() { return 150; }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            if (days == null || days.length() == 0) return;
+            int max = 1;
+            for (int i = 0; i < days.length(); i++) {
+                try { max = Math.max(max, days.getJSONObject(i).optInt("answered")); }
+                catch (Exception ignored) {}
+            }
+            float w = getWidth(), h = getHeight();
+            float slot = w / days.length();
+            float baseY = h - 22 * d;
+            for (int i = 0; i < days.length(); i++) {
+                int v = 0; String day = "";
+                try {
+                    JSONObject o = days.getJSONObject(i);
+                    v = o.optInt("answered");
+                    day = o.optString("day");
+                } catch (Exception ignored) {}
+                float bh = Math.max(v > 0 ? 3 * d : 0, (baseY - 8 * d) * v / (float) max);
+                float left = i * slot + slot * 0.22f;
+                float right = i * slot + slot * 0.78f;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(v > 0 ? Ui.PRIMARY : Ui.SOFT);
+                bar.set(left, baseY - bh, right, baseY);
+                cv.drawRoundRect(bar, 4 * d, 4 * d, p);
+                p.setColor(Ui.SUB);
+                p.setTextSize(13 * d);
+                p.setTextAlign(Paint.Align.CENTER);
+                cv.drawText(day.length() >= 10 ? day.substring(5) : day, (left + right) / 2f, h - 5 * d, p);
+            }
+        }
+    }
+
+    /** Canvas 图表复用：分科目答题进度条（答对绿 / 答错红），右侧 right / total。 */
+    private static final class SubjectChartView extends View {
+        private final JSONArray stats;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bar = new RectF();
+        private final float d;
+
+        SubjectChartView(Context c, JSONArray s) {
+            super(c);
+            stats = s;
+            d = c.getResources().getDisplayMetrics().density;
+        }
+
+        static int heightDp(int rows) { return 56 * Math.max(1, rows) + 24; }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            if (stats == null || stats.length() == 0) return;
+            int max = 1;
+            for (int i = 0; i < stats.length(); i++) {
+                try { max = Math.max(max, stats.getJSONObject(i).optInt("answered", 0)); }
+                catch (Exception ignored) {}
+            }
+            float rowH = 56 * d, labelW = 100 * d, numW = 128 * d;
+            float trackL = labelW;
+            float trackR = Math.max(trackL + 40 * d, getWidth() - numW);
+            float trackW = trackR - trackL;
+            for (int i = 0; i < stats.length(); i++) {
+                String subject = ""; int answered = 0, wrong = 0;
+                try {
+                    JSONObject o = stats.getJSONObject(i);
+                    subject = o.optString("subject", "");
+                    answered = o.optInt("answered", 0);
+                    wrong = o.optInt("wrong", 0);
+                } catch (Exception ignored) {}
+                int right = Math.max(0, answered - wrong);
+                float cy = 12 * d + i * rowH + (rowH - 12 * d) / 2f;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Ui.INK); p.setTextSize(20 * d); p.setTextAlign(Paint.Align.LEFT);
+                cv.drawText(subject, 0, cy + 7 * d, p);
+                p.setColor(Ui.SOFT);
+                bar.set(trackL, cy - 9 * d, trackR, cy + 9 * d);
+                cv.drawRoundRect(bar, 9 * d, 9 * d, p);
+                float wRight = answered <= 0 ? 0 : trackW * right / (float) max;
+                if (wRight > 0) {
+                    p.setColor(Ui.GREEN);
+                    bar.set(trackL, cy - 9 * d, trackL + wRight, cy + 9 * d);
+                    cv.drawRoundRect(bar, 9 * d, 9 * d, p);
+                }
+                float wWrong = answered <= 0 ? 0 : trackW * wrong / (float) max;
+                if (wWrong > 0) {
+                    p.setColor(Ui.RED);
+                    bar.set(trackL + wRight, cy - 9 * d, trackL + wRight + wWrong, cy + 9 * d);
+                    cv.drawRoundRect(bar, 9 * d, 9 * d, p);
+                }
+                p.setColor(Ui.SUB); p.setTextSize(18 * d); p.setTextAlign(Paint.Align.RIGHT);
+                cv.drawText(right + " / " + answered, getWidth(), cy + 6 * d, p);
+            }
+        }
     }
 
     private int dp(int v) {
