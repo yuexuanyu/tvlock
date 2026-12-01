@@ -419,8 +419,8 @@ public final class Questions {
                 return null;
             }
             QuestionGen.GQ g = one.get(0);
-            // 用题干算 id：不同模板也可能生成一模一样的题干，按题干去重才彻底。
-            String id = GEN_ID_PREFIX + Integer.toHexString(g.stem.hashCode());
+            // 用稳定签名（模板 id + 变量取值）作为题 id，跨重启、跨设备一致。
+            String id = GEN_ID_PREFIX + g.signature;
             if (!gate.questionDue(id)) {
                 ban.add(g.signature);
                 continue;                      // 10 天内做过同样的题，换一个

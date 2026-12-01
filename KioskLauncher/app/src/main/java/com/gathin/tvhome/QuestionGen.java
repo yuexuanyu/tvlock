@@ -112,6 +112,17 @@ public final class QuestionGen {
         String answer;
         final List<String> distractors = new ArrayList<>();
         String explain;
+
+        /** 稳定去重键 = 模板 id + 变量取值按 key 排序拼接。 */
+        String signature(Map<String, Object> env) {
+            List<String> keys = new ArrayList<>(env.keySet());
+            Collections.sort(keys);
+            StringBuilder sb = new StringBuilder(id);
+            for (String k : keys) {
+                sb.append('|').append(k).append('=').append(env.get(k));
+            }
+            return sb.toString();
+        }
     }
 
     /** 词库：名字 -> 行列表。 */
@@ -390,8 +401,8 @@ public final class QuestionGen {
             if (distract.size() < 2) {
                 continue;
             }
-            // 去重键 = 题干本身：同一个词条配不同干扰项，孩子看到的是同一道题，也算重复
-            String sig = stem;
+            // 去重键 = 模板 id + 变量取值（实例方法，稳定签名）
+            String sig = t.signature(env);
             if (used.contains(sig)) {
                 continue;
             }
@@ -468,16 +479,6 @@ public final class QuestionGen {
             env.put(e.getKey(), new Row(pool, idx, rows.get(idx)));
         }
         return env;
-    }
-
-    private static String signature(String tplId, Map<String, Object> env) {
-        List<String> keys = new ArrayList<>(env.keySet());
-        Collections.sort(keys);
-        StringBuilder sb = new StringBuilder(tplId);
-        for (String k : keys) {
-            sb.append('|').append(k).append('=').append(env.get(k));
-        }
-        return sb.toString();
     }
 
     // ==================== 取值 ====================

@@ -909,6 +909,8 @@ public final class GateState {
     public static final int MODE_LOCK_OUT = 0;
     /** 允许时段内答题解锁；允许时段外自由看（不锁）。 */
     public static final int MODE_FREE_OUT = 1;
+    /** Phase2：允许时段内需答题锁，时段外完全不锁（反 FREE_OUT 语义）。 */
+    public static final int MODE_LOCK_IN = 2;
 
     private boolean scheduleOn = false;
     private int scheduleMode = MODE_LOCK_OUT;
@@ -939,7 +941,11 @@ public final class GateState {
     }
 
     public void setScheduleMode(int mode) {
-        scheduleMode = mode == MODE_FREE_OUT ? MODE_FREE_OUT : MODE_LOCK_OUT;
+        int v;
+        if (mode == MODE_FREE_OUT) v = MODE_FREE_OUT;
+        else if (mode == MODE_LOCK_IN) v = MODE_LOCK_IN;
+        else v = MODE_LOCK_OUT;
+        scheduleMode = v;
         prefs.edit().putInt("schedule_mode", scheduleMode).commit();
         try {
             app.getSharedPreferences("gate_cfg", Context.MODE_PRIVATE).edit().putInt("schedule_mode", scheduleMode).commit();
@@ -1251,6 +1257,11 @@ public final class GateState {
         if (scheduleMode == MODE_FREE_OUT) {
             return false;
         }
+        if (scheduleMode == MODE_LOCK_IN) {
+            // Phase2：只在允许时段内锁答题，时段外自由
+            return allowedNow();
+        }
+        // MODE_LOCK_OUT：时段外锁，时段内不锁
         return !allowedNow();
     }
 
@@ -1708,7 +1719,7 @@ public final class GateState {
         windowMinutes = readInt(cfg, "window_minutes", windowMinutes, 1, 1440);
         // 3.9.18：时段控制 + 节假日识别。
         scheduleOn = readBoolean(cfg, "schedule_on", scheduleOn);
-        scheduleMode = readInt(cfg, "schedule_mode", scheduleMode, 0, 1);
+        scheduleMode = readInt(cfg, "schedule_mode", scheduleMode, 0, 2);
         scheduleSlots = readString(cfg, "schedule_slots", scheduleSlots);
         scheduleWdayStart = readInt(cfg, "schedule_wday_start", scheduleWdayStart, 0, 23);
         scheduleWdayEnd = readInt(cfg, "schedule_wday_end", scheduleWdayEnd, 0, 23);

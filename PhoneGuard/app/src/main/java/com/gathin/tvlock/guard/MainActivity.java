@@ -1912,6 +1912,21 @@ public class MainActivity extends Activity {
                 card.addView(retrySw);
             }
 
+            // Phase3：答错自动跳过（与 retryOnWrong 独立，默认开）
+            {
+                Switch autoSw = new Switch(this);
+                autoSw.setText("答错自动跳过，换一题继续（不卡同题）");
+                autoSw.setTextSize(14);
+                autoSw.setChecked(GuardState.autoSkipWrong(this));
+                autoSw.setOnCheckedChangeListener((b, on) -> {
+                    GuardState.setAutoSkipWrong(this, on);
+                    Toast.makeText(this, on ? "已开启：答错直接下一题，不卡"
+                            : "已关闭：答错会留在当前题，直到答对或超时", Toast.LENGTH_SHORT).show();
+                });
+                autoSw.setPadding(0, dp(6), 0, dp(8));
+                card.addView(autoSw);
+            }
+
             // 3.9.7：锁定时禁止改系统设置（StudyOnTV 借鉴项）——
             // 锁定态下孩子溜进设置关权限/卸载时，无障碍服务自动踢回桌面。
             {
@@ -2206,7 +2221,7 @@ public class MainActivity extends Activity {
         sw.setChecked(GuardState.scheduleOn(this));
         card.addView(sw);
 
-        // 模式选择（两种语义，与 StudyOnTV 一致）
+        // 模式选择（三档语义，Phase2 新增 MODE_LOCK_IN）
         android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
         rg.setOrientation(android.widget.RadioGroup.VERTICAL);
         android.widget.RadioButton rbLock = new android.widget.RadioButton(this);
@@ -2217,9 +2232,16 @@ public class MainActivity extends Activity {
         rbFree.setText("允许时段外：自由看，不锁");
         rbFree.setTextSize(13);
         rbFree.setId(1002);
+        android.widget.RadioButton rbLockIn = new android.widget.RadioButton(this);
+        rbLockIn.setText("仅时段内需答题锁（推荐）——时段外完全不锁");
+        rbLockIn.setTextSize(13);
+        rbLockIn.setId(1003);
         rg.addView(rbLock);
         rg.addView(rbFree);
-        rg.check(GuardState.scheduleMode(this) == GuardState.MODE_FREE_OUT ? 1002 : 1001);
+        rg.addView(rbLockIn);
+        int sm = GuardState.scheduleMode(this);
+        rg.check(sm == GuardState.MODE_FREE_OUT ? 1002
+                : sm == GuardState.MODE_LOCK_IN ? 1003 : 1001);
         card.addView(rg);
 
         // 网格
@@ -2398,11 +2420,16 @@ public class MainActivity extends Activity {
 
         card.addView(smallBtn("保存时段设置", () -> {
             GuardState.setScheduleOn(this, sw.isChecked());
-            GuardState.setScheduleMode(this, rg.getCheckedRadioButtonId() == 1002
-                    ? GuardState.MODE_FREE_OUT : GuardState.MODE_LOCK_OUT);
+            int checkedId = rg.getCheckedRadioButtonId();
+            int mode = checkedId == 1002 ? GuardState.MODE_FREE_OUT
+                    : checkedId == 1003 ? GuardState.MODE_LOCK_IN
+                    : GuardState.MODE_LOCK_OUT;
+            GuardState.setScheduleMode(this, mode);
+            String modeName = mode == GuardState.MODE_FREE_OUT ? "时段外自由看"
+                    : mode == GuardState.MODE_LOCK_IN ? "仅时段内需答题"
+                    : "时段外锁定";
             String msg = sw.isChecked()
-                    ? "时段控制已开启（" + (rg.getCheckedRadioButtonId() == 1002
-                    ? "时段外自由看" : "时段外锁定") + "）"
+                    ? "时段控制已开启（" + modeName + "）"
                     : "时段控制已关闭，全天可用";
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }));

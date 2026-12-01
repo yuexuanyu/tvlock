@@ -39,6 +39,8 @@ public final class GuardState {
     private static final String K_EARN_USED_MS = "earn_used_ms";
     /** 3.9.6：答错立即重练（同组内重来同一题，选项重排）。默认开。 */
     private static final String K_RETRY_ON_WRONG = "retry_on_wrong";
+    /** Phase2：答错后跳过讲解面板直接换下一题（继续推进不重练同题）。默认开。 */
+    private static final String K_AUTO_SKIP_WRONG = "auto_skip_wrong";
     /** 3.9.7：锁定时禁止改系统设置（防孩子关权限/卸载）。默认开。 */
     private static final String K_BLOCK_SETTINGS = "block_settings_when_locked";
     /** 合规 P0：是否允许孩子出现在公开排行榜。默认关，须家长在家长模式显式开启。 */
@@ -899,6 +901,20 @@ public final class GuardState {
         prefs(ctx).edit().putBoolean(K_RETRY_ON_WRONG, on).apply();
     }
 
+    // ── Phase2：答错自动换题 ──────────────────────────────
+    /**
+     * 答错后是否跳过讲解面板直接换下一题（继续推进，不重练同题）。
+     * 默认开：孩子答错时只看到「正确答案是 X」一行，自动进下一题，不卡流程。
+     * 与 retryOnWrong 独立：retryOnWrong 是「同题重练」，autoSkipWrong 是「答错不卡直接换」。
+     */
+    public static boolean autoSkipWrong(Context ctx) {
+        return prefs(ctx).getBoolean(K_AUTO_SKIP_WRONG, true);
+    }
+
+    public static void setAutoSkipWrong(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_AUTO_SKIP_WRONG, on).apply();
+    }
+
     // ── 3.9.7：锁定时禁止改系统设置 ──────────────────────
     /** 锁定态下是否禁止孩子进入系统设置改权限/卸载。默认开。 */
     public static boolean blockSettingsWhenLocked(Context ctx) {
@@ -1385,6 +1401,16 @@ public final class GuardState {
     /** 默认 1 星 = 1 分钟、2 星 = 3 分钟、3 星 = 5 分钟（越准越值钱）。 */
     private static final int[] STAR_DEFAULT_TENTHS = {10, 30, 50};
 
+    // ── Phase2：星级每日独立上限 ──
+    /** 每日每星级最多累计多少分钟（0 = 不设上限）。键名跨天重置由 rollDay 负责。 */
+    private static final String[] STAR_CAP_KEYS = {
+            "earn_star1_cap_min", "earn_star2_cap_min", "earn_star3_cap_min"};
+    /** 默认上限：1 星 5 分钟、2 星 15 分钟、3 星 25 分钟 —— 鼓励追求高星。 */
+    private static final int[] STAR_CAP_DEFAULT_MIN = {5, 15, 25};
+    /** 今日已累计各星级入账毫秒数（跨 TrustedClock.day() 重置）。 */
+    private static final String[] STAR_TODAY_KEYS = {
+            "earn_star1_today_ms", "earn_star2_today_ms", "earn_star3_today_ms"};
+
     private static int starIdx(int stars) {
         return Math.min(3, Math.max(1, stars));      // 1..3
     }
@@ -1397,6 +1423,30 @@ public final class GuardState {
     public static void setEarnStarTenths(Context ctx, int stars, int tenths) {
         int i = starIdx(stars) - 1;
         prefs(ctx).edit().putInt(STAR_KEYS[i], Math.max(0, tenths)).apply();
+    }
+
+    // ── Phase2：星级每日独立上限（每星级自己的每日额度，0 表示不设上限）──
+    /** 某星级的每日上限分钟数（0 = 不设上限）。 */
+    public static int earnStarCapMin(Context ctx, int stars) {
+        int i = starIdx(stars) - 1;
+        return Math.max(0, prefs(ctx).getInt(STAR_CAP_KEYS[i], STAR_CAP_DEFAULT_MIN[i]));
+    }
+
+    public static void setEarnStarCapMin(Context ctx, int stars, int minutes) {
+        int i = starIdx(stars) - 1;
+        prefs(ctx).edit().putInt(STAR_CAP_KEYS[i], Math.max(0, minutes)).apply();
+    }
+
+    /** 今日已累计某星级入账毫秒数。 */
+    public static long earnStarTodayMs(Context ctx, int stars) {
+        int i = starIdx(stars) - 1;
+        return prefs(ctx).getLong(STAR_TODAY_KEYS[i], 0L);
+    }
+
+    /** 手动清零某星级今日累计（调试/重置用）。 */
+    public static void resetStarTodayMs(Context ctx, int stars) {
+        int i = starIdx(stars) - 1;
+        prefs(ctx).edit().putLong(STAR_TODAY_KEYS[i], 0L).apply();
     }
 
     /** 兼容旧设置：把「每分钟/星」当作 1 星单价写进去。 */
@@ -1430,25 +1480,46 @@ public final class GuardState {
     /**
      * 3.9.3：星级差异化结算 —— 把本局 1/2/3 星各几颗换成分钟。
      *
-     * <p>与老逻辑的区别：老逻辑「每颗星 × 同一个单价」，一局 3 星和一局 1 星
-     * 单价相同；这里按每局星级分别计价，且用十分之一分钟保证小数可用
-     * （家长可以设 0.5 分钟/星）。
+     * <p>Phase2 新增：每星级独立的每日上限（starCapMin）。先按星级分别算可入账量，
+     * 各星级自己截断后合并成总毫秒数，再走 {@link #earnMs} 叠加总额度 cap。
+     * 两层截断互不干扰：某星达到上限后不再入账，但其他星级正常；全部都到上限后
+     * settleStarReward 返回 0，余额不再增加。
      *
-     * @return 本次入账的毫秒数（可能被每日上限截断）
+     * @return 本次入账的毫秒数（可能被每星级独立上限或总额度截断）
      */
     public static long settleStarReward(Context ctx, int oneStar, int twoStar, int threeStar) {
         if (!earnMode(ctx)) {
             return 0L;
         }
-        long tenths = 0;
-        tenths += (long) Math.max(0, oneStar) * earnStarTenths(ctx, 1);
-        tenths += (long) Math.max(0, twoStar) * earnStarTenths(ctx, 2);
-        tenths += (long) Math.max(0, threeStar) * earnStarTenths(ctx, 3);
-        if (tenths <= 0) {
-            return 0L;
+        rollDay(ctx);
+        // Phase2：每星级独立上限 —— 分别算、分别截断
+        long msByStar[] = new long[3];     // [0]=1星, [1]=2星, [2]=3星
+        int counts[] = {Math.max(0, oneStar), Math.max(0, twoStar), Math.max(0, threeStar)};
+        for (int i = 0; i < 3; i++) {
+            int stars = counts[i];
+            if (stars <= 0) continue;
+            int starNum = i + 1;
+            long totalTenths = (long) stars * earnStarTenths(ctx, starNum);
+            long totalMs = totalTenths * 6000L;
+            int capMin = earnStarCapMin(ctx, starNum);
+            if (capMin > 0) {
+                long today = earnStarTodayMs(ctx, starNum);
+                long remain = capMin * 60_000L - today;
+                if (remain <= 0L) {
+                    totalMs = 0L;
+                } else {
+                    totalMs = Math.min(totalMs, remain);
+                }
+            }
+            if (totalMs > 0) {
+                prefs(ctx).edit().putLong(STAR_TODAY_KEYS[i],
+                        earnStarTodayMs(ctx, starNum) + totalMs).apply();
+                msByStar[i] = totalMs;
+            }
         }
-        long ms = tenths * 6000L;        // 0.1 分钟 = 6 秒 = 6000ms
-        return earnMs(ctx, ms);
+        long total = msByStar[0] + msByStar[1] + msByStar[2];
+        if (total <= 0L) return 0L;
+        return earnMs(ctx, total);
     }
 
     /** 3.9.3：按毫秒入账（{@link #earnMinutes} 只收整分钟，这里要小数）。 */
@@ -1907,9 +1978,11 @@ public final class GuardState {
     // ── 3.9.4：时段控制（借鉴 StudyOnTV 的七×四十八格子） ────────────
     //
     // 把一星期切成 7 × 48 个 30 分钟格子。家长点格子决定「这个时段允许用手机」。
-    // 两种语义，跟 StudyOnTV 一致：
+    // 三种语义：
     //   MODE_LOCK_OUT  ：允许时段内可正常用；允许时段外锁定（不许用）
     //   MODE_FREE_OUT  ：允许时段内答题解锁；允许时段外自由看（不锁）
+    //   MODE_LOCK_IN   ：允许时段内需答题锁；允许时段外完全不锁（Phase2 新增）
+    //                    —— 反了 FREE_OUT 的语义：时段外不锁答题，时段内才锁答题
     // 默认关闭（scheduleOn = false），不开就等于行为不变。
 
     /** 格子总数：7 天 × 48 个半小时。 */
@@ -1918,6 +1991,8 @@ public final class GuardState {
     public static final int MODE_LOCK_OUT = 0;
     /** 允许时段内答题解锁，时段外自由看。 */
     public static final int MODE_FREE_OUT = 1;
+    /** Phase2：允许时段内需答题锁，时段外完全不锁。 */
+    public static final int MODE_LOCK_IN = 2;
 
     private static final String K_SCHEDULE_ON = "schedule_on";
     private static final String K_SCHEDULE_MODE = "schedule_mode";
@@ -1942,8 +2017,11 @@ public final class GuardState {
     }
 
     public static void setScheduleMode(Context ctx, int mode) {
-        prefs(ctx).edit().putInt(K_SCHEDULE_MODE,
-                mode == MODE_FREE_OUT ? MODE_FREE_OUT : MODE_LOCK_OUT).apply();
+        int v;
+        if (mode == MODE_FREE_OUT) v = MODE_FREE_OUT;
+        else if (mode == MODE_LOCK_IN) v = MODE_LOCK_IN;
+        else v = MODE_LOCK_OUT;
+        prefs(ctx).edit().putInt(K_SCHEDULE_MODE, v).apply();
     }
 
     /** 读格子：返回 336 个字符的串（'1' 允许 / '0' 不允许），长度不足自动补齐。 */
@@ -2225,17 +2303,119 @@ public final class GuardState {
     /**
      * 时段控制是否应该「现在锁住」。
      *
-     * <p>只有 {@link #MODE_LOCK_OUT} 会在时段外锁定；
-     * {@link #MODE_FREE_OUT} 时段外是自由的，不锁。
+     * <p>三档语义：
+     * <ul>
+     *   <li>{@link #MODE_LOCK_OUT} (0)：时段外锁定，时段内不锁。{@code return !allowedNow()}</li>
+     *   <li>{@link #MODE_FREE_OUT} (1)：时段内外都不锁（时段外自由，时段内答题解锁 = 无硬锁）。</li>
+     *   <li>{@link #MODE_LOCK_IN} (2)：Phase2 新档，只在「允许时段内」锁答题，时段外完全不锁。
+     *       反 FREE_OUT 的语义：{@code return allowedNow()} —— 允许的时段反而锁，不允许的时段放开。</li>
+     * </ul>
      */
     public static boolean scheduleLockedNow(Context ctx) {
         if (!scheduleOn(ctx)) {
             return false;
         }
-        if (scheduleMode(ctx) == MODE_FREE_OUT) {
+        int mode = scheduleMode(ctx);
+        if (mode == MODE_FREE_OUT) {
             return false;
         }
+        if (mode == MODE_LOCK_IN) {
+            // Phase2：只在允许时段内锁，时段外自由
+            return allowedNow(ctx);
+        }
+        // MODE_LOCK_OUT：时段外锁，时段内不锁（反 allowedNow）
         return !allowedNow(ctx);
+    }
+
+    // ==================== 题目级间隔记忆（对齐 TV GateState:1285-1371） ====================
+
+    /** 答对后多少天内不再出这道题（10 天）。 */
+    private static final long Q_RIGHT_GAP_MS = 10L * 24 * 3600 * 1000;
+    /** 答错后多少天内不再出这道题（3 天）。 */
+    private static final long Q_WRONG_GAP_MS = 3L * 24 * 3600 * 1000;
+    /** 题目记忆条目的自愈上限：超过就整批清掉重来（防止 prefs 无限长大）。 */
+    private static final int Q_MASTERY_CAP = 3000;
+
+    /**
+     * 记一条作答结果（题目级记忆的写入口）。
+     *
+     * <p>记忆写失败绝不影响判分流程（catch RuntimeException 吞掉）。
+     */
+    public static void noteQuestionResult(Context ctx, String qid, boolean correct) {
+        if (qid == null || qid.isEmpty()) {
+            return;
+        }
+        try {
+            long now = TrustedClock.now();
+            long gap = correct ? Q_RIGHT_GAP_MS : Q_WRONG_GAP_MS;
+            int r = 0;
+            int w = 0;
+            String prev = prefs(ctx).getString("qm_" + qid, "");
+            if (!prev.isEmpty()) {
+                String[] p = prev.split(",");
+                if (p.length >= 3) {
+                    r = Integer.parseInt(p[1]);
+                    w = Integer.parseInt(p[2]);
+                }
+            }
+            if (correct) {
+                r++;
+            } else {
+                w++;
+            }
+            int total = prefs(ctx).getInt("qm_total", 0);
+            if (total >= Q_MASTERY_CAP) {
+                wipeQuestionMastery(ctx);
+                total = 0;
+            }
+            prefs(ctx).edit()
+                    .putString("qm_" + qid, (now + gap) + "," + r + "," + w)
+                    .putInt("qm_total", total + 1)
+                    .commit();
+        } catch (RuntimeException ignored) {
+            // 记忆写失败只是复习节奏不准，绝不允许影响判分/放行
+        }
+    }
+
+    /** 这道题现在是不是「该复习了」（没记录过 = 该出）。 */
+    public static boolean questionDue(Context ctx, String qid) {
+        if (qid == null || qid.isEmpty()) {
+            return true;
+        }
+        String v = prefs(ctx).getString("qm_" + qid, "");
+        if (v.isEmpty()) {
+            return true;
+        }
+        try {
+            String[] p = v.split(",");
+            return Long.parseLong(p[0]) <= TrustedClock.now();
+        } catch (RuntimeException bad) {
+            return true;
+        }
+    }
+
+    /** 已经有记忆记录的题数（家长端诊断用）。 */
+    public static int questionMasteryCount(Context ctx) {
+        return prefs(ctx).getInt("qm_total", 0);
+    }
+
+    /** 清空全部题目级记忆（家长端/售后命令用）。 */
+    public static void clearLearningMemory(Context ctx) {
+        wipeQuestionMastery(ctx);
+    }
+
+    private static void wipeQuestionMastery(Context ctx) {
+        try {
+            java.util.Map<String, ?> all = prefs(ctx).getAll();
+            SharedPreferences.Editor e = prefs(ctx).edit();
+            for (String k : all.keySet()) {
+                if (k.startsWith("qm_")) {
+                    e.remove(k);
+                }
+            }
+            e.putInt("qm_total", 0).commit();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     /** 下一个允许时段的开始时刻（毫秒），给界面提示「X 点后才能用」；找不到返回 0。 */

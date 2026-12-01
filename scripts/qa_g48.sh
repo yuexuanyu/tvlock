@@ -790,7 +790,7 @@ if os.path.exists(GP) and os.path.exists(GT):
     ok('两端生成器只有包名不同', a.split('\n', 1)[1] == b.split('\n', 1)[1])
     ok('有 generate/MAX_TRIES', 'List<GQ> generate(' in a and 'MAX_TRIES = 60' in a)
     ok('有表达式求值四层', all(x in a for x in ('parseCompare', 'parseAdd', 'parseMul', 'parsePrimary')))
-    ok('有去重签名', 'private static String signature(' in a)
+    ok('有去重签名（实例方法）', 'String signature(Map' in a)
     ok('支持区间与候选两种取值', 't.ranges' in a and 't.picks' in a)
 
 ok('手机端模板存在', os.path.exists(TP))
@@ -875,7 +875,7 @@ QS = os.path.join(root, 'KioskLauncher/app/src/main/java/com/gathin/tvhome/Quest
 if os.path.exists(QS):
     s = open(QS, encoding='utf-8').read()
     ok('电视端接生成器', 'genAny(' in s and 'QuestionGen.generate(' in s)
-    ok('电视端按题干算 id', 'g.stem.hashCode()' in s)
+    ok('电视端按稳定签名算 id', 'g.signature' in s)
     ok('电视端走题目级记忆', 'gate.questionDue(id)' in s)
 
 print("GEN-OK %d" % sum(1 for _, c in checks if c))

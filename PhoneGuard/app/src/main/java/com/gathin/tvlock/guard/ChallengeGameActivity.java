@@ -1318,9 +1318,16 @@ public class ChallengeGameActivity extends Activity {
                     showWriteTeachPanel(index, submitted, rt);
                     // 4.0.4：记下这次答错提交的内容，点「知道了」换题时写错题本用
                     lastWrongAnswer = submitted;
-                    // 4.0.4：停留解答页，等孩子点「知道了，再练一道」才换同知识点新题
-                    // （不再 3 秒自动重做同一道）。护心照扣、服务端照记错题。
-                    scheduleRetry();
+                    // Phase2：autoSkipWrong 默认开启时跳过讲解直接换下一题
+                    if (GuardState.autoSkipWrong(this)) {
+                        retryCount = 0;
+                        retryPending = false;
+                        postAutoNext();
+                    } else {
+                        // 4.0.4：停留解答页，等孩子点「知道了，再练一道」才换同知识点新题
+                        // （不再 3 秒自动重做同一道）。护心照扣、服务端照记错题。
+                        scheduleRetry();
+                    }
                 }
                 if (comboView != null) {
                     if (combo >= 2) {
@@ -1431,9 +1438,16 @@ public class ChallengeGameActivity extends Activity {
                         }
                     }
                     showTeachPanel(index, choice, r);
-                    // 3.9.26：答错 → 解答页看满 3 秒 → 收起答案重排选项重做，
-                    // 答对才下一题；最多重做 3 次仍错则放行（服务端已记错题本）。
-                    scheduleRetry();
+                    // Phase2：autoSkipWrong 默认开启时，答错跳过讲解面板直接换下一题
+                    if (GuardState.autoSkipWrong(this)) {
+                        retryCount = 0;
+                        retryPending = false;
+                        postAutoNext();
+                    } else {
+                        // 3.9.26：答错 → 解答页看满 3 秒 → 收起答案重排选项重做，
+                        // 答对才下一题；最多重做 3 次仍错则放行（服务端已记错题本）。
+                        scheduleRetry();
+                    }
                 }
                 if (comboView != null) {
                     if (combo >= 2) {

@@ -758,8 +758,8 @@ public class ParentSettingsActivity extends Activity {
         root.addView(schHead);
 
         LinearLayout modeRow = row();
-        String[] modeLabels = {"允许时段外锁定", "允许时段外自由"};
-        for (int i = 0; i < 2; i++) {
+        String[] modeLabels = {"允许时段外锁定", "允许时段外自由", "仅时段内需答题锁"};
+        for (int i = 0; i < 3; i++) {
             final int mv = i;
             TextView mb = btn(modeLabels[i]);
             mb.setTextSize(20);

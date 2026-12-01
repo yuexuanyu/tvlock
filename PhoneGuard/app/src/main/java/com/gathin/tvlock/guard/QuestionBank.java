@@ -119,10 +119,10 @@ public final class QuestionBank {
             }
             List<QuestionGen.GQ> gs = QuestionGen.generate(c, sub, g, quota, ban);
             for (QuestionGen.GQ q : gs) {
-                seen.add(q.stem);
-                ban.add(q.stem);
+                seen.add(q.signature);
+                ban.add(q.signature);
                 out.add(new Q(q.stem, q.options, q.answer,
-                        g.isEmpty() ? q.grade : g, sub, 0, q.explain));
+                        g.isEmpty() ? q.grade : g, sub, 0, q.explain, q.signature));
                 remaining--;
             }
         }
@@ -144,25 +144,32 @@ public final class QuestionBank {
          * 题库两代字段名并存：旧 tip / 新 explanation，读哪个都行。
          */
         public final String tip;
+        /** 去重签名（模板 + 变量取值），固定题库题为空串。 */
+        public final String signature;
 
         Q(String text, String[] options, int answer) {
-            this(text, options, answer, "", "", 0);
+            this(text, options, answer, "", "", 0, "", "");
         }
 
         Q(String text, String[] options, int answer, String grade) {
-            this(text, options, answer, grade, "", 0);
+            this(text, options, answer, grade, "", 0, "", "");
         }
 
         Q(String text, String[] options, int answer, String grade, String subject) {
-            this(text, options, answer, grade, subject, 0);
+            this(text, options, answer, grade, subject, 0, "", "");
         }
 
         Q(String text, String[] options, int answer, String grade, String subject, int order) {
-            this(text, options, answer, grade, subject, order, "");
+            this(text, options, answer, grade, subject, order, "", "");
         }
 
         Q(String text, String[] options, int answer, String grade, String subject,
           int order, String tip) {
+            this(text, options, answer, grade, subject, order, tip, "");
+        }
+
+        Q(String text, String[] options, int answer, String grade, String subject,
+          int order, String tip, String signature) {
             this.text = text;
             this.options = options;
             this.answer = answer;
@@ -170,6 +177,14 @@ public final class QuestionBank {
             this.subject = subject == null ? "" : subject;
             this.order = order;
             this.tip = tip == null ? "" : tip;
+            this.signature = signature == null ? "" : signature;
+        }
+
+        /** 3.9.19：题目级间隔记忆用的 qid。
+         * 生成题走 {@link #signature}；固定题库题为空时回退到 text（题干本身足够唯一、跨会话稳定）。
+         */
+        public String qid() {
+            return (signature != null && !signature.isEmpty()) ? signature : text;
         }
     }
 
@@ -256,7 +271,7 @@ public final class QuestionBank {
         List<Q> gen = genQuestions(want, excludeTexts, seen);
         out.addAll(gen);
         if (out.size() < want) {
-            out.addAll(pickFixed(want - out.size(), excludeTexts));
+            out.addAll(pickFixed(want - out.size(), excludeTexts, appCtx));
         }
         if (genAttempted && !seen.isEmpty()) {
             writeSeen(seen);
@@ -264,14 +279,32 @@ public final class QuestionBank {
         return out;
     }
 
-    /** 固定题库抽题（原 pick 逻辑，4.4.0 起作为参数化出题的补充）。 */
-    private static List<Q> pickFixed(int count, java.util.Set<String> excludeTexts) {
+    /** 固定题库抽题（原 pick 逻辑，4.4.0 起作为参数化出题的补充）。
+     *  3.9.19：传入非空 ctx 时按 questionDue 过滤掉间隔内不该出的题。 */
+    private static List<Q> pickFixed(int count, java.util.Set<String> excludeTexts,
+                                     android.content.Context ctx) {
         List<Q> all = new ArrayList<>();
         List<Q> src = remote;
         if (src != null) {
             all.addAll(src);
         } else {
             Collections.addAll(all, ALL);
+        }
+        // 3.9.19：题目级间隔记忆过滤
+        if (ctx != null) {
+            List<Q> filtered = new ArrayList<>();
+            for (Q qq : all) {
+                try {
+                    if (GuardState.questionDue(ctx, qq.qid())) {
+                        filtered.add(qq);
+                    }
+                } catch (Throwable ignore) {
+                    filtered.add(qq);
+                }
+            }
+            if (filtered.size() >= Math.max(count, 4)) {
+                all = filtered;
+            }
         }
         if (excludeTexts != null && !excludeTexts.isEmpty()) {
             List<Q> filtered = new ArrayList<>();
@@ -320,7 +353,7 @@ public final class QuestionBank {
         List<Q> gen = genQuestions(want, null, seen);
         out.addAll(gen);
         if (out.size() < want) {
-            out.addAll(pickFixed(want - out.size(), null));
+            out.addAll(pickFixed(want - out.size(), null, appCtx));
         }
         if (genAttempted && !seen.isEmpty()) {
             writeSeen(seen);

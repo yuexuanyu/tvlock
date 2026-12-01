@@ -602,13 +602,18 @@ public class QuizActivity extends Activity {
 
     private void onPick(int which) {
         QuestionBank.Q q = pool.get(idx);
+        // 3.9.19：题目级间隔记忆 —— 出题后到提交前这一段，题目没换 qid 稳定
+        String qid = q.qid();
+        boolean correct0 = (which == q.answer);
         for (Button b : opts) {
             b.setEnabled(false);
         }
-        if (which == q.answer) {
+        if (correct0) {
             opts[which].setBackground(Ui.round(Ui.GREEN, 18, this));
             correct++;
             idx++;
+            // 3.9.19：题目级间隔记忆（答对 → 10 天内不再出）
+            try { GuardState.noteQuestionResult(this, qid, true); } catch (Throwable ignored) {}
             // 4.2.0：按天归档逐题作答（答对），并记连对发券
             StatsStore.noteAnswer(this, true);
             boolean got = GuardState.noteAnswerForVoucher(this, true);
@@ -621,6 +626,8 @@ public class QuizActivity extends Activity {
         } else {
             opts[which].setBackground(Ui.round(Ui.RED, 18, this));
             opts[q.answer].setBackground(Ui.round(Ui.GREEN, 18, this));
+            // 3.9.19：题目级间隔记忆（答错 → 3 天后再练）
+            try { GuardState.noteQuestionResult(this, qid, false); } catch (Throwable ignored) {}
             // 4.2.0：按天归档逐题作答（答错），并归零连对
             StatsStore.noteAnswer(this, false);
             GuardState.noteAnswerForVoucher(this, false);
