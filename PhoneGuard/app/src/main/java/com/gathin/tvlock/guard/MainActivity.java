@@ -3609,14 +3609,35 @@ public class MainActivity extends Activity {
         @Override
         protected void onDraw(Canvas cv) {
             if (days == null || days.length() == 0) return;
-            int max = 1;
+            int max = 1, total = 0;
             for (int i = 0; i < days.length(); i++) {
-                try { max = Math.max(max, days.getJSONObject(i).optInt("answered")); }
-                catch (Exception ignored) {}
+                try {
+                    int v = days.getJSONObject(i).optInt("answered");
+                    max = Math.max(max, v);
+                    total += v;
+                } catch (Exception ignored) {}
             }
             float w = getWidth(), h = getHeight();
             float slot = w / days.length();
             float baseY = h - 22 * d;
+            // 4.4.7：0 数据时不再画 30 个空柱 + 30 个日期（手机宽度只有电视一半，会糊成黑条）
+            if (total <= 0) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(1.5f * d);
+                p.setColor(Ui.SOFT_LINE);
+                cv.drawLine(0, baseY, w, baseY, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Ui.SUB);
+                p.setTextSize(13 * d);
+                p.setTextAlign(Paint.Align.CENTER);
+                cv.drawText("这 30 天还没有作答记录", w / 2f, baseY - 12 * d, p);
+                return;
+            }
+            // 4.4.7：日期标签抽稀 —— 按实际可容纳数量算步长，避免 30 个日期挤成一行
+            p.setTextSize(11 * d);
+            float labelW = p.measureText("30-10") + 10 * d;
+            int maxLabels = Math.max(2, (int) (w / labelW));
+            int step = Math.max(1, (int) Math.ceil(days.length() / (float) maxLabels));
             for (int i = 0; i < days.length(); i++) {
                 int v = 0; String day = "";
                 try {
@@ -3631,10 +3652,12 @@ public class MainActivity extends Activity {
                 p.setColor(v > 0 ? Ui.PRIMARY : Ui.SOFT);
                 bar.set(left, baseY - bh, right, baseY);
                 cv.drawRoundRect(bar, 4 * d, 4 * d, p);
-                p.setColor(Ui.SUB);
-                p.setTextSize(13 * d);
-                p.setTextAlign(Paint.Align.CENTER);
-                cv.drawText(day.length() >= 10 ? day.substring(5) : day, (left + right) / 2f, h - 5 * d, p);
+                if (i % step == 0) {
+                    p.setColor(Ui.SUB);
+                    p.setTextSize(11 * d);
+                    p.setTextAlign(Paint.Align.CENTER);
+                    cv.drawText(day.length() >= 10 ? day.substring(5) : day, (left + right) / 2f, h - 5 * d, p);
+                }
             }
         }
     }
