@@ -3653,11 +3653,6 @@ public class MainActivity extends Activity {
                 p.setStrokeWidth(1.5f * d);
                 p.setColor(Ui.SOFT_LINE);
                 cv.drawLine(0, baseY, w, baseY, p);
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(Ui.SUB);
-                p.setTextSize(13 * d);
-                p.setTextAlign(Paint.Align.CENTER);
-                cv.drawText("这 30 天还没有作答记录", w / 2f, baseY - 12 * d, p);
                 return;
             }
             // 4.4.7：日期标签抽稀 —— 按实际可容纳数量算步长，避免 30 个日期挤成一行
