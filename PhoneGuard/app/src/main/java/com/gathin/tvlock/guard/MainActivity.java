@@ -1654,22 +1654,47 @@ public class MainActivity extends Activity {
         final EditText pwEd = Ui.edit(this, "密码", null, Ui.INPUT_TEXT_PW);
         box.addView(pwEd);
         pwEd.setImeOptions(EditorInfo.IME_ACTION_DONE);
+
+        // 4.4.8：不再用 AlertDialog 自带的 positive/negative 按钮。
+        // 华为 EMUI / 小米 HyperOS 上，自定义 view 对话框的按钮点击回调会被吞掉
+        // （表现为点「登录」弹窗纹丝不动、doLogin 一次都不进）。
+        // 改成弹窗内容里的普通按钮，走和页面上其他按钮完全一样的点击链路。
+        final AlertDialog[] holder = new AlertDialog[1];
+        Runnable submit = () -> {
+            String u = userEd.getText().toString().trim();
+            String p = pwEd.getText().toString().trim();
+            android.util.Log.i("Guard", "login submit clicked u=" + u + " passLen=" + p.length());
+            if (holder[0] != null) {
+                holder[0].dismiss();
+            }
+            doLogin(u, p);
+        };
         pwEd.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
-                doLogin(userEd.getText().toString().trim(), pwEd.getText().toString().trim());
+                submit.run();
                 return true;
             }
             return false;
         });
 
-        new AlertDialog.Builder(this)
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(14), 0, 0);
+        row.addView(Ui.ghost(this, "取消", v -> {
+            if (holder[0] != null) {
+                holder[0].dismiss();
+            }
+        }), new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        okLp.leftMargin = dp(10);
+        row.addView(Ui.primary(this, "登录", v -> submit.run()), okLp);
+        box.addView(row);
+
+        holder[0] = new AlertDialog.Builder(this)
                 .setTitle("登录账号")
                 .setView(box)
-                .setPositiveButton("登录", (d, w) -> doLogin(
-                        userEd.getText().toString().trim(),
-                        pwEd.getText().toString().trim()))
-                .setNegativeButton("取消", null)
-                .show();
+                .create();
+        holder[0].show();
     }
 
     private void doLogin(String u, String p) {
@@ -1680,8 +1705,10 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "登录中…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String err = ConfigSync.login(this, u, p);
+            android.util.Log.i("Guard", "doLogin api -> " + (err == null ? "OK" : ("FAIL " + err)));
             if (err == null) {
                 err = ConfigSync.pull(this);
+                android.util.Log.i("Guard", "doLogin pull -> " + (err == null ? "OK" : ("FAIL " + err)));
             }
             final String e = err;
             runOnUiThread(() -> {
