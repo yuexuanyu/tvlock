@@ -199,6 +199,14 @@ def main():
           str(srv_mod.STORE.subscription(uid))[:100])
 
     # 2.1.12：首年含在装机价里 —— 注册即送一年，不该是 free。
+    # 2.9.57 起：远程命令/改配置需「订阅有效 AND remote_data 功能已开通」双条件。
+    # 本脚本的 5/6 节全程在验证远程命令下发，必须在 setup 里给测试账号开通该功能，
+    # 否则每条命令都被 "远程数据功能未开通/need=remote_data" 拦掉（测试本身过时，
+    # 非服务端回归）。用 feature_grant 而非 start_trial，保证整个用例期间稳定 enabled。
+    srv_mod.STORE.feature_grant(uid, "remote_data", 365)
+    check("remote_data 功能已开通（远程命令前置）",
+          srv_mod.STORE.feature_state(uid, "remote_data").get("enabled") is True,
+          str(srv_mod.STORE.feature_state(uid, "remote_data"))[:100])
 
     code, body, _ = req("POST", "/login",
                          {"username": "parent", "password": "wrong-one"}, port=port)

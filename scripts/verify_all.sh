@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# 统一验证入口（docs/73 P0「每次提交必跑」纪律）。
+#
+# 串起：门禁 qa_g48 → 三端编译 → Python 护栏（signature/pin/api-client）
+#       → 题库同步一致性 → 服务端 e2e 协议验证。
+# 任一环节失败即非零退出，并打印失败环节清单。
+#
+# 不依赖真机、不联网、不发布 OTA，纯本地可跑。真机走查另行按
+# deliverables/真机走查-2026-12-04/README.md 执行。
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home}"
+
+FAILS=()
+run() {
+    local name="$1"; shift
+    echo ""
+    echo "========== $name =========="
+    "$@"
+    local rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "✅ $name  PASS"
+    else
+        echo "❌ $name  FAIL (rc=$rc)"
+        FAILS+=("$name")
+    fi
+}
+
+echo "########## 知守（TVLock）统一验证 ##########"
+echo "ROOT=$ROOT"
+echo "JAVA_HOME=$JAVA_HOME"
+
+# 1. 门禁（红线：qa_g48.sh 一行不改，必须全绿）
+run "门禁 qa_g48.sh" bash scripts/qa_g48.sh
+
+# 2. 三端编译
+for proj in PhoneGuard KioskLauncher PhoneConsole; do
+    run "编译 $proj" bash -c \
+        "cd '$ROOT/$proj' && ./gradlew --no-daemon -q :app:compileReleaseJavaWithJavac"
+done
+
+# 3. Python 护栏
+run "题库签名护栏 test_question_signature.py" python3 tools/test_question_signature.py
+run "PIN 规则护栏 test_pin_rules.py" python3 tools/test_pin_rules.py
+run "ApiClient 契约 test_api_client.py" python3 tools/test_api_client.py
+run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/sync_questiongen.py --check
+
+# 4. 服务端端到端协议
+run "服务端 e2e_test.py" python3 server/e2e_test.py
+
+echo ""
+echo "########## 结果 ##########"
+if [ "${#FAILS[@]}" -eq 0 ]; then
+    echo "✅ 全部通过"
+    exit 0
+else
+    echo "❌ ${#FAILS[@]} 项失败："
+    for f in "${FAILS[@]}"; do echo "   - $f"; done
+    exit 1
+fi

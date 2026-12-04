@@ -172,7 +172,7 @@ bash scripts/qa_phone_assertions.sh
 
 ## 贡献
 
-欢迎提 Issue 与 PR。提交前请确保 `bash scripts/qa_g48.sh` 全绿。
+欢迎提 Issue 与 PR。提交前请跑 `bash scripts/verify_all.sh`（门禁 `qa_g48` + 三端编译 + 题库签名/PIN 规则/ApiClient 契约护栏 + 服务端 e2e 协议验证），全绿再提；该脚本不依赖真机、不联网。真机走查另见 [`deliverables/真机走查-2026-12-04/README.md`](deliverables/真机走查-2026-12-04/README.md)。
 
 **特别注意**：涉及儿童数据、摄像头、家长权限的改动，请额外说明隐私影响。
 
