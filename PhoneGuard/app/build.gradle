@@ -20,6 +20,15 @@ android {
     namespace 'com.gathin.tvlock.guard'
     compileSdk 34
 
+    // P1 公共内核：直接吃共享纯 Java 领域层（不引 Maven 私服/复合构建）。
+    // 注意 shared/core-domain/QuestionGen.java 是真相源模板（首行 package __PKG__），
+    // 不在 src/main/java 下，故不会被编译；两端 app 里的 QuestionGen 由生成脚本产出。
+    sourceSets {
+        main {
+            java.srcDirs += ['../../shared/core-domain/src/main/java']
+        }
+    }
+
     signingConfigs {
         release {
             storeFile rootProject.file(signProps.getProperty('keystore', 'keys/kiosk-release.jks'))

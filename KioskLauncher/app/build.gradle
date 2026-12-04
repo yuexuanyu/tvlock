@@ -22,6 +22,15 @@ android {
     namespace 'com.gathin.tvhome'
     compileSdk 34
 
+    // P1 公共内核：直接吃共享纯 Java 领域层（不引 Maven 私服/复合构建）。
+    // 注意 shared/core-domain/QuestionGen.java 是真相源模板（首行 package __PKG__），
+    // 不在 src/main/java 下，故不会被编译；两端 app 里的 QuestionGen 由生成脚本产出。
+    sourceSets {
+        main {
+            java.srcDirs += ['../../shared/core-domain/src/main/java']
+        }
+    }
+
     // g37：开启 BuildConfig 生成，家长管理页要显示 BuildConfig.VERSION_NAME。
     // （AGP 默认关闭，不加这行编译会找不到 BuildConfig 符号。）
     buildFeatures {

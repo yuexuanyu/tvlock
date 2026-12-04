@@ -1615,8 +1615,7 @@ public final class GateState {
 
     /** 「时 + 分」之和的十进制写法倒过来：49 → "94"，9 → "9"，50 → "05"。 */
     static String reverseSum(int hour, int minute) {
-        String s = String.valueOf(hour + minute);
-        return new StringBuilder(s).reverse().toString();
+        return com.gathin.tvlock.core.PinRules.reverseSum(hour, minute);
     }
 
     /**

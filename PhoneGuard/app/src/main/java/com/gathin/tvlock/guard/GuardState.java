@@ -514,8 +514,7 @@ public final class GuardState {
      * 家长按哪一种都放行，而规则说明、交付卡、电视端一个字都不用改。
      */
     static String reverseSum(int hour, int minute) {
-        String s = String.valueOf(hour + minute);
-        return new StringBuilder(s).reverse().toString();
+        return com.gathin.tvlock.core.PinRules.reverseSum(hour, minute);
     }
 
     /** 一位写法：去掉前导零（"05" → "5"）；本身没有前导零就返回 null。 */
