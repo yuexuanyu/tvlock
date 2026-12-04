@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "id": "math-add-2",
+      "env": {
+        "a": 12,
+        "b": 7
+      }
+    },
+    {
+      "id": "math-add-2",
+      "env": {
+        "b": 7,
+        "a": 12
+      }
+    },
+    {
+      "id": "cn-poem-1",
+      "env": {
+        "word": "春",
+        "line": 3
+      }
+    },
+    {
+      "id": "en-word-3",
+      "env": {
+        "unit": 4,
+        "word": "pear",
+        "idx": 2
+      }
+    },
+    {
+      "id": "find-change",
+      "env": {
+        "paid": 100,
+        "cost": 37,
+        "back": 63
+      }
+    },
+    {
+      "id": "no-var",
+      "env": {}
+    }
+  ],
+  "signatures": [
+    "math-add-2|a=12|b=7",
+    "math-add-2|a=12|b=7",
+    "cn-poem-1|line=3|word=春",
+    "en-word-3|idx=2|unit=4|word=pear",
+    "find-change|back=63|cost=37|paid=100",
+    "no-var"
+  ]
+}
