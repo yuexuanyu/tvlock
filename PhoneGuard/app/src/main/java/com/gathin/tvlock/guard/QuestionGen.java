@@ -1,5 +1,21 @@
 package com.gathin.tvlock.guard;
 
+/**
+ * 【单一真相源】参数化出题器的唯一权威副本（P1 架构重构）。
+ *
+ * <p>手机端（com.gathin.tvlock.guard）与电视端（com.gathin.tvhome）的
+ * QuestionGen.java 由 tools/sync_questiongen.py 从本文件确定性生成，
+ * 只替换第一行 package。禁止手工直接修改两端的生成物——改这里，然后跑：
+ * <pre>
+ *   python3 tools/sync_questiongen.py            # 生成两端
+ *   python3 tools/sync_questiongen.py --check    # CI/门禁校验是否同步
+ * </pre>
+ * <p>这样既满足 qa_g48.sh L791「两端除包名外逐字节相同」与 L794 等
+ * 「实现标记留在 app 层」的约束，又消除两份 864 行手工同步的补丁根源。
+ *
+ * <p>说明：本类读 Android assets，暂依赖 android.content.Context，
+ * 纯 Java 领域抽取（Context→InputStream 抽象）留待后续阶段评估。
+ */
 import android.content.Context;
 
 import org.json.JSONArray;
