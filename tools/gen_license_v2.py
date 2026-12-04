@@ -11,7 +11,8 @@
 上线前安全审计判 NO-GO 的主因之一。
 
 v2 改成 **ECDSA P-256 签名**：APK 里只有公钥（只能验、不能签），私钥只存在于
-本机 tools/keys/lic_v2_priv.json，且 tools/ 被 scripts/package.sh 排除在交付包外。
+本机 keys-rotated/lic_v2_priv.json（已 .gitignore，可用环境变量 TVLOCK_LIC_KEY
+指定），且 tools/ 被 scripts/package.sh 排除在交付包外。
 
 ────────────────────────────────────────────────────────────────────────────
 码的格式
@@ -127,7 +128,15 @@ def spki(pub_xy):
 # ────────────────────────── 密钥 ──────────────────────────
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KEY_PATH = os.path.join(HERE, "keys", "lic_v2_priv.json")
+ROOT = os.path.dirname(HERE)
+
+# 私钥只存本机、绝不入库：优先环境变量，其次仓库根的 keys-rotated/（已 .gitignore）。
+# 旧路径 tools/keys/ 仅作向后兼容回退，新装一律用 keys-rotated/。
+_legacy = os.path.join(HERE, "keys", "lic_v2_priv.json")
+_default = os.path.join(ROOT, "keys-rotated", "lic_v2_priv.json")
+KEY_PATH = os.environ.get("TVLOCK_LIC_KEY") or (
+    _default if os.path.isfile(_default) else _legacy
+)
 
 
 def load_key():

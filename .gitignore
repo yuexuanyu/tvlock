@@ -37,3 +37,6 @@ keys-rotated/
 node_modules/
 **/node_modules/
 教学资料/
+
+# 签发私钥（绝不入库）
+tools/keys/

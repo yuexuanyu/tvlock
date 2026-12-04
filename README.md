@@ -1,7 +1,12 @@
-# 答题锁（TVLock）· 儿童屏幕时间管理
+# 知守（ZhiShou · TVLock）· 儿童答题锁与屏幕时间管理
 
-> 一个可自建的儿童屏幕时间管理系统：看视频前先答对几道题，久看重视频前强制休息眼睛。
-> 覆盖 **电视 / 手机 / 服务端** 三端，支持远程看护、摄像头坐姿距离检测。
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Server-green.svg)]()
+
+> 一个可自建的儿童屏幕时间管理系统（又常被称作「答题锁」「题了个题」）：看视频前先答对几道题，久看前强制休息眼睛。
+> 覆盖 **电视 / 手机 / 服务端** 三端，支持远程看护、摄像头坐姿距离检测与闯关式学习地图。
+
+> 关键词 / Keywords：知守 · 答题锁 · 题了个题 · 儿童屏幕时间 · 儿童看电视答题 · 学习打卡 · 闯关地图 · 家长管控 · Kids screen time · answer-to-unlock · StudyOnTV alternative
 
 ---
 
@@ -24,7 +29,7 @@
 ### 三个核心机制
 
 **1. 学习型门槛**
-到点弹出的题目来自真实题库（**2467 道**，覆盖小学各年级/科目），与孩子当前学习进度匹配。答错不惩罚，而是**给出讲解**——把"放松时刻"变成一次微学习。
+到点弹出的题目来自真实题库（**4300+ 道**，覆盖小学各年级/科目），与孩子当前学习进度匹配。答错不惩罚，而是**给出讲解**——把"放松时刻"变成一次微学习。
 
 **2. 强制护眼休息**
 按累计观看时长触发全屏休息页，分三阶段引导：①放下手机 → ②看远处数数 → ③休息中。摄像头检测到还在盯屏幕时**不开始计时**，防止"假装休息"。
@@ -130,7 +135,7 @@ bash scripts/qa_phone_assertions.sh
 - 摄像头画面**只在本机推理**，不录制、不上传、不保存截图；关掉开关立即停止取帧。
 - 题库数据仅下发题目内容，不含任何儿童个人信息。
 - 支持账号注销与儿童数据删除（个保法第 47 条留存期限清理）。
-- 详细隐私说明见 `docs/40-隐私政策.md`。
+- 详细隐私说明见 [`docs/40-儿童个人信息处理规则与隐私政策.md`](docs/40-儿童个人信息处理规则与隐私政策.md)。
 
 ---
 
@@ -175,4 +180,4 @@ bash scripts/qa_phone_assertions.sh
 
 ## 致谢
 
-电视端基于 [CleanYourTV](https://github.com/) 启动器思路改造；姿态识别使用 [MediaPipe](https://mediapipe.dev/)，相机使用 [CameraX](https://developer.android.com/jetpack/androidx/releases/camera)。
+产品思路上参考了 [StudyOnTV（题了个题）](https://github.com/chadyi/StudyOnTV) 的「先答题解锁观看时长」机制——本项目为独立实现，未复制其代码或数据。姿态识别使用 [MediaPipe](https://mediapipe.dev/)，相机使用 [CameraX](https://developer.android.com/jetpack/androidx/releases/camera)。
