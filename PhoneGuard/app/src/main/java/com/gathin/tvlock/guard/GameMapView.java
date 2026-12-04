@@ -658,8 +658,14 @@ public final class GameMapView extends View {
                 float dx = lv.x - x;
                 float dy = lv.y - y;
                 float d = dx * dx + dy * dy;
-                // 热区与绘制圆心一致，并略放大以覆盖当前关呼吸时的 1.10x 半径。
-                float reach = lv.r * 1.14f + KidsUi.dp(ctx, 8);
+                // 4.4.10：热区与绘制圆心一致，但对齐 Android 无障碍最小触控目标 48dp。
+                // 原先 lv.r(27dp)*1.14+8dp ≈ 39dp 半径，真机走查时手指多次点不中「当前关」
+                // 的大播放按钮（按钮画得比 lv.r 大、且呼吸到 1.10x）。热区放大到至少 56dp
+                // 半径，并对「当前可闯的下一关」再放宽，孩子点整块发光区域都能进。
+                float reach = Math.max(KidsUi.dp(ctx, 56), lv.r * 1.5f + KidsUi.dp(ctx, 16));
+                if (lv.current && !lv.locked) {
+                    reach = Math.max(reach, KidsUi.dp(ctx, 72));
+                }
                 if (d <= reach * reach && d < best) {
                     best = d;
                     hit = lv;

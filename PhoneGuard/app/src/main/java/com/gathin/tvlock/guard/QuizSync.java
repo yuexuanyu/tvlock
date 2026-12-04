@@ -102,6 +102,15 @@ public final class QuizSync {
 
     /** 异步拉取，立即返回。任何异常都吞掉，只记结果。 */
     public static void requestSync(final Context ctx, final boolean force) {
+        requestSync(ctx, force, null);
+    }
+
+    /**
+     * 4.4.10：带完成回调的异步拉取。回调在**主线程**执行，无论成功失败都会调一次。
+     * 题库 4300+ 题下载可能超过 3.5 秒，原先 UI 靠 postDelayed(3500) 猜时间刷新，
+     * 大包没下完就刷新导致「仍显示尚未同步」；改为同步真正结束后再回调刷新。
+     */
+    public static void requestSync(final Context ctx, final boolean force, final Runnable onDone) {
         final Context app = ctx.getApplicationContext();
         Thread t = new Thread(new Runnable() {
             @Override
@@ -110,6 +119,10 @@ public final class QuizSync {
                     doSync(app, force);
                 } catch (Throwable e) {
                     record(app, "失败：" + shortReason(e));
+                } finally {
+                    if (onDone != null) {
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(onDone);
+                    }
                 }
             }
         }, "quiz-sync");

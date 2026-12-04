@@ -107,6 +107,9 @@ public class KidsHomeActivity extends Activity {
     private int todayDone = 0;
     /** 当天已经结算过星星的任务数，防重复保存刷星。 */
     private int starsSettledToday = 0;
+    /** 4.4.10：登录状态条构建时的登录态。家长在账号 tab 登录后返回本页，
+     *  onResume 若发现登录态变了就重建 UI，否则顶部红条一直不刷新。 */
+    private boolean loginStripState = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -146,6 +149,14 @@ public class KidsHomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 4.4.10：家长在账号 tab 登录后返回，登录态已变 → 重建整页让顶部状态条刷新
+        // （addLoginStrip 只在 buildUi 时读一次，原先要 force-stop 重启才显示已登录）。
+        if (ConfigSync.loggedIn(this) != loginStripState) {
+            loadProfile();
+            buildUi();
+            refreshProgress();
+            refreshPractices();
+        }
         // 2.9.68：闯关首页也属于"闯关场景"——孩子在这里取名字、选科目、看排行，
         // 都是学习行为，不该被强制知守打断。真机实测：不豁免时 QuizActivity
         // 会直接盖住闯关首页，孩子根本进不去。
@@ -213,6 +224,7 @@ public class KidsHomeActivity extends Activity {
      */
     private void addLoginStrip(boolean toolMode) {
         boolean logged = ConfigSync.loggedIn(this);
+        loginStripState = logged;  // 4.4.10：记录本次构建的登录态，onResume 比对
         // 3.9.25：整行改成「账号信息 + 右侧⚙️小圆按钮」。家长入口不再悬浮在
         // frame 右上角（会压住英雄卡片的圆角/光晕），而是并进这条状态栏，好看且不挡角。
         LinearLayout bar = new LinearLayout(this);

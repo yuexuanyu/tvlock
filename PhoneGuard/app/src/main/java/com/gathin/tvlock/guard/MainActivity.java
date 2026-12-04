@@ -1123,13 +1123,16 @@ public class MainActivity extends Activity {
 
         box().addView(Ui.ghost(this, "立即同步题库", v -> {
             QuestionBank.setRemote(QuizSync.loadCached(this));
-            QuizSync.requestSync(this, true);
             Toast.makeText(this, "正在同步…", Toast.LENGTH_SHORT).show();
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                QuestionBank.setRemote(QuizSync.loadCached(this));
-                refresh();
-                Toast.makeText(this, QuizSync.lastResult(this), Toast.LENGTH_LONG).show();
-            }, 3500);
+            // 4.4.10：不再用 postDelayed(3500) 猜下载时间——题库 4300+ 题大包可能更久，
+            // 猜早了就一直显示「尚未同步」。改为同步真正结束后回调里刷新。
+            QuizSync.requestSync(this, true, () -> {
+                if (!isFinishing()) {
+                    QuestionBank.setRemote(QuizSync.loadCached(this));
+                    refresh();
+                    Toast.makeText(this, QuizSync.lastResult(this), Toast.LENGTH_LONG).show();
+                }
+            });
         }));
 
         box().addView(Ui.ghost(this, "重置今日统计", v -> {
@@ -3356,6 +3359,16 @@ public class MainActivity extends Activity {
     }
 
     private void showLearningStatus() {
+        // 4.4.10：未登录时 challengeGet 会 401 抛异常，原先只有一闪而过的 Toast，
+        // 走查时表现为「点了没反应」。改为明确的 dialog 提示。
+        if (!ConfigSync.loggedIn(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("请先登录账号")
+                    .setMessage("学习掌握清单需要从云端拉取记录。请家长先在「账号」栏登录，再来做题。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
         Toast.makeText(this, "正在整理掌握情况…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String body;
