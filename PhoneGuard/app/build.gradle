@@ -25,7 +25,8 @@ android {
     // 不在 src/main/java 下，故不会被编译；两端 app 里的 QuestionGen 由生成脚本产出。
     sourceSets {
         main {
-            java.srcDirs += ['../../shared/core-domain/src/main/java']
+            java.srcDirs += ['../../shared/core-domain/src/main/java',
+                             '../../shared/core-data/src/main/java']
         }
     }
 

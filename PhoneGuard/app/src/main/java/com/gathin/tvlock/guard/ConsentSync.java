@@ -128,54 +128,17 @@ public final class ConsentSync {
         }
     }
 
+    // P2：transport 委托给公共 ApiClient（超时/错误流/UTF-8/finally disconnect 单一真相源）。
+    // 私有方法签名保持不变，ConsentSync 的业务语义（best-effort、无 401/验签）完全不变。
     private static String httpGet(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(TIMEOUT);
-            c.setReadTimeout(TIMEOUT);
-            InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in == null) {
-                return "";
-            }
-            return readAll(in);
-        } finally {
-            c.disconnect();
-        }
+        return com.gathin.tvlock.core.ApiClient.get(url, TIMEOUT);
     }
 
     private static String httpPost(String url, String json, String tok) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(TIMEOUT);
-            c.setReadTimeout(TIMEOUT);
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            c.setRequestProperty("X-Account-Token", tok);
-            java.io.OutputStream os = c.getOutputStream();
-            try {
-                os.write(json.getBytes(UTF8));
-            } finally {
-                os.close();
-            }
-            InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in == null) {
-                return "";
-            }
-            return readAll(in);
-        } finally {
-            c.disconnect();
-        }
+        return com.gathin.tvlock.core.ApiClient.postJson(url, json, "X-Account-Token", tok, TIMEOUT);
     }
 
     private static String readAll(InputStream in) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            bos.write(buf, 0, n);
-        }
-        in.close();
-        return new String(bos.toByteArray(), UTF8);
+        return com.gathin.tvlock.core.ApiClient.readAll(in);
     }
 }
