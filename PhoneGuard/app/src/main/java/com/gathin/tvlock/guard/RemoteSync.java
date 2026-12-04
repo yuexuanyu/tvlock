@@ -6,13 +6,6 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.Charset;
-
 /**
  * 手机端远程通道：每 30 秒向服务端报一次状态，顺手取回待执行命令。
  *
@@ -35,7 +28,6 @@ import java.nio.charset.Charset;
 public final class RemoteSync {
 
     private static final String TAG = "RemoteSync";
-    private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int TIMEOUT = 12000;
 
     private RemoteSync() {
@@ -178,64 +170,14 @@ public final class RemoteSync {
         return o;
     }
 
+    // P2：transport 委托给公共 ApiClient（超时/认证头/错误流/UTF-8/finally disconnect
+    // 单一真相源）。私有方法签名不变；门禁锁定的 crash 上报 / drain / crash_ack 语义全在
+    // buildState/syncNow 里，本改动不触碰。
     private static String get(String url, String tok) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(TIMEOUT);
-            c.setReadTimeout(TIMEOUT);
-            c.setRequestProperty("X-Account-Token", tok);
-            InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in == null) {
-                return "";
-            }
-            try {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    bos.write(buf, 0, n);
-                }
-                return new String(bos.toByteArray(), UTF8);
-            } finally {
-                in.close();
-            }
-        } finally {
-            c.disconnect();
-        }
+        return com.gathin.tvlock.core.ApiClient.get(url, "X-Account-Token", tok, TIMEOUT);
     }
 
     private static String post(String url, String json, String tok) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(TIMEOUT);
-            c.setReadTimeout(TIMEOUT);
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            c.setRequestProperty("X-Account-Token", tok);
-            OutputStream os = c.getOutputStream();
-            try {
-                os.write(json.getBytes(UTF8));
-            } finally {
-                os.close();
-            }
-            InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in == null) {
-                return "";
-            }
-            try {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    bos.write(buf, 0, n);
-                }
-                return new String(bos.toByteArray(), UTF8);
-            } finally {
-                in.close();
-            }
-        } finally {
-            c.disconnect();
-        }
+        return com.gathin.tvlock.core.ApiClient.postJson(url, json, "X-Account-Token", tok, TIMEOUT);
     }
 }

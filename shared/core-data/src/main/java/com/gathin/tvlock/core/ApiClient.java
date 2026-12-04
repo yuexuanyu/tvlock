@@ -48,12 +48,26 @@ public final class ApiClient {
         return new String(bos.toByteArray(), UTF8);
     }
 
-    /** GET。响应码 >= 400 时读 errorStream，无流时返回空串。 */
+    /** GET（无认证头）。 */
     public static String get(String url, int timeoutMs) throws Exception {
+        return get(url, null, null, timeoutMs);
+    }
+
+    /**
+     * GET（可选认证头）。
+     *
+     * @param headerName 认证头名（如 X-Account-Token）；为 null/空则不设置
+     * @param token      认证头值；为 null/空则不设置
+     */
+    public static String get(String url, String headerName, String token, int timeoutMs)
+            throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
+            if (headerName != null && !headerName.isEmpty() && token != null && !token.isEmpty()) {
+                c.setRequestProperty(headerName, token);
+            }
             InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
             return readAll(in);
         } finally {
