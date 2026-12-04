@@ -50,7 +50,7 @@ public final class LicenseV2 {
      * 换密钥必须同时跑 {@code python3 tools/gen_license_v2.py --init --force} 并替换本常量。
      */
     private static final String PUB_KEY_B64 =
-            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEXyrEX8mc8/Vb4bVcSmdPKLG1pgsTxtYHk4NHeDhZzDLfY7frYsX8XX0SOzmlCxGZ4PG9iHpQGEd+/ao4uDQ6mw==";
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWOFDZ7omW4SHbSZFOl0ywM0S5+ZrbrrUkDBFa16EQY90O1vR2YZBSnNp/l809Sb2ixMszV8eomCgLLvLjPIfnQ==";
 
     /** 失败原因分类，与 {@link LicenseCrypto.Verify.Kind} 一一对应，方便上层统一处理。 */
     public enum Kind {OK, BAD_FORMAT, BAD_MACHINE, EXPIRED}
