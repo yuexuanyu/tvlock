@@ -96,13 +96,21 @@ public class DebugReceiver extends BroadcastReceiver {
                 final int[] cidHolder = {sp.getInt("kid_child_id", 0)};
                 final String subj = intent.getStringExtra("subject");
                 final String grade = intent.getStringExtra("grade");
-                // PM clear 后 token 会丢，这里注入 curl 验证过的已知 token，
-                // 真机自测不需要再手动走 MainActivity 登录 dialog
+                // P6 安全：仓库已公开，禁止在源码里硬编码任何可用 token。
+                // 真机自测需要 token 时，由广播方通过 --es token <值> 显式传入；
+                // 不传则不注入，走正常登录流程。
                 if (ConfigSync.token(ctx).isEmpty()) {
-                    String tok = "EFpv1e1cZMXpfEsSmdt7PB3_nBuFoHQhjBTykejnmF8";
-                    sp.edit().putString("account_token", tok)
-                            .putString("account_user", "guardtest01").apply();
-                    android.util.Log.i("Guard", "DEBUG challenge_start token injected");
+                    String tok = intent.getStringExtra("token");
+                    if (tok != null && !tok.isEmpty()) {
+                        String user = intent.getStringExtra("user");
+                        sp.edit().putString("account_token", tok)
+                                .putString("account_user",
+                                        (user == null || user.isEmpty()) ? "guardtest01" : user)
+                                .apply();
+                        android.util.Log.i("Guard", "DEBUG challenge_start token injected from intent");
+                    } else {
+                        android.util.Log.w("Guard", "DEBUG challenge_start: no token, 请先登录");
+                    }
                 }
                 new Thread(() -> {
                     int cid = cidHolder[0];
