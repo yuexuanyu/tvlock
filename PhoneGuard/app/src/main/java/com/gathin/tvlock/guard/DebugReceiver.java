@@ -78,6 +78,26 @@ public class DebugReceiver extends BroadcastReceiver {
                 GuardState.setWindowLimitOn(ctx, false);
                 WindowLockOverlay.hide();
                 break;
+            case "window_lock_state":
+                // P3-c 四态验证：只设窗口超限状态、不弹浮层，让 onTick 决策段自己走 WINDOW_LOCK 分支
+                GuardState.setWindowHours(ctx, 1);
+                GuardState.setWindowMinutes(ctx, 1);
+                GuardState.setWindowLimitOn(ctx, true);
+                GuardState.noteWindowWatch(ctx, 3 * 60_000L);
+                android.util.Log.i("Guard", "DEBUG窗口锁状态 exceeded=" + GuardState.windowExceeded(ctx));
+                break;
+            case "schedule_lock_state":
+                // P3-c 四态验证：MODE_LOCK_IN + 全天允许 → allowedNow=true → 时段锁命中
+                // 只设状态、不弹浮层，让 onTick 决策段自己走 SCHEDULE_LOCK 分支
+                GuardState.setScheduleMode(ctx, GuardState.MODE_LOCK_IN);
+                for (int d = 0; d < 7; d++) GuardState.setDaySlots(ctx, d, true);
+                GuardState.setScheduleOn(ctx, true);
+                android.util.Log.i("Guard", "DEBUG时段锁状态 lockedNow=" + GuardState.scheduleLockedNow(ctx));
+                break;
+            case "schedule_clear":
+                GuardState.setScheduleOn(ctx, false);
+                QuizOverlay.hideScheduleLock();
+                break;
             case "close":
                 QuizOverlay.hide();
                 RestOverlay.hide();
