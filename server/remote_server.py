@@ -1698,6 +1698,7 @@ class Store:
 # @inline:store_quiz:end
 
     # ---------- 2.9.52 功能级授权（会员制） ----------
+# @inline:store_feature:begin
     # 基础功能（计时、答题、休息）永久免费；
     # 两个高级功能需要会员开通或 7 天免费试用：
     #   camera_guard 摄像头距离/姿势检测
@@ -1768,6 +1769,7 @@ class Store:
 
     def features_all(self, account_id):
         return {f: self.feature_state(account_id, f) for f in self.FEATURES}
+# @inline:store_feature:end
 
     # ---------- 2.2.7 账号级统一配置 ----------
     CONFIG_KEYS = ("grade", "subjects", "watch_minutes", "questions_per_round",
