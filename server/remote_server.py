@@ -2051,6 +2051,7 @@ class Store:
                 print("[fix] 三分学情历史回填 %d 条" % nback, flush=True)
 
     # ---------- 账号 ----------
+# @inline:store_account:begin
     def account_count(self):
         with self.lock, self.conn() as c:
             return c.execute("SELECT COUNT(*) n FROM accounts").fetchone()["n"]
@@ -2171,8 +2172,10 @@ class Store:
                 if cur.rowcount:
                     removed[t] = cur.rowcount
         return removed
+# @inline:store_account:end
 
     # ---------- 设备 ----------
+# @inline:store_device:begin
     def device(self, dev_id):
         with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM devices WHERE id=?", (dev_id,)).fetchone()
@@ -2312,6 +2315,7 @@ class Store:
                 "UPDATE devices SET account_id=NULL, bind_code=NULL, bind_exp=0 WHERE id=?",
                 (dev_id,))
             return cur.rowcount > 0
+# @inline:store_device:end
 
     # ---------- 2.2.4 手机端 OTA ----------
     def set_app_release(self, channel, vc, vn, url, sha, size):
