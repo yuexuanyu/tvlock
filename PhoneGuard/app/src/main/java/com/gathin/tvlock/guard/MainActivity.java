@@ -662,6 +662,57 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 5; i++) {
             makePage(i);
         }
+        buildDataPage();
+        buildConfigPage();
+        buildAppPage();
+        buildDiagPage();
+        buildVisionPage();
+        // 2.3.3：四栏真正分页。上面 14 个分区通过 page 变量被分发到四个容器，
+        // 每栏是一个独立的可滚动页；TabBar 切栏时直接换 View，不是锚点跳转。
+        // 注意：变量引用（statusView / minutesEdit / selfCheckBox 等）在 buildUi 时
+        // 一次性绑定完，切栏只换显示，不会重建控件 —— 所以 refresh() 依然生效。
+        tabBar = new TabBar(this);
+        tabBar.bind((tab, container) -> {
+            container.setVisibility(android.view.View.GONE);
+            android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
+            ScrollView sv = pageScroller[tab];
+            if (sv == null) {
+                // 理论上不会发生；兜底也给一个能用的空页，绝不返回 null
+                sv = makePage(tab);
+            }
+            // View 只能有一个父容器：切栏回来时要先从旧 holder 摘下来
+            if (sv.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) sv.getParent()).removeView(sv);
+            }
+            holder.addView(sv, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+            return holder;
+        }, TabBar.TAB_DATA);
+        // 3.9.33 平板/横屏：家长端内容限宽居中，避免一行横跨整屏
+        View tabView = tabBar.view();
+        if (KidsUi.isWide(this)) {
+            FrameLayout wrap = new FrameLayout(this);
+            wrap.setBackgroundColor(Ui.BG);
+            int wDp = (int) (getResources().getDisplayMetrics().widthPixels
+                    / getResources().getDisplayMetrics().density);
+            int maxDp = wDp >= 900 ? 760 : 640;
+            int limit = (int) (maxDp * getResources().getDisplayMetrics().density);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    Math.min(getResources().getDisplayMetrics().widthPixels, limit),
+                    FrameLayout.LayoutParams.MATCH_PARENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+            tabView.setLayoutParams(lp);
+            wrap.addView(tabView);
+            setContentView(wrap);
+        } else {
+            setContentView(tabView);
+        }
+        refresh();
+    }
+
+    private void buildDataPage() {
+        page = TabBar.TAB_DATA;
         // ── 顶部状态卡（2.2.11）：产品化的第一屏 ──
         LinearLayout hero = Ui.card(this);
         hero.setBackground(Ui.round(Ui.CARD, 22, this));
@@ -736,152 +787,15 @@ public class MainActivity extends Activity {
         // 4.2.0：云端(闯关/每日练习)+本地(答题锁)合并的全量趋势周报
         box().addView(Ui.ghost(this, "📈 学习趋势周报（近 30 天）", v -> showTrend()));
 
-        // ── 账号（电视和手机同一份配置）──
-        page = TabBar.TAB_APP;
-        box().addView(Ui.header(this, "账号"));
-        accountInfo = new TextView(this);
-        accountInfo.setTextSize(13);
-        accountInfo.setLineSpacing(dp(3), 1f);
-        accountInfo.setPadding(0, dp(2), 0, dp(6));
-        accountInfo.setTextColor(P_SUB);
-        box().addView(accountInfo);
+        // ── 免打扰（3.9.22：家长反馈老找不到，从「设置」移到「今日」概览栏，紧跟详细状态之后）──
+        page = TabBar.TAB_DATA;
+        box().addView(Ui.header(this, "免打扰"));
+        pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
+        box().addView(pauseBtn);
 
-        loginBox = new LinearLayout(this);
-        loginBox.setOrientation(LinearLayout.VERTICAL);
-        loginBox.addView(Ui.primary(this, "登录账号", v -> showLoginDialog()));
-        loginBox.addView(Ui.ghost(this, "没有账号？点这里注册（新用户免费试用 7 天）",
-                v -> showRegisterDialog()));
-        box().addView(loginBox);
-        box().addView(Ui.ghost(this, "会员中心（查看订阅与会员功能）", v ->
-                startActivity(new Intent(MainActivity.this, MembershipActivity.class))));
+    }
 
-        box().addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
-        box().addView(Ui.ghost(this, "退出登录", v -> {
-            ConfigSync.logout(this);
-            refresh();
-            Toast.makeText(this, "已退出，本地规则保留", Toast.LENGTH_SHORT).show();
-        }));
-
-        // 合规 P0：排行榜上榜必须家长显式授权。默认关闭，且不再依赖是否绑定电视——
-        // 没有电视的家庭也要能看到这个开关，否则家长永远无法完成授权。
-        // 3.9.10：从 renderDevices 的设备卡循环里挪到这里（每个账号固定可见一处）。
-        {
-            LinearLayout boardCard = Ui.card(this);
-            boardCard.addView(Ui.title(this, "隐私与榜单"));
-            Switch boardSw = new Switch(this);
-            boardSw.setText("允许孩子上排行榜（家长授权）");
-            boardSw.setTextSize(14);
-            boardSw.setChecked(GuardState.leaderboardOptIn(this));
-            boardSw.setOnCheckedChangeListener((b, on) -> {
-                GuardState.setLeaderboardOptIn(this, on);
-                // 立即把授权状态同步到服务端，避免要等孩子下次闯关才生效。
-                new Thread(() -> {
-                    try {
-                        android.content.SharedPreferences p =
-                                getSharedPreferences("guard", MODE_PRIVATE);
-                        int cid = p.getInt("kid_child_id", 0);
-                        if (cid <= 0) {
-                            runOnUiThread(() -> Toast.makeText(this,
-                                    "已本地保存，孩子建档后同步到榜单",
-                                    Toast.LENGTH_SHORT).show());
-                            return;
-                        }
-                        org.json.JSONObject req = new org.json.JSONObject();
-                        req.put("child_id", cid);
-                        req.put("nickname", p.getString("kid_nickname", "小朋友"));
-                        req.put("avatar_id", p.getString("kid_avatar", "fox_01"));
-                        req.put("grade", p.getString("kid_grade", "一年级"));
-                        req.put("leaderboard_opt_in", on);
-                        ConfigSync.challengePost(this,
-                                "/api/v1/child/profile", req.toString());
-                        runOnUiThread(() -> Toast.makeText(this,
-                                on ? "已开启：孩子可上榜，排行榜可见"
-                                   : "已关闭：孩子不再出现在排行榜",
-                                Toast.LENGTH_SHORT).show());
-                    } catch (Exception e) {
-                        runOnUiThread(() -> Toast.makeText(this,
-                                "已本地保存，联网后同步到榜单",
-                                Toast.LENGTH_SHORT).show());
-                    }
-                }).start();
-            });
-            boardSw.setPadding(0, dp(6), 0, dp(8));
-            boardCard.addView(boardSw);
-            box().addView(boardCard);
-        }
-
-        // ── 远程管理（方案A：归入「设备」栏 TAB_DIAG，与权限/自检相邻）──
-        page = TabBar.TAB_DIAG;
-        box().addView(Ui.header(this, "远程管理"));
-        deviceSummary = new TextView(this);
-        deviceSummary.setTextSize(13);
-        deviceSummary.setLineSpacing(dp(3), 1f);
-        deviceSummary.setPadding(0, dp(2), 0, dp(6));
-        deviceSummary.setTextColor(P_SUB);
-        box().addView(deviceSummary);
-
-        deviceBox = new LinearLayout(this);
-        deviceBox.setOrientation(LinearLayout.VERTICAL);
-        box().addView(deviceBox);
-
-        box().addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
-        // 2.9.57：远程数据是会员功能，家长需要一个能看到状态、能开试用的入口
-        remoteDataBtn = Ui.ghost(this, "", v -> onRemoteDataTrial());
-        box().addView(remoteDataBtn);
-
-        // ── 自检（2.3.2）：家长自己就能看出「为什么不提醒」 ──
-        page = TabBar.TAB_DIAG;
-        box().addView(Ui.header(this, "自检（为什么不提醒）"));
-        TextView selfTip = new TextView(this);
-        selfTip.setTextSize(12);
-        selfTip.setTextColor(P_SUB);
-        selfTip.setText("逐项检查；红的点一下就能跳到对应的系统设置。改完回来自动刷新。");
-        selfTip.setPadding(dp(4), 0, dp(4), dp(8));
-        box().addView(selfTip);
-        selfCheckBox = new LinearLayout(this);
-        selfCheckBox.setOrientation(LinearLayout.VERTICAL);
-        box().addView(selfCheckBox);
-
-        // ── 权限 ──
-        page = TabBar.TAB_DIAG;
-        box().addView(Ui.header(this, "权限"));
-        permView = new TextView(this);
-        permView.setTextSize(13);
-        permView.setPadding(dp(4), dp(6), dp(4), dp(6));
-        permView.setTextColor(P_SUB);
-        box().addView(permView);
-        box().addView(Ui.ghost(this, "检查 / 去授权", v -> {
-            if (!Settings.canDrawOverlays(this)) {
-                openSettingsInternal(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } else {
-                Toast.makeText(this, "悬浮窗权限已允许", Toast.LENGTH_SHORT).show();
-            }
-        }));
-        // 2.9.0：无障碍服务授权入口。横屏全屏/游戏场景靠它稳定顶起答题页，
-        // 没有它就只能退回通知提醒（在 MIUI 上通知可能不弹全屏）。
-        box().addView(Ui.ghost(this, "无障碍权限（横屏弹题更稳）", v -> {
-            if (QuizAccessibilityService.isReady()) {
-                Toast.makeText(this, "无障碍服务已开启", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            new AlertDialog.Builder(this)
-                    .setTitle("开启无障碍服务")
-                    .setMessage("开启后，横屏看视频或玩游戏到点时，"
-                            + "答题页能稳定弹出（Android 10 起普通应用无法从后台打开页面）。\n\n"
-                            + "本服务只感知当前用哪个应用，不读取、不记录、不上传任何屏幕内容。"
-                            + "\n\n在接下来的系统设置页里找到「知守」并打开即可。")
-                    .setPositiveButton("去开启", (d, w) -> {
-                        try {
-                            openSettingsInternal(new Intent(
-                                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                        } catch (Throwable ignored) {
-                        }
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
-        }));
-
+    private void buildConfigPage() {
         // ── 规则 ──
         page = TabBar.TAB_CONFIG;
         box().addView(Ui.header(this, "规则"));
@@ -942,12 +856,6 @@ public class MainActivity extends Activity {
             refresh();
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }));
-
-        // ── 免打扰（3.9.22：家长反馈老找不到，从「设置」移到「今日」概览栏，紧跟详细状态之后）──
-        page = TabBar.TAB_DATA;
-        box().addView(Ui.header(this, "免打扰"));
-        pauseBtn = Ui.ghost(this, "", v -> showPauseMenu());
-        box().addView(pauseBtn);
 
         // ── 家长口令（方案A：补上设置入口——此前 showSetPinDialog 有定义无调用，家长改不了口令）──
         page = TabBar.TAB_CONFIG;
@@ -1116,6 +1024,83 @@ public class MainActivity extends Activity {
         }));
 
         box().addView(adv);
+    }
+
+    private void buildAppPage() {
+        // ── 账号（电视和手机同一份配置）──
+        page = TabBar.TAB_APP;
+        box().addView(Ui.header(this, "账号"));
+        accountInfo = new TextView(this);
+        accountInfo.setTextSize(13);
+        accountInfo.setLineSpacing(dp(3), 1f);
+        accountInfo.setPadding(0, dp(2), 0, dp(6));
+        accountInfo.setTextColor(P_SUB);
+        box().addView(accountInfo);
+
+        loginBox = new LinearLayout(this);
+        loginBox.setOrientation(LinearLayout.VERTICAL);
+        loginBox.addView(Ui.primary(this, "登录账号", v -> showLoginDialog()));
+        loginBox.addView(Ui.ghost(this, "没有账号？点这里注册（新用户免费试用 7 天）",
+                v -> showRegisterDialog()));
+        box().addView(loginBox);
+        box().addView(Ui.ghost(this, "会员中心（查看订阅与会员功能）", v ->
+                startActivity(new Intent(MainActivity.this, MembershipActivity.class))));
+
+        box().addView(Ui.ghost(this, "立即同步配置", v -> doSyncConfig()));
+        box().addView(Ui.ghost(this, "退出登录", v -> {
+            ConfigSync.logout(this);
+            refresh();
+            Toast.makeText(this, "已退出，本地规则保留", Toast.LENGTH_SHORT).show();
+        }));
+
+        // 合规 P0：排行榜上榜必须家长显式授权。默认关闭，且不再依赖是否绑定电视——
+        // 没有电视的家庭也要能看到这个开关，否则家长永远无法完成授权。
+        // 3.9.10：从 renderDevices 的设备卡循环里挪到这里（每个账号固定可见一处）。
+        {
+            LinearLayout boardCard = Ui.card(this);
+            boardCard.addView(Ui.title(this, "隐私与榜单"));
+            Switch boardSw = new Switch(this);
+            boardSw.setText("允许孩子上排行榜（家长授权）");
+            boardSw.setTextSize(14);
+            boardSw.setChecked(GuardState.leaderboardOptIn(this));
+            boardSw.setOnCheckedChangeListener((b, on) -> {
+                GuardState.setLeaderboardOptIn(this, on);
+                // 立即把授权状态同步到服务端，避免要等孩子下次闯关才生效。
+                new Thread(() -> {
+                    try {
+                        android.content.SharedPreferences p =
+                                getSharedPreferences("guard", MODE_PRIVATE);
+                        int cid = p.getInt("kid_child_id", 0);
+                        if (cid <= 0) {
+                            runOnUiThread(() -> Toast.makeText(this,
+                                    "已本地保存，孩子建档后同步到榜单",
+                                    Toast.LENGTH_SHORT).show());
+                            return;
+                        }
+                        org.json.JSONObject req = new org.json.JSONObject();
+                        req.put("child_id", cid);
+                        req.put("nickname", p.getString("kid_nickname", "小朋友"));
+                        req.put("avatar_id", p.getString("kid_avatar", "fox_01"));
+                        req.put("grade", p.getString("kid_grade", "一年级"));
+                        req.put("leaderboard_opt_in", on);
+                        ConfigSync.challengePost(this,
+                                "/api/v1/child/profile", req.toString());
+                        runOnUiThread(() -> Toast.makeText(this,
+                                on ? "已开启：孩子可上榜，排行榜可见"
+                                   : "已关闭：孩子不再出现在排行榜",
+                                Toast.LENGTH_SHORT).show());
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this,
+                                "已本地保存，联网后同步到榜单",
+                                Toast.LENGTH_SHORT).show());
+                    }
+                }).start();
+            });
+            boardSw.setPadding(0, dp(6), 0, dp(8));
+            boardCard.addView(boardSw);
+            box().addView(boardCard);
+        }
+
         // ── 题库（方案A：归入「我的」栏 TAB_APP，与账号/关于/说明相邻）──
         page = TabBar.TAB_APP;
         box().addView(Ui.header(this, "题库"));
@@ -1187,6 +1172,84 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, dp(20));
         box().addView(note);
 
+    }
+
+    private void buildDiagPage() {
+        // ── 远程管理（方案A：归入「设备」栏 TAB_DIAG，与权限/自检相邻）──
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "远程管理"));
+        deviceSummary = new TextView(this);
+        deviceSummary.setTextSize(13);
+        deviceSummary.setLineSpacing(dp(3), 1f);
+        deviceSummary.setPadding(0, dp(2), 0, dp(6));
+        deviceSummary.setTextColor(P_SUB);
+        box().addView(deviceSummary);
+
+        deviceBox = new LinearLayout(this);
+        deviceBox.setOrientation(LinearLayout.VERTICAL);
+        box().addView(deviceBox);
+
+        box().addView(Ui.ghost(this, "刷新设备列表", v -> refreshDevices()));
+        // 2.9.57：远程数据是会员功能，家长需要一个能看到状态、能开试用的入口
+        remoteDataBtn = Ui.ghost(this, "", v -> onRemoteDataTrial());
+        box().addView(remoteDataBtn);
+
+        // ── 自检（2.3.2）：家长自己就能看出「为什么不提醒」 ──
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "自检（为什么不提醒）"));
+        TextView selfTip = new TextView(this);
+        selfTip.setTextSize(12);
+        selfTip.setTextColor(P_SUB);
+        selfTip.setText("逐项检查；红的点一下就能跳到对应的系统设置。改完回来自动刷新。");
+        selfTip.setPadding(dp(4), 0, dp(4), dp(8));
+        box().addView(selfTip);
+        selfCheckBox = new LinearLayout(this);
+        selfCheckBox.setOrientation(LinearLayout.VERTICAL);
+        box().addView(selfCheckBox);
+
+        // ── 权限 ──
+        page = TabBar.TAB_DIAG;
+        box().addView(Ui.header(this, "权限"));
+        permView = new TextView(this);
+        permView.setTextSize(13);
+        permView.setPadding(dp(4), dp(6), dp(4), dp(6));
+        permView.setTextColor(P_SUB);
+        box().addView(permView);
+        box().addView(Ui.ghost(this, "检查 / 去授权", v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                openSettingsInternal(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } else {
+                Toast.makeText(this, "悬浮窗权限已允许", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        // 2.9.0：无障碍服务授权入口。横屏全屏/游戏场景靠它稳定顶起答题页，
+        // 没有它就只能退回通知提醒（在 MIUI 上通知可能不弹全屏）。
+        box().addView(Ui.ghost(this, "无障碍权限（横屏弹题更稳）", v -> {
+            if (QuizAccessibilityService.isReady()) {
+                Toast.makeText(this, "无障碍服务已开启", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("开启无障碍服务")
+                    .setMessage("开启后，横屏看视频或玩游戏到点时，"
+                            + "答题页能稳定弹出（Android 10 起普通应用无法从后台打开页面）。\n\n"
+                            + "本服务只感知当前用哪个应用，不读取、不记录、不上传任何屏幕内容。"
+                            + "\n\n在接下来的系统设置页里找到「知守」并打开即可。")
+                    .setPositiveButton("去开启", (d, w) -> {
+                        try {
+                            openSettingsInternal(new Intent(
+                                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Throwable ignored) {
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        }));
+
+    }
+
+    private void buildVisionPage() {
         // ── 4.1.4：第 5 栏「视觉检测」——摄像头检测一步直达 ────────────
         // 家长反馈「摄像头检测藏在账号→会员中心→摄像头检测三级太深」，
         // 单独提到底部菜单栏，点进去就是开关页。原高级设置入口保留（向后兼容）。
@@ -1221,48 +1284,6 @@ public class MainActivity extends Activity {
         }));
         box().addView(Ui.ghost(this, "摄像头诊断日志（发给售后）", v -> showCamDiagLog()));
 
-        // 2.3.3：四栏真正分页。上面 14 个分区通过 page 变量被分发到四个容器，
-        // 每栏是一个独立的可滚动页；TabBar 切栏时直接换 View，不是锚点跳转。
-        // 注意：变量引用（statusView / minutesEdit / selfCheckBox 等）在 buildUi 时
-        // 一次性绑定完，切栏只换显示，不会重建控件 —— 所以 refresh() 依然生效。
-        tabBar = new TabBar(this);
-        tabBar.bind((tab, container) -> {
-            container.setVisibility(android.view.View.GONE);
-            android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
-            ScrollView sv = pageScroller[tab];
-            if (sv == null) {
-                // 理论上不会发生；兜底也给一个能用的空页，绝不返回 null
-                sv = makePage(tab);
-            }
-            // View 只能有一个父容器：切栏回来时要先从旧 holder 摘下来
-            if (sv.getParent() instanceof android.view.ViewGroup) {
-                ((android.view.ViewGroup) sv.getParent()).removeView(sv);
-            }
-            holder.addView(sv, new android.widget.FrameLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
-            return holder;
-        }, TabBar.TAB_DATA);
-        // 3.9.33 平板/横屏：家长端内容限宽居中，避免一行横跨整屏
-        View tabView = tabBar.view();
-        if (KidsUi.isWide(this)) {
-            FrameLayout wrap = new FrameLayout(this);
-            wrap.setBackgroundColor(Ui.BG);
-            int wDp = (int) (getResources().getDisplayMetrics().widthPixels
-                    / getResources().getDisplayMetrics().density);
-            int maxDp = wDp >= 900 ? 760 : 640;
-            int limit = (int) (maxDp * getResources().getDisplayMetrics().density);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    Math.min(getResources().getDisplayMetrics().widthPixels, limit),
-                    FrameLayout.LayoutParams.MATCH_PARENT);
-            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
-            tabView.setLayoutParams(lp);
-            wrap.addView(tabView);
-            setContentView(wrap);
-        } else {
-            setContentView(tabView);
-        }
-        refresh();
     }
 
     /*

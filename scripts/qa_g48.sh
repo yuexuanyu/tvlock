@@ -124,11 +124,21 @@ M="$G/MainActivity.java"
 python3 - "$M" <<'PYEOF' && ok "四栏分区归属正确" || no "分区归属错乱"
 import re, sys
 s = open(sys.argv[1]).read()
-i = s.index("    private void buildUi() {")
-# 边界：下一个方法定义（不依赖具体注释文字，避免注释改动就把门禁弄坏）
-m = re.search(r"\n    (?:/\*\*|private|public|@Override)", s[i + 10:])
-j = i + 10 + m.start() if m else len(s)
-body = s[i:j]
+# 4.5.0：buildUi 拆成 5 个分页方法，分区归属改在「buildUi + 所有 buildXxxPage」合并体上判定。
+def method_body(sig):
+    i = s.index(sig)
+    d = 0; started = False
+    for k in range(i, len(s)):
+        if s[k] == '{': d += 1; started = True
+        elif s[k] == '}':
+            d -= 1
+            if started and d == 0: return s[i:k]
+    return s[i:]
+body = method_body("    private void buildUi() {")
+for sig in ("    private void buildDataPage() {", "    private void buildConfigPage() {",
+            "    private void buildAppPage() {", "    private void buildDiagPage() {",
+            "    private void buildVisionPage() {"):
+    body += method_body(sig)
 cur = "TAB_DATA"; out = {}
 for line in body.split("\n"):
     m = re.search(r"page = TabBar\.(TAB_\w+);", line)
@@ -188,9 +198,21 @@ grep -q 'android:icon="@mipmap/ic_launcher"' PhoneGuard/app/src/main/AndroidMani
 python3 - "$M" <<'PYEOF' && ok "四栏各有独立内容" || no "有栏目为空"
 import re, sys
 s = open(sys.argv[1]).read()
-i = s.index("    private void buildUi() {")
-m = re.search(r"\n    (?:/\*\*|private|public|@Override)", s[i+10:])
-body = s[i:i+10+(m.start() if m else len(s))]
+# 4.5.0：拆分页后，每栏控件数在对应 buildXxxPage 方法体内判定。
+def method_body(sig):
+    i = s.index(sig)
+    d = 0; started = False
+    for k in range(i, len(s)):
+        if s[k] == '{': d += 1; started = True
+        elif s[k] == '}':
+            d -= 1
+            if started and d == 0: return s[i:k]
+    return s[i:]
+body = method_body("    private void buildUi() {")
+for sig in ("    private void buildDataPage() {", "    private void buildConfigPage() {",
+            "    private void buildAppPage() {", "    private void buildDiagPage() {",
+            "    private void buildVisionPage() {"):
+    body += method_body(sig)
 cur = "TAB_DATA"; cnt = {}
 for line in body.split("\n"):
     mm = re.search(r"page = TabBar\.(TAB_\w+);", line)
@@ -429,6 +451,11 @@ def body(sig):
             if started and d == 0: return s[i:k]
     return s[i:]
 bu = body("    private void buildUi()")
+# 4.5.0：拆分页后学习与防沉迷在 buildConfigPage 里
+for sig in ("    private void buildDataPage() {", "    private void buildConfigPage() {",
+            "    private void buildAppPage() {", "    private void buildDiagPage() {",
+            "    private void buildVisionPage() {"):
+    bu += body(sig)
 rd = body("    private void renderDevices(")
 sys.exit(0 if ('学习与防沉迷' in bu and '学习与防沉迷' not in rd) else 1)
 PYEND
