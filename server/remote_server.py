@@ -1772,6 +1772,7 @@ class Store:
 # @inline:store_feature:end
 
     # ---------- 2.2.7 账号级统一配置 ----------
+# @inline:store_config:begin
     CONFIG_KEYS = ("grade", "subjects", "watch_minutes", "questions_per_round",
                    "rest_every_minutes", "rest_minutes",
                    "game_minutes_per", "game_questions_per", "game_control")
@@ -1851,6 +1852,7 @@ class Store:
         finally:
             con.close()
         return {"total": total, "rows": [dict(r) for r in rows]}
+# @inline:store_config:end
 
     # ---------- 备份 ----------
     def backup(self):
