@@ -67,6 +67,7 @@ run "服务端内联等价性 test_server_inline.py" python3 server/test_server_
 run "self-update 协议分流 test_self_update_protocol.py" python3 server/test_self_update_protocol.py
 run "判分纯函数 golden test_grading.py" python3 server/test_grading.py
 run "勋章/订阅纯函数 golden test_progress.py" python3 server/test_progress.py
+run "路由表化等价性 test_routes.py" python3 server/test_routes.py
 run "服务端 e2e_test.py" python3 server/e2e_test.py
 
 echo ""

@@ -2708,6 +2708,102 @@ def esc(s):
             .replace('"', "&quot;"))
 
 
+# @inline:routes:begin
+GET_ROUTES = {
+    "/": "page_root",
+    "/home": "page_home",
+    "/bind": "page_bind_form",
+    "/api/v1/questions": "serve_questions",
+    "/api/v1/config": "api_get_config",
+    "/api/v1/devices": "api_devices",
+    "/api/v1/consent": "api_consent",
+    "/api/v1/privacy": "api_privacy",
+    "/api/v1/feature": "api_feature",
+    "/api/v1/leaderboard": "api_leaderboard",
+    "/api/v1/leaderboard/me": "api_leaderboard_me",
+    "/api/v1/challenge/config": "api_challenge_config_get",
+    "/api/v1/practices": "api_practices_list",
+    "/api/v1/challenge/map": "api_challenge_map",
+    "/api/v1/challenge/daily": "api_challenge_daily",
+    "/api/v1/teacher/mine": "api_teacher_mine",
+    "/api/v1/teacher/summary": "api_teacher_summary",
+    "/api/v1/teacher/details": "api_teacher_details",
+    "/api/v1/practices/mine": "api_practices_mine",
+    "/api/v1/mistakes": "api_mistakes",
+    "/api/v1/learning-status": "api_learning_status",
+    "/api/v1/learning-trend": "api_learning_trend",
+    "/api/v1/teacher/students": "api_teacher_students",
+    "/admin/ai/config": "api_ai_config_get",
+    "/admin/phone-status": "admin_phone_status",
+    "/admin/questions": "page_admin_questions?",
+    "/teacher/quiz": "page_teacher_quiz?",
+}
+
+POST_ROUTES = {
+    "/api/v1/poll": "api_poll",
+    "/api/v1/login": "api_login",
+    "/api/v1/register": "api_register",
+    "/api/v1/config": "api_set_config",
+    "/api/v1/phone/poll": "api_phone_poll",
+    "/api/v1/feature": "api_feature",
+    "/api/v1/challenge/start": "api_challenge_start",
+    "/api/v1/challenge/submit": "api_challenge_submit",
+    "/api/v1/challenge/answer": "api_challenge_answer",
+    "/api/v1/challenge/next_same_kp": "api_challenge_next_same_kp",
+    "/api/v1/challenge/skip": "api_challenge_skip",
+    "/api/v1/child/profile": "api_child_profile",
+    "/api/v1/challenge/config": "api_challenge_config_set",
+    "/admin/ai/confirm": "api_ai_confirm",
+    "/admin/practice/assign": "api_practice_assign",
+    "/admin/teacher/code": "api_teacher_code",
+    "/api/v1/teacher/bind": "api_teacher_bind",
+    "/admin/ai/parse": "api_ai_parse",
+    "/admin/ai/config": "api_ai_config_set",
+    "/admin/ai/test": "api_ai_test",
+    "/admin/ai/generate": "api_ai_generate",
+    "/admin/set-ota-secret": "admin_set_ota_secret",
+    "/api/v1/cmd": "api_cmd",
+    "/api/v1/consent": "api_consent",
+    "/api/v1/account/delete": "api_delete_account",
+    "/register": "do_register",
+    "/login": "do_login",
+    "/bind": "do_bind",
+    "/p/cmd": "page_cmd",
+    "/p/redeem": "page_redeem",
+    "/pay/callback": "pay_callback_stub",
+    "/q/bind": "do_q_bind",
+    "/admin/grant": "admin_grant",
+    "/admin/voucher": "admin_voucher",
+    "/admin/subscription": "admin_subscription",
+    "/admin/feature": "admin_feature",
+    "/admin/upload-apk": "admin_upload_apk",
+    "/admin/upload-resource": "admin_upload_resource",
+    "/admin/upload-dl": "admin_upload_dl",
+    "/admin/self-update": "admin_self_update",
+    "/admin/publish-apk": "admin_publish_apk",
+    "/admin/publish-app": "admin_publish_app",
+    "/admin/question": "admin_question_save",
+    "/admin/question/delete": "admin_question_delete",
+    "/admin/questions/import": "admin_questions_import",
+    "/admin/questions/update-expl": "admin_batch_update_expl",
+    "/admin/rename": "admin_rename",
+}
+
+
+def dispatch(handler, table, path, query):
+    """按路由表转发：命中返回 (callable, args)，未命中返回 None。
+
+    用 callable + args 而不是直接调用，是为了让单测能在不启动服务、不碰数据库
+    的前提下断言「每条路由调到哪个方法、传了什么参数」。
+    """
+    spec = table.get(path)
+    if spec is None:
+        return None
+    if spec.endswith("?"):
+        return getattr(handler, spec[:-1]), (query,)
+    return getattr(handler, spec), ()
+# @inline:routes:end
+
 class Handler(BaseHTTPRequestHandler):
     server_version = SERVER_VERSION
     # 2.3.4：大文件上传偶尔会「收 0 字节然后一直挂着」——BaseHTTPRequestHandler 默认
@@ -2800,12 +2896,6 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/health":
             return self._json(200, {"ok": True, "ts": int(time.time()),
                                     "version": SERVER_VERSION})
-        if p == "/":
-            return self.page_root()
-        if p == "/home":
-            return self.page_home()
-        if p == "/bind":
-            return self.page_bind_form()
         if p == "/logout":
             tok = self._cookie("s")
             if tok:
@@ -2825,79 +2915,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "no release"})
             return self._json(200, rel)
 
-        # 2.2.5：统一题库。各端（电视/安卓手机/鸿蒙）拉同一份，签名防篡改。
-        if p == "/api/v1/questions":
-            return self.serve_questions()
-        # 2.2.7：手机端拉账号级统一配置
-        if p == "/api/v1/config":
-            return self.api_get_config()
-        # 2.3.0：手机端看账号下所有设备
-        if p == "/api/v1/devices":
-            return self.api_devices()
-        # 2.3.0：监护人同意记录查询 + 隐私政策摘要（P0-2 合规）
-        if p == "/api/v1/consent":
-            return self.api_consent()
-        if p == "/api/v1/privacy":
-            return self.api_privacy()
-        # 2.9.57：功能级授权（会员制）。判定只在云端，客户端不本地算。
-        if p == "/api/v1/feature":
-            return self.api_feature()
-        # 2.9.68：闯关排行榜（GET）
-        if p == "/api/v1/leaderboard":
-            return self.api_leaderboard()
-        if p == "/api/v1/leaderboard/me":
-            return self.api_leaderboard_me()
-        if p == "/api/v1/challenge/config":
-            return self.api_challenge_config_get()
-        if p == "/api/v1/practices":
-            return self.api_practices_list()
-        # 2.9.69：关卡地图（GET）
-        if p == "/api/v1/challenge/map":
-            return self.api_challenge_map()
-        # 3.9.0：今日练习进度 + 该复习的知识点（GET）
-        if p == "/api/v1/challenge/daily":
-            return self.api_challenge_daily()
-        # 3.9.0：孩子绑了哪个老师（GET）
-        if p == "/api/v1/teacher/mine":
-            return self.api_teacher_mine()
-        # 2.9.68：老师端统计（汇总 + 明细）
-        if p == "/api/v1/teacher/summary":
-            return self.api_teacher_summary()
-        if p == "/api/v1/teacher/details":
-            return self.api_teacher_details()
-        if p == "/api/v1/practices/mine":
-            return self.api_practices_mine()
-        if p == "/api/v1/mistakes":
-            return self.api_mistakes()
-        # 4.0.7：三分学情（薄弱/不稳/掌握），家长端白话掌握清单读这里
-        if p == "/api/v1/learning-status":
-            return self.api_learning_status()
-        # 4.2.0：家长趋势周报（全量作答明细按天聚合，云端侧）
-        if p == "/api/v1/learning-trend":
-            return self.api_learning_trend()
-        if p == "/api/v1/teacher/students":
-            return self.api_teacher_students()
-        # 2.9.68：AI 直连配置（key 脱敏返回）
-        if p == "/admin/ai/config":
-            return self.api_ai_config_get()
-        # 2.2.5：题库管理页（家长/我们自己加题用）
-        # 2.3.3：手机端崩溃日志查看。手机不在手上时，靠这条接口把栈取回来。
-        if p == "/admin/phone-status":
-            return self.admin_phone_status()
-        if p == "/admin/questions":
-            return self.page_admin_questions(u.query)
-        # 2.9.68：老师出题可视化页面（手机浏览器可用）
-        if p == "/teacher/quiz":
-            return self.page_teacher_quiz(u.query)
-        # 4.0.8：闯关网页版（电脑/平板浏览器也能闯关，不用装 APK）
+        # 4.0.8：三条网页版路由由门禁 qa_g48.sh:447-449 直接断言字面量，保留显式分支。
         if p == "/quiz":
             return self.page_challenge_web()
-        # 4.0.8：家长端学情网页版（掌握三分/错题本/排行榜）
         if p == "/report":
             return self.page_parent_report()
-        # 4.0.8：未上架 APK 安装教程页（商店还在审核，先让家长自己装）
         if p == "/install":
             return self.page_install_guide()
+
+        # 其余纯转发路由：统一由 GET_ROUTES 表分发（见顶部 @inline:routes）。
+        hit = dispatch(self, GET_ROUTES, p, u.query)
+        if hit is not None:
+            fn, args = hit
+            return fn(*args)
 
         # 2.1.14：扫码入口。家长扫 → 直接进管理端；未绑定 → 设账号即绑定。
         if p.startswith("/q/"):
@@ -3456,117 +3486,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path
-        if p == "/api/v1/poll":
-            return self.api_poll()
-        # 2.2.7：手机端登录 + 改配置
-        if p == "/api/v1/login":
-            return self.api_login()
-        # 2.9.68：手机端注册（客户自己开通账号，JSON API）
-        if p == "/api/v1/register":
-            return self.api_register()
-        if p == "/api/v1/config":
-            return self.api_set_config()
-        if p == "/api/v1/phone/poll":
-            return self.api_phone_poll()
-        # 2.9.52：功能级授权（会员制）。**判定只在云端**，客户端不本地算。
-        if p == "/api/v1/feature":
-            return self.api_feature()
-        # 2.9.68：闯关（POST，服务端权威判分）
-        if p == "/api/v1/challenge/start":
-            return self.api_challenge_start()
-        if p == "/api/v1/challenge/submit":
-            return self.api_challenge_submit()
-        # 2.9.69：单题即时判分（孩子答一题立刻知道对错，闯关感的核心）
-        if p == "/api/v1/challenge/answer":
-            return self.api_challenge_answer()
-        # 4.0.4：答错后按同知识点换一道新题重练（点「知道了」触发）
-        if p == "/api/v1/challenge/next_same_kp":
-            return self.api_challenge_next_same_kp()
-        # 4.0.6：手机端「我不会/没学过」自助信号（记错题本+不稳标记，不算作答、不卡死）
-        if p == "/api/v1/challenge/skip":
-            return self.api_challenge_skip()
-        if p == "/api/v1/child/profile":
-            return self.api_child_profile()
-        if p == "/api/v1/challenge/config":
-            return self.api_challenge_config_set()
-        # 2.9.68：AI 出题入库 + 生成关卡（老师用 WorkBuddy skill 调用）
-        if p == "/admin/ai/confirm":
-            return self.api_ai_confirm()
-        if p == "/admin/practice/assign":
-            return self.api_practice_assign()
-        if p == "/admin/teacher/code":
-            return self.api_teacher_code()
-        if p == "/api/v1/teacher/bind":
-            return self.api_teacher_bind()
-        if p == "/admin/ai/parse":
-            return self.api_ai_parse()
-        if p == "/admin/ai/config":
-            return self.api_ai_config_set()
-        if p == "/admin/ai/test":
-            return self.api_ai_test()
-        if p == "/admin/ai/generate":
-            return self.api_ai_generate()
-        # 2.9.59：运行时轮换 OTA 签名密钥（POST，不是 GET）
-        if p == "/admin/set-ota-secret":
-            return self.admin_set_ota_secret()
-        # 2.3.0：手机端给其他设备下命令
-        if p == "/api/v1/cmd":
-            return self.api_cmd()
-        # 2.3.0：监护人同意记录（P0-2 合规）。GET 查 / POST 记，走 api_consent 内部按 self.command 分流。
-        if p == "/api/v1/consent":
-            return self.api_consent()
-        # 2.3.0：账号注销 + 儿童数据删除（P0-2 合规，需再次校验密码）。
-        if p == "/api/v1/account/delete":
-            return self.api_delete_account()
-        if p == "/register":
-            return self.do_register()
-        if p == "/login":
-            return self.do_login()
-        if p == "/bind":
-            return self.do_bind()
-        if p == "/p/cmd":
-            return self.page_cmd()
-        if p == "/p/redeem":
-            return self.page_redeem()
-        if p == "/pay/callback":
-            return self.pay_callback_stub()
-        if p == "/q/bind":
-            return self.do_q_bind()
-        # 2.1.14：售后扫码授权
-        if p == "/admin/grant":
-            return self.admin_grant()
-        # 2.1.12：运维发码 / 查看到期清单
-        if p == "/admin/voucher":
-            return self.admin_voucher()
-        if p == "/admin/subscription":
-            return self.admin_subscription()
-        # 2.9.52：功能级授权手动开通（会员制，暂不接支付）
-        if p == "/admin/feature":
-            return self.admin_feature()
-        # 2.1.6：开发机直接上传发布物（需 X-Admin-Token；未设口令时接口关闭）
-        if p == "/admin/upload-apk":
-            return self.admin_upload_apk()
-        if p == "/admin/upload-resource":
-            return self.admin_upload_resource()
-        # 2.1.10：服务端自更新（推新代码 → 校验 → 重启，坏代码由 supervisor 回滚）
-        if p == "/admin/upload-dl":
-            return self.admin_upload_dl()
-        if p == "/admin/self-update":
-            return self.admin_self_update()
-        if p == "/admin/publish-apk":
-            return self.admin_publish_apk()
-        if p == "/admin/publish-app":
-            return self.admin_publish_app()
-        if p == "/admin/question":
-            return self.admin_question_save()
-        if p == "/admin/question/delete":
-            return self.admin_question_delete()
-        if p == "/admin/questions/import":
-            return self.admin_questions_import()
-        if p == "/admin/questions/update-expl":
-            return self.admin_batch_update_expl()
-        if p == "/admin/rename":
-            return self.admin_rename()
+        # 全部 POST 都是「路径 → 方法」纯转发，统一由 POST_ROUTES 表分发（见顶部 @inline:routes）。
+        # 加新接口只需在 server/modules/routes.py 的 POST_ROUTES 里加一行 + 跑 build_server.py。
+        hit = dispatch(self, POST_ROUTES, p, "")
+        if hit is not None:
+            fn, args = hit
+            return fn(*args)
         return self._json(404, {"error": "not found"})
 
     # ---------- 2.2.5 题库管理 ----------
