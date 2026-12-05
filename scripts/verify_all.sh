@@ -48,7 +48,8 @@ run "PIN 规则护栏 test_pin_rules.py" python3 tools/test_pin_rules.py
 run "ApiClient 契约 test_api_client.py" python3 tools/test_api_client.py
 run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/sync_questiongen.py --check
 
-# 4. 服务端端到端协议
+# 4. 服务端协议验证
+run "self-update 协议分流 test_self_update_protocol.py" python3 server/test_self_update_protocol.py
 run "服务端 e2e_test.py" python3 server/e2e_test.py
 
 echo ""

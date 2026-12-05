@@ -3357,20 +3357,18 @@ class Handler(BaseHTTPRequestHandler):
         if n <= 1024 or n > 4 * 1024 * 1024:
             return self._json(400, {"error": "bad length"})
         src = self.rfile.read(n)
-        try:
-            text = src.decode("utf-8")
-        except Exception:
-            return self._json(400, {"error": "not utf-8"})
-        # 防止传错文件把服务端写死：必须像服务端源码
+        # P5a：兼容 v1（裸源码字节）与 v2（JSON manifest）。v1 字节路径完全不变。
+        entry_src, text, src_sha, dec_err = self._decode_self_update_payload(src)
+        if dec_err:
+            return self._json(400, {"error": dec_err})
+        # 防止传错文件把服务端写死：必须像服务端源码（三个 marker 永久保留）
         for marker in ("def main(", "class Handler", "ThreadingHTTPServer"):
             if marker not in text:
                 return self._json(400, {"error": "看起来不是服务端源码：缺 %s" % marker})
         try:
-            compile(src, "remote_server.py", "exec")
+            compile(entry_src, "remote_server.py", "exec")
         except SyntaxError as e:
             return self._json(400, {"error": "语法错误 第 %s 行：%s" % (e.lineno, e.msg)})
-        import hashlib
-        src_sha = hashlib.sha256(src).hexdigest()
         go, why = _self_update_guard(src_sha)
         if not go:
             return self._json(429, {"error": why})
@@ -3380,19 +3378,70 @@ class Handler(BaseHTTPRequestHandler):
                 shutil.copy2(target, target + ".bak")
             tmp = target + ".new"
             with open(tmp, "wb") as f:
-                f.write(src)
+                f.write(entry_src)
             os.replace(tmp, target)
         except Exception as e:
             return self._json(500, {"error": "写入失败：%s" % e})
-        self.log_message("self-update written (%d bytes), restarting", len(src))
+        self.log_message("self-update written (%d bytes), restarting", len(entry_src))
         _note_self_update(src_sha)
-        self._json(200, {"ok": True, "restarting": True, "bytes": len(src)})
+        self._json(200, {"ok": True, "restarting": True, "bytes": len(entry_src)})
         try:
             self.wfile.flush()
         except Exception:
             pass
         # 给响应一点时间发出去，然后以 75 退出让 supervisor 拉起新代码
         threading.Timer(0.6, lambda: os._exit(75)).start()
+
+    @staticmethod
+    def _decode_self_update_payload(src):
+        """解析 /admin/self-update 请求体，兼容 v1（裸源码）与 v2（JSON manifest）。
+
+        P5a 契约（docs/73「先协议后拆分」）：
+          - v1：body 就是完整 remote_server.py 源码字节（原始路径，字节完全不变）。
+          - v2：body 是 UTF-8 JSON `{"protocol":2,"manifest":{"entry":"remote_server.py",
+                "files":{"remote_server.py":"<完整源码>"}}}`。
+            仅当首字节是 `{` **且** 能解析出 protocol==2 才走 v2；其余一律当 v1。
+            v2 首版**只接受单文件 manifest**（entry 必须等于 files 的唯一键），
+            不启用目录落盘 —— supervisor / Dockerfile / .bak 回滚链路完全不动。
+
+        返回：(entry_src_bytes, entry_text, src_sha, err)。err 非空表示 400。
+        src_sha 用规范化后的 entry 源码算，复用现有 _self_update_guard 冷却/去重语义。
+        """
+        import hashlib
+        v2 = False
+        if src[:1] == b"{":
+            try:
+                obj = json.loads(src.decode("utf-8"))
+                if isinstance(obj, dict) and obj.get("protocol") == 2:
+                    v2 = True
+            except Exception:
+                v2 = False
+        if not v2:
+            # v1：原样走老路径，字节不变
+            try:
+                text = src.decode("utf-8")
+            except Exception:
+                return None, None, None, "not utf-8"
+            return src, text, hashlib.sha256(src).hexdigest(), None
+        # v2：结构校验
+        manifest = obj.get("manifest")
+        if not isinstance(manifest, dict):
+            return None, None, None, "v2 缺 manifest"
+        entry = manifest.get("entry")
+        files = manifest.get("files")
+        if not isinstance(entry, str) or not isinstance(files, dict):
+            return None, None, None, "v2 manifest 无效"
+        # 防路径穿越：entry 只允许白名单 basename
+        if entry != "remote_server.py":
+            return None, None, None, "v2 entry 不允许（首版仅 remote_server.py）"
+        for name in files:
+            if name != "remote_server.py":
+                return None, None, None, "v2 文件不允许：%s" % name
+        content = files.get(entry)
+        if not isinstance(content, str):
+            return None, None, None, "v2 entry 源码缺失"
+        entry_src = content.encode("utf-8")
+        return entry_src, content, hashlib.sha256(entry_src).hexdigest(), None
 
     def do_POST(self):
         p = urlparse(self.path).path
