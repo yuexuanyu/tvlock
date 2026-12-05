@@ -116,6 +116,8 @@ public class DebugReceiver extends BroadcastReceiver {
                 final int[] cidHolder = {sp.getInt("kid_child_id", 0)};
                 final String subj = intent.getStringExtra("subject");
                 final String grade = intent.getStringExtra("grade");
+                // 手写板复验：广播方可带 --ez only_write true 强制只出书写题
+                final boolean onlyWrite = intent.getBooleanExtra("only_write", false);
                 // P6 安全：仓库已公开，禁止在源码里硬编码任何可用 token。
                 // 真机自测需要 token 时，由广播方通过 --es token <值> 显式传入；
                 // 不传则不注入，走正常登录流程。
@@ -166,6 +168,7 @@ public class DebugReceiver extends BroadcastReceiver {
                         it.putExtra("child_id", cid);
                         it.putExtra("subject", s);
                         it.putExtra("grade", g);
+                        it.putExtra("only_write", onlyWrite);
                         ctx.startActivity(it);
                     } else {
                         android.util.Log.e("Guard", "DEBUG challenge_start: childId still 0");
