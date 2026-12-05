@@ -1402,6 +1402,7 @@ class Store:
             raw.close()
 
     # ---------- 2.2.5 统一题库 ----------
+# @inline:store_quiz:begin
     def _seed_questions(self):
         """题库为空时，从同目录的 questions_seed.json 灌入种子。已有数据则跳过。"""
         con = self._conn()
@@ -1694,6 +1695,7 @@ class Store:
         if updated:
             self.bump_quiz_version()
         return {"received": received, "updated": updated, "missing": missing}
+# @inline:store_quiz:end
 
     # ---------- 2.9.52 功能级授权（会员制） ----------
     # 基础功能（计时、答题、休息）永久免费；
