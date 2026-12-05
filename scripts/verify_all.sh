@@ -60,8 +60,10 @@ run "门禁状态机 golden-vector GateStateMachineGoldenTest" bash -c '
 run "ApiClient 契约 test_api_client.py" python3 tools/test_api_client.py
 run "TextFiles 契约 test_text_files.py" python3 tools/test_text_files.py
 run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/sync_questiongen.py --check
+run "服务端单文件内联一致性 build_server.py --check" python3 tools/build_server.py --check
 
 # 4. 服务端协议验证
+run "服务端内联等价性 test_server_inline.py" python3 server/test_server_inline.py
 run "self-update 协议分流 test_self_update_protocol.py" python3 server/test_self_update_protocol.py
 run "判分纯函数 golden test_grading.py" python3 server/test_grading.py
 run "服务端 e2e_test.py" python3 server/e2e_test.py

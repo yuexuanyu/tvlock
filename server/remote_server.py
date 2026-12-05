@@ -71,6 +71,7 @@ from urllib.parse import parse_qs, urlparse
 import urllib.request
 import urllib.error
 
+# @inline:diagram_svg:begin
 # ────────── 富媒体分步讲解：题干 -> 代码生成 SVG（原 diagram_gen.py，已内联） ──────────
 # 纯字符串模板，零依赖（只用标准库 re）；dict / sqlite3.Row 通吃；
 # 题型不对口返回空串，宁可不画也不画错。生成的 SVG 服务端可信，网页/App 直接渲染。
@@ -328,6 +329,7 @@ def diagram_for(q):
     except Exception:
         pass
     return ""
+# @inline:diagram_svg:end
 # ────────────────────────── P-256（只用来验签） ──────────────────────────
 # 与 tools/gen_license_v2.py 同一套参数。这里只需要 verify，不需要签发。
 
