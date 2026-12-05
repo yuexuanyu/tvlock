@@ -6664,6 +6664,7 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         STORE.delete_account_data(me["account_id"])
         return self._json(200, {"ok": True})
 
+# @inline:web_templates:begin
 def render_phone_card(phone, cmds_cls):
     """手机端卡片。和电视卡片并列，家长在一个页面就能管两台设备。"""
     if not phone:
@@ -7377,6 +7378,7 @@ PAGE_HOME_EMPTY = _page("我的设备 · 电视看护", """
   <a href=/bind><button style="margin-top:10px">绑定一台电视</button></a>
 </div>
 """)
+# @inline:web_templates:end
 
 
 def main():
