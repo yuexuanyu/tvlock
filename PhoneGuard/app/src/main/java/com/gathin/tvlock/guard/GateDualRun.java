@@ -31,6 +31,11 @@ public final class GateDualRun {
     /** 本轮已记过决策（capture 时清零）；保证一 tick 只记一次，允许在各出口安全调用。 */
     private boolean noted;
 
+    /** 观察器自检计数：让模拟器/真机验证能区分「跑过且一致」与「压根没跑」。 */
+    private long ticks;
+    private long mismatches;
+    private static final long SUMMARY_EVERY = 12;
+
     /** 在每个决策段开始前调用：把当前状态快照下来，旁算领域决策。 */
     public void capture(long now, boolean parentVisible, boolean justReleased,
                         boolean inChallenge, boolean scheduleLocked,
@@ -88,12 +93,19 @@ public final class GateDualRun {
         compare();
     }
 
-    /** 本轮决策结束时调用：分歧才打日志。 */
+    /** 本轮决策结束时调用：每 60 tick 打一条自检汇总，分歧即时打日志。 */
     public void compare() {
         try {
-            if (domain != actual) {
+            ticks++;
+            boolean disagree = domain != actual;
+            if (disagree) {
+                mismatches++;
                 Log.w(TAG, "分歧! 领域=" + domain + " 生产=" + actual
                         + " | " + describe(ledger));
+            }
+            if (ticks % SUMMARY_EVERY == 0) {
+                Log.i(TAG, "自检 ticks=" + ticks + " mismatches=" + mismatches
+                        + " 领域=" + domain + " 生产=" + actual);
             }
         } catch (Throwable ignored) {
             // 观察者绝不影响生产。
