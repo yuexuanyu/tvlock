@@ -63,6 +63,7 @@ run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/s
 
 # 4. 服务端协议验证
 run "self-update 协议分流 test_self_update_protocol.py" python3 server/test_self_update_protocol.py
+run "判分纯函数 golden test_grading.py" python3 server/test_grading.py
 run "服务端 e2e_test.py" python3 server/e2e_test.py
 
 echo ""
