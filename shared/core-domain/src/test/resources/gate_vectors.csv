@@ -1,0 +1,34 @@
+# P3-a golden vectors for GateStateMachine.evaluate(now, Ledger, GateConfig).
+# Source: GuardService.java onTick L269-646 (docs/recon/P3-侦察.md §2).
+# Columns: id,now,used,rest,quota,winExc,winRel,sched,chal,paused,consent,enabled,interactive,overlay,quizAct,exempt,parent,justRel,lastQuiz,qDeb,sDeb,expected,comment
+# Booleans: T/F. Numbers: decimal; MAX = Long.MAX_VALUE. Comments contain no commas.
+V01,100000,0,MAX,MAX,F,F,F,F,F,T,T,T,F,F,F,F,F,0,3000,3000,ALLOW,needs-consent-short-circuit
+V02,100000,0,MAX,MAX,F,F,F,F,F,F,F,T,F,F,F,F,F,0,3000,3000,ALLOW,disabled
+V03,100000,0,MAX,MAX,F,F,F,F,T,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,paused
+V04,100000,0,MAX,MAX,F,F,F,F,F,F,T,F,F,F,F,F,F,0,3000,3000,ALLOW,screen-off
+V05,100000,0,0,0,F,F,F,F,F,F,T,T,F,T,F,F,F,0,3000,3000,ALLOW,quiz-activity-short-circuit
+V06,100000,0,0,0,T,F,T,F,F,F,T,T,T,F,F,F,F,0,3000,3000,ALLOW,overlay-short-circuit
+V07,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,T,F,F,0,3000,3000,ALLOW,parent-exempt
+V08,100000,0,MAX,MAX,F,F,T,F,F,F,T,T,F,F,F,F,F,0,3000,3000,SCHEDULE_LOCK,schedule-lock
+V09,100000,0,MAX,MAX,T,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,WINDOW_LOCK,window-lock
+V10,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,QUIZ,quota-expired
+V11,100000,0,0,MAX,F,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,REST,rest-due
+V12,100000,0,MAX,MAX,F,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,all-clear
+V13,100000,0,MAX,MAX,F,F,T,F,F,F,T,T,F,F,F,F,F,97000,3000,3000,ALLOW,schedule-debounce-exactly-3000-no-lock
+V14,100000,0,MAX,MAX,F,F,T,F,F,F,T,T,F,F,F,F,F,96999,3000,3000,SCHEDULE_LOCK,schedule-debounce-3001-locks
+V15,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,F,F,F,97000,3000,3000,ALLOW,quiz-debounce-exactly-3000-no-quiz
+V16,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,F,F,F,96999,3000,3000,QUIZ,quiz-debounce-3001-fires
+V17,100000,0,MAX,MAX,T,F,F,F,F,F,T,T,F,F,F,F,T,0,3000,3000,ALLOW,justReleased-suppresses-window-lock
+V18,100000,0,MAX,MAX,T,F,F,F,F,F,T,T,F,F,F,T,F,0,3000,3000,ALLOW,parent-foreground-suppresses-window-lock
+V19,100000,0,MAX,MAX,T,T,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,parent-pin-release-suppresses-window-lock
+V20,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,F,T,F,0,3000,3000,ALLOW,parent-foreground-defers-quiz
+V21,100000,0,0,0,T,F,T,F,F,F,T,T,F,F,F,F,F,0,3000,3000,SCHEDULE_LOCK,priority-schedule-over-window-quiz-rest
+V22,100000,0,0,0,T,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,WINDOW_LOCK,priority-window-over-quiz-rest
+V23,100000,0,0,0,F,F,F,F,F,F,T,T,F,F,F,F,F,0,3000,3000,QUIZ,priority-quiz-blocks-rest-this-tick
+V24,100000,0,MAX,0,F,F,F,T,F,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,inChallenge-skips-quiz
+V25,100000,0,0,0,F,F,F,T,F,F,T,T,F,F,F,F,F,0,3000,3000,REST,inChallenge-rest-still-applies
+V26,100000,0,MAX,MAX,T,F,F,T,F,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,inChallenge-skips-window-lock
+V27,100000,0,MAX,MAX,F,F,T,T,F,F,T,T,F,F,F,F,F,0,3000,3000,ALLOW,inChallenge-skips-schedule-lock
+V28,100000,0,0,MAX,F,F,F,F,F,F,T,T,F,F,F,F,T,0,3000,3000,ALLOW,justReleased-suppresses-rest
+V29,100000,0,MAX,MAX,T,F,T,F,F,F,T,T,F,F,F,F,F,97000,3000,3000,WINDOW_LOCK,schedule-debounce-fail-falls-through-to-window
+V30,100000,0,MAX,0,F,F,F,F,F,F,T,T,F,F,F,F,F,96000,5000,3000,ALLOW,custom-debounce-5000-honored

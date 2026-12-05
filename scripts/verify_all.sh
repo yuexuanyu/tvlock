@@ -45,7 +45,20 @@ done
 # 3. Python 护栏
 run "题库签名护栏 test_question_signature.py" python3 tools/test_question_signature.py
 run "PIN 规则护栏 test_pin_rules.py" python3 tools/test_pin_rules.py
+run "门禁状态机 golden-vector GateStateMachineGoldenTest" bash -c '
+    JH=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin
+    TD=$(mktemp -d)
+    "$JH"/javac -d "$TD" \
+        shared/core-domain/src/main/java/com/gathin/tvlock/domain/*.java \
+        shared/core-domain/src/test/java/com/gathin/tvlock/domain/GateStateMachineGoldenTest.java \
+        && "$JH"/java -cp "$TD:shared/core-domain/src/test/resources" \
+            com.gathin.tvlock.domain.GateStateMachineGoldenTest | tail -1
+    RC=${PIPESTATUS[0]}
+    rm -rf "$TD"
+    exit $RC
+'
 run "ApiClient 契约 test_api_client.py" python3 tools/test_api_client.py
+run "TextFiles 契约 test_text_files.py" python3 tools/test_text_files.py
 run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/sync_questiongen.py --check
 
 # 4. 服务端协议验证

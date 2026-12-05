@@ -2999,17 +2999,11 @@ public class MainActivity extends Activity {
 
     /** 隐私政策从 assets 读，避免在代码里硬编码大段文本。 */
     private void showPrivacy() {
+        // P4：字节读取委托公共 TextFiles（Dialog 展示结构原地不动）
         String text;
         try {
-            java.io.InputStream in = getAssets().open("privacy.txt");
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-            byte[] b = new byte[4096];
-            int n;
-            while ((n = in.read(b)) > 0) {
-                bo.write(b, 0, n);
-            }
-            in.close();
-            text = bo.toString("UTF-8");
+            text = com.gathin.tvlock.core.TextFiles.readAll(
+                    getAssets().open("privacy.txt"), "隐私说明文件未找到。请联系售后。");
         } catch (Throwable t) {
             text = "隐私说明文件未找到。请联系售后。";
         }
@@ -3023,27 +3017,10 @@ public class MainActivity extends Activity {
     /** 崩溃日志：家长可以一键复制发给售后，或直接看有没有。 */
     /** 2.8.4：显示 CAM_DIAG.log 的尾部，可一键复制。 */
     private void showCamDiagLog() {
-        String text;
-        try {
-            java.io.File f = new java.io.File(getFilesDir(), "CAM_DIAG.log");
-            if (!f.exists()) {
-                text = "还没有摄像头诊断记录。\n先打开「启用摄像头提醒」，正常用一会儿再来。";
-            } else {
-                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
-                try {
-                    long len = raf.length();
-                    long from = Math.max(0, len - 8000);
-                    raf.seek(from);
-                    byte[] buf = new byte[(int) (len - from)];
-                    raf.readFully(buf);
-                    text = new String(buf, "UTF-8");
-                } finally {
-                    raf.close();
-                }
-            }
-        } catch (Throwable t) {
-            text = "读取失败：" + t;
-        }
+        // P4：日志尾部读取委托公共 TextFiles（Dialog 展示/复制按钮原地不动）
+        String text = com.gathin.tvlock.core.TextFiles.readTail(
+                new java.io.File(getFilesDir(), "CAM_DIAG.log"), 8000,
+                "还没有摄像头诊断记录。\n先打开「启用摄像头提醒」，正常用一会儿再来。");
         final String body = text;
         new AlertDialog.Builder(this)
                 .setTitle("摄像头诊断日志")
