@@ -16,6 +16,8 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
+import com.gathin.tvlock.domain.GateDecision;
+
 /**
  * 前台服务：每 5 秒推进一次计时。
  *
@@ -69,6 +71,8 @@ public class GuardService extends Service {
     private String lastNotiTitle;
     /** 已用分钟数（每变一次刷新一次，保证「N 分钟」不卡住）。 */
     private long lastBucket = -1;
+    /** 【P3-b 灰度双跑】领域状态机旁算观察器；只记录分歧，零生产影响。 */
+    private final GateDualRun dualRun = new GateDualRun();
 
     @Override
     public void onCreate() {
@@ -520,6 +524,21 @@ public class GuardService extends Service {
         // 2.9.68：闯关中不弹知守（改成跳过整段），但休息分支在下面照常执行。
         // 3.9.2：挣时长模式下弹题判据用 quotaLeftMs（余额可能为 0，此时该锁），
         // 固定模式等价于原来的 leftMs。
+        // 【P3-b 灰度双跑】在决策段入口把当前所有门禁值快照下来旁算领域判定。
+        // 只观察不改行为：下面每个决策出口调 dualRun.note(...) 记录生产实际决策，
+        // 分歧才打日志。ENABLED=false 时整段退化为常量判断，零额外开销。
+        if (GateDualRun.ENABLED) {
+            dualRun.capture(now,
+                    MainActivityGate.isParentUiReallyVisible(),
+                    RestOverlay.justReleased() || WindowLockOverlay.justReleased(),
+                    inChallenge,
+                    GuardState.scheduleLockedNow(this),
+                    GuardState.windowExceeded(this),
+                    GuardState.windowReleaseActive(this),
+                    GuardState.quotaLeftMs(this),
+                    GuardState.restLeftMs(this),
+                    GuardState.lastQuizMs(this));
+        }
         // 3.9.4：时段控制 —— MODE_LOCK_OUT 在「不允许的时段」直接锁，不看额度。
         // 这一条是硬规则，优先级高于答题：家长设了 22:00 之后不许用，
         // 那就是不许用，答多少题都不该解锁（否则熬夜答题反而成了奖励）。
@@ -539,6 +558,7 @@ public class GuardService extends Service {
             }
             GuardState.setQuizFailReason(this, ovOk ? "时段控制：超出允许时段"
                     : "时段控制：无悬浮窗权限，仅答题页");
+            dualRun.note(GateDecision.SCHEDULE_LOCK);
             return;
         }
         // 4.3.0：滚动窗口观看超限 —— 硬锁，不答题解锁，只等窗口恢复或家长 PIN 放行。
@@ -560,10 +580,13 @@ public class GuardService extends Service {
                 notifyQuizFullScreen();   // 无悬浮窗权限时用全屏 Activity 兜底
             }
             noteSkip("滚动窗口超限，硬锁等待恢复");
+            dualRun.note(GateDecision.WINDOW_LOCK);
             return;
         }
         if (GuardState.quotaLeftMs(this) <= 0L && !inChallenge) {
-            if (now - GuardState.lastQuizMs(this) > 3000L) {
+            // P3-b：防抖是否通过要在 markQuiz 刷新 lastQuizMs 之前判（与领域快照同口径）。
+            boolean quizFired = now - GuardState.lastQuizMs(this) > 3000L;
+            if (quizFired) {
                 GuardState.markQuiz(this);
                 if (inGame) {
                     forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
@@ -581,6 +604,7 @@ public class GuardService extends Service {
                 // UsageStats 仍返回知守包名，误判"家长在前台"→ 到点不弹题。
                 if (MainActivityGate.isParentUiReallyVisible()) {
                     Log.i("Guard", "家长界面在前台，本轮延后弹题");
+                    dualRun.note(GateDecision.ALLOW);   // 防抖已过但家长前台 → 领域判 ALLOW
                     return;
                 }
                 GameWatcher.Info cur = GameWatcher.foreground(this);
@@ -626,6 +650,9 @@ public class GuardService extends Service {
                         ? "双层：overlay + 答题页"
                         : (canOverlay ? "overlay 失败，仅答题页" : "无悬浮窗权限，仅答题页"));
             }
+            // 防抖通过且已实际弹题 → QUIZ；防抖未过（跳过整段）→ ALLOW。
+            // 家长前台分支上面已 note(ALLOW) 并 return，这里 note 幂等不会重复。
+            dualRun.note(quizFired ? GateDecision.QUIZ : GateDecision.ALLOW);
             return;
         }
         // 到点强制休息
@@ -642,7 +669,10 @@ public class GuardService extends Service {
             if (!shown) {
                 notifyRest();
             }
+            dualRun.note(GateDecision.REST);
         }
+        // 走到这里说明四个门禁都没触发 → 领域判 ALLOW（note 幂等，前面已记过就不再记）。
+        dualRun.note(GateDecision.ALLOW);
     }
 
     /**
