@@ -1165,6 +1165,7 @@ def pick_daily_questions(rows, wrong_kps, day, child_id, subject, grade):
     return chosen[:DAILY_TOTAL], source_map
 
 
+# @inline:grading:begin
 def stars_of(correct, total):
     """2.9.69：星级评级。4对=3★，3对=2★，2对=1★，其余0★。
 
@@ -1238,6 +1239,7 @@ def grade_write(submitted, expected):
     if b.isascii() and b.isalpha() and a.isascii() and a.isalpha():
         return difflib.SequenceMatcher(None, a, b).ratio() >= 0.86
     return False
+# @inline:grading:end
 
 
 def _canon_str(x):
