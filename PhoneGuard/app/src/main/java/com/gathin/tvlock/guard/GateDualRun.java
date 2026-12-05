@@ -36,21 +36,24 @@ public final class GateDualRun {
     private long mismatches;
     private static final long SUMMARY_EVERY = 12;
 
-    /** 在每个决策段开始前调用：把当前状态快照下来，旁算领域决策。 */
-    public void capture(long now, boolean parentVisible,
-                        boolean windowJustReleased, boolean restJustReleased,
-                        boolean inChallenge, boolean scheduleLocked,
-                        boolean windowExceeded, boolean windowReleaseActive,
-                        long quotaLeftMs, long restLeftMs, long lastQuizMs) {
+    /**
+     * 【P3-c 权威决策】把当前门禁状态快照下来，由领域状态机算出本轮决策。
+     *
+     * <p>从 P3-b 的「旁算观察者」升级为「唯一决策源」：本方法**无条件**计算并返回决策，
+     * 不受 {@link #ENABLED} 门控（ENABLED 只控制日志对比，绝不能影响生产判定）。
+     * 等价性由 6144 组合穷举对拍 + 30 golden 向量 + 双跑 0 分歧共同保证。
+     *
+     * <p>能走到决策段，说明前置短路都已放过（GuardService onTick L326-438），
+     * 故这些字段恒为放行态。放行抑制是两个独立信号：窗口锁 8 秒 / 休息 10 秒，
+     * 领域层已拆成两字段逐一映射。
+     */
+    public GateDecision decide(long now, boolean parentVisible,
+                               boolean windowJustReleased, boolean restJustReleased,
+                               boolean inChallenge, boolean scheduleLocked,
+                               boolean windowExceeded, boolean windowReleaseActive,
+                               long quotaLeftMs, long restLeftMs, long lastQuizMs) {
         noted = false;
-        if (!ENABLED) {
-            return;
-        }
         try {
-            // 能走到决策段，说明这些前置短路都已放过（GuardService onTick L326-438）。
-            // 生产的放行抑制是两个独立信号：窗口锁用 WindowLockOverlay.justReleased()（8 秒），
-            // 休息用 RestOverlay.justReleased()（10 秒）——领域层已拆成两个字段逐一映射，
-            // 不再用 OR 近似（旧近似会在「休息刚放行但窗口仍超限」场景误判）。
             ledger = Ledger.builder()
                     .needsConsent(false)
                     .enabled(true)
@@ -74,10 +77,22 @@ public final class GateDualRun {
             domain = GateStateMachine.evaluate(now, ledger, config);
             actual = GateDecision.ALLOW;
         } catch (Throwable ignored) {
-            // 观察者绝不影响生产。
+            // 决策绝不让异常冒到生产 tick：异常时保守放行（与前置短路一致的语义）。
             domain = GateDecision.ALLOW;
             actual = GateDecision.ALLOW;
         }
+        return domain;
+    }
+
+    /** P3-b 兼容别名：旧调用点若仍在，等价于 decide（结果一致）。 */
+    public void capture(long now, boolean parentVisible,
+                        boolean windowJustReleased, boolean restJustReleased,
+                        boolean inChallenge, boolean scheduleLocked,
+                        boolean windowExceeded, boolean windowReleaseActive,
+                        long quotaLeftMs, long restLeftMs, long lastQuizMs) {
+        decide(now, parentVisible, windowJustReleased, restJustReleased, inChallenge,
+                scheduleLocked, windowExceeded, windowReleaseActive,
+                quotaLeftMs, restLeftMs, lastQuizMs);
     }
 
     /** 生产逻辑实际做了某个决策时标记。 */

@@ -524,156 +524,169 @@ public class GuardService extends Service {
         // 2.9.68：闯关中不弹知守（改成跳过整段），但休息分支在下面照常执行。
         // 3.9.2：挣时长模式下弹题判据用 quotaLeftMs（余额可能为 0，此时该锁），
         // 固定模式等价于原来的 leftMs。
-        // 【P3-b 灰度双跑】在决策段入口把当前所有门禁值快照下来旁算领域判定。
-        // 只观察不改行为：下面每个决策出口调 dualRun.note(...) 记录生产实际决策，
-        // 分歧才打日志。ENABLED=false 时整段退化为常量判断，零额外开销。
-        if (GateDualRun.ENABLED) {
-            dualRun.capture(now,
-                    MainActivityGate.isParentUiReallyVisible(),
-                    WindowLockOverlay.justReleased(),  // 窗口锁 8 秒抑制期（独立信号）
-                    RestOverlay.justReleased(),        // 休息 10 秒抑制期（独立信号）
-                    inChallenge,
-                    GuardState.scheduleLockedNow(this),
-                    GuardState.windowExceeded(this),
-                    GuardState.windowReleaseActive(this),
-                    GuardState.quotaLeftMs(this),
-                    GuardState.restLeftMs(this),
-                    GuardState.lastQuizMs(this));
+        // 【P3-c 真切换】判定唯一来源 = 领域状态机（6144 穷举对拍 + 30 golden + 双跑 0 分歧验证）。
+        // decide() 无条件计算，不受日志开关门控；副作用（浮层/通知/落盘）仍留在各 case 内原样执行。
+        GateDecision decision = dualRun.decide(now,
+                MainActivityGate.isParentUiReallyVisible(),
+                WindowLockOverlay.justReleased(),  // 窗口锁 8 秒抑制期（独立信号）
+                RestOverlay.justReleased(),        // 休息 10 秒抑制期（独立信号）
+                inChallenge,
+                GuardState.scheduleLockedNow(this),
+                GuardState.windowExceeded(this),
+                GuardState.windowReleaseActive(this),
+                GuardState.quotaLeftMs(this),
+                GuardState.restLeftMs(this),
+                GuardState.lastQuizMs(this));
+        // 无条件清理副作用：原 if 链在判定前就会撤掉「已不满足条件」的浮层，
+        // 与本轮最终决策无关，必须提到 switch 之前（放进 case 会在条件成立时
+        // 错误地不清理，浮层残留）。
+        boolean scheduleLockNow = GuardState.scheduleLockedNow(this);
+        if (!scheduleLockNow) {
+            QuizOverlay.hideScheduleLock();   // 3.9.4：时段恢复后撤掉锁定浮层
         }
-        // 3.9.4：时段控制 —— MODE_LOCK_OUT 在「不允许的时段」直接锁，不看额度。
-        // 这一条是硬规则，优先级高于答题：家长设了 22:00 之后不许用，
-        // 那就是不许用，答多少题都不该解锁（否则熬夜答题反而成了奖励）。
-        boolean scheduleLock = GuardState.scheduleLockedNow(this);
-        if (!scheduleLock) {
-            // 3.9.4：时段恢复后把锁定浮层撤掉（否则会一直挡着）
-            QuizOverlay.hideScheduleLock();
-        }
-        if (scheduleLock && !inChallenge
-                && now - GuardState.lastQuizMs(this) > 3000L) {
-            long nextAt = GuardState.nextAllowedAt(this);
-            GuardState.markQuiz(this);
-            boolean ovOk = Settings.canDrawOverlays(this)
-                    && QuizOverlay.showScheduleLock(this, nextAt);
-            if (!ovOk) {
-                notifyQuizFullScreen();
-            }
-            GuardState.setQuizFailReason(this, ovOk ? "时段控制：超出允许时段"
-                    : "时段控制：无悬浮窗权限，仅答题页");
-            dualRun.note(GateDecision.SCHEDULE_LOCK);
-            return;
-        }
-        // 4.3.0：滚动窗口观看超限 —— 硬锁，不答题解锁，只等窗口恢复或家长 PIN 放行。
-        // 优先级与时段锁同级（硬规则），放在额度弹题之前。
-        boolean windowLock = GuardState.windowExceeded(this);
-        if (!windowLock || GuardState.windowReleaseActive(this)) {
+        boolean windowLockNow = GuardState.windowExceeded(this);
+        if (!windowLockNow || GuardState.windowReleaseActive(this)) {
             WindowLockOverlay.hide();
         }
-        if (windowLock && !inChallenge
-                && !WindowLockOverlay.justReleased()
-                && !MainActivityGate.isParentUiReallyVisible()) {
-            long recoverAt = GuardState.windowRecoverAt(this);
-            boolean shown = Settings.canDrawOverlays(this)
-                    && WindowLockOverlay.show(this, recoverAt);
-            pauseMedia();   // 把正在播放的视频先停掉
-            GuardState.setQuizFailReason(this, shown ? "滚动窗口超时：等窗口恢复或家长放行"
-                    : "滚动窗口超时：无悬浮窗权限");
-            if (!shown) {
-                notifyQuizFullScreen();   // 无悬浮窗权限时用全屏 Activity 兜底
-            }
-            noteSkip("滚动窗口超限，硬锁等待恢复");
-            dualRun.note(GateDecision.WINDOW_LOCK);
-            return;
-        }
-        if (GuardState.quotaLeftMs(this) <= 0L && !inChallenge) {
-            // P3-b：防抖是否通过要在 markQuiz 刷新 lastQuizMs 之前判（与领域快照同口径）。
-            boolean quizFired = now - GuardState.lastQuizMs(this) > 3000L;
-            if (quizFired) {
+        switch (decision) {
+            case SCHEDULE_LOCK:
+            if (scheduleLockNow && !inChallenge
+                    && now - GuardState.lastQuizMs(this) > 3000L) {
+                long nextAt = GuardState.nextAllowedAt(this);
                 GuardState.markQuiz(this);
-                if (inGame) {
-                    forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
+                boolean ovOk = Settings.canDrawOverlays(this)
+                        && QuizOverlay.showScheduleLock(this, nextAt);
+                if (!ovOk) {
+                    notifyQuizFullScreen();
                 }
-                // 2.4.2 修「看视频经常不弹题」：
-                // 旧代码 selfInForeground() 直接 return，而它靠 queryEvents 的
-                // MOVE_TO_FOREGROUND 兜底 lastUsedPackage() 判断前台——视频 App
-                // 长时间停在前台没有新事件时，经常误判成「我们自己在前台」，
-                // 到点就静默跳过，家长看到的正是不弹题。
-                // 现在改成：只有在**确证**本 App 的 Activity 真的在前台（有可见窗口、
-                // 且不是靠 UsageStats 猜的）时才延后，其余一律弹。
-                // 2.9.42：判断已完全移进 MainActivityGate.isParentUiReallyVisible()，
-                // 它只看本 App Activity 的生命周期 + 8 秒新鲜度，**不再读 UsageStats**。
-                // 真机事故根源就是读了 UsageStats：视频进小窗后手动切全屏时，
-                // UsageStats 仍返回知守包名，误判"家长在前台"→ 到点不弹题。
-                if (MainActivityGate.isParentUiReallyVisible()) {
-                    Log.i("Guard", "家长界面在前台，本轮延后弹题");
-                    dualRun.note(GateDecision.QUIZ_DEFERRED);  // 配额分支消费本 tick 但延后（L629 return）
-                    return;
+                GuardState.setQuizFailReason(this, ovOk ? "时段控制：超出允许时段"
+                        : "时段控制：无悬浮窗权限，仅答题页");
+                dualRun.note(GateDecision.SCHEDULE_LOCK);
+                return;
+            }
+                break;
+            case WINDOW_LOCK:
+            // 4.3.0：滚动窗口观看超限 —— 硬锁，不答题解锁，只等窗口恢复或家长 PIN 放行。
+            // 优先级与时段锁同级（硬规则），放在额度弹题之前。
+            // 浮层的无条件清理已提到 switch 之前；这里 decision=WINDOW_LOCK 意味着
+            // windowLock 成立且未放行，故只需判 show（不再重复 hide）。
+            boolean windowLock = GuardState.windowExceeded(this);
+            if (windowLock && !inChallenge
+                    && !WindowLockOverlay.justReleased()
+                    && !MainActivityGate.isParentUiReallyVisible()) {
+                long recoverAt = GuardState.windowRecoverAt(this);
+                boolean shown = Settings.canDrawOverlays(this)
+                        && WindowLockOverlay.show(this, recoverAt);
+                pauseMedia();   // 把正在播放的视频先停掉
+                GuardState.setQuizFailReason(this, shown ? "滚动窗口超时：等窗口恢复或家长放行"
+                        : "滚动窗口超时：无悬浮窗权限");
+                if (!shown) {
+                    notifyQuizFullScreen();   // 无悬浮窗权限时用全屏 Activity 兜底
                 }
-                GameWatcher.Info cur = GameWatcher.foreground(this);
-                GuardState.setReturnPkg(this, cur == null ? "" : cur.pkg);
-                boolean fullscreen = isLandscapeFullscreen();
-                boolean inGameNow = cur != null && cur.isGame;
-                // 2.4.8：横屏全屏（视频/游戏）下浮层会被 Surface 盖住，且
-                // Android 10+ 禁止后台 Service 直接 startActivity（旧版
-                // launchQuizActivity/forceStopGame 都因此静默失效）。
-                // 唯一允许后台顶起 Activity 的通道是通知的 setFullScreenIntent。
-                // 统一走它：先收掉浮层，再发带全屏意图的 HIGH 通知，
-                // 系统会直接把 QuizActivity 盖到全屏播放器之上。
-                // 2.9.4：**横屏/游戏场景也优先用 overlay**。
-                // 旧逻辑认为"横屏全屏下浮层会被 Surface 盖住"，所以主动 hide 掉改走
-                // Activity —— 但 Activity 层级低于画中画小窗，孩子点一下小窗就能
-                // 放大回去继续看（真机复现：B 站 PiP 绕过答题）。
-                // TYPE_APPLICATION_OVERLAY 的层级**高于 PiP 小窗**，能真正盖住，
-                // 所以现在只要拿到悬浮窗权限就用 overlay；真的 show 失败才退回 Activity。
-                // 2.9.5：**双层保障**（用户直接要求，不再二选一）。
-                //   第 1 层：QuizOverlay —— TYPE_APPLICATION_OVERLAY，层级高于 PiP 小窗，
-                //            能盖住悬浮窗，孩子无法点小窗放大绕过。
-                //   第 2 层：QuizActivity —— 通过无障碍/通知顶起，保证有完整交互页面。
-                // 两层同时上：overlay 负责"挡住"，Activity 负责"能答题"，
-                // 任一被 ROM 限制住，另一层仍在。
-                pauseMedia();                 // 2.9.7：先把视频暂停，再弹题
-                // 2.9.32：**去掉 HOME**。真机实测证明：Android 12+ 按 HOME 正是
-                // 视频 App 进入画中画(PiP)的触发器 —— HOME 把视频踢后台的同时，
-                // 系统让它变成小窗，反而制造了"小窗绕过答题"。
-                // 正解：不 HOME，用 TYPE_APPLICATION_OVERLAY 全屏盖住视频
-                //（悬浮窗层级高于普通应用窗口，且不触发 PiP），再叠加 Activity。
-                // 这是所有 Android 版本的标准做法，不依赖任何厂商特性。
-                boolean canOverlay = Settings.canDrawOverlays(this);
-                boolean overlayOk = false;
-                if (canOverlay) {
-                    overlayOk = QuizOverlay.show(this);
-                    if (!overlayOk) {
-                        Log.w("Guard", "overlay 层失败：" + QuizOverlay.lastError());
+                noteSkip("滚动窗口超限，硬锁等待恢复");
+                dualRun.note(GateDecision.WINDOW_LOCK);
+                return;
+            }
+                break;
+            case QUIZ:
+            case QUIZ_DEFERRED:
+            if (GuardState.quotaLeftMs(this) <= 0L && !inChallenge) {
+                // P3-b：防抖是否通过要在 markQuiz 刷新 lastQuizMs 之前判（与领域快照同口径）。
+                boolean quizFired = now - GuardState.lastQuizMs(this) > 3000L;
+                if (quizFired) {
+                    GuardState.markQuiz(this);
+                    if (inGame) {
+                        forceStopGame(fg.pkg);   // 游戏场景额外把它顶掉
                     }
+                    // 2.4.2 修「看视频经常不弹题」：
+                    // 旧代码 selfInForeground() 直接 return，而它靠 queryEvents 的
+                    // MOVE_TO_FOREGROUND 兜底 lastUsedPackage() 判断前台——视频 App
+                    // 长时间停在前台没有新事件时，经常误判成「我们自己在前台」，
+                    // 到点就静默跳过，家长看到的正是不弹题。
+                    // 现在改成：只有在**确证**本 App 的 Activity 真的在前台（有可见窗口、
+                    // 且不是靠 UsageStats 猜的）时才延后，其余一律弹。
+                    // 2.9.42：判断已完全移进 MainActivityGate.isParentUiReallyVisible()，
+                    // 它只看本 App Activity 的生命周期 + 8 秒新鲜度，**不再读 UsageStats**。
+                    // 真机事故根源就是读了 UsageStats：视频进小窗后手动切全屏时，
+                    // UsageStats 仍返回知守包名，误判"家长在前台"→ 到点不弹题。
+                    if (MainActivityGate.isParentUiReallyVisible()) {
+                        Log.i("Guard", "家长界面在前台，本轮延后弹题");
+                        dualRun.note(GateDecision.QUIZ_DEFERRED);  // 配额分支消费本 tick 但延后（L629 return）
+                        return;
+                    }
+                    GameWatcher.Info cur = GameWatcher.foreground(this);
+                    GuardState.setReturnPkg(this, cur == null ? "" : cur.pkg);
+                    boolean fullscreen = isLandscapeFullscreen();
+                    boolean inGameNow = cur != null && cur.isGame;
+                    // 2.4.8：横屏全屏（视频/游戏）下浮层会被 Surface 盖住，且
+                    // Android 10+ 禁止后台 Service 直接 startActivity（旧版
+                    // launchQuizActivity/forceStopGame 都因此静默失效）。
+                    // 唯一允许后台顶起 Activity 的通道是通知的 setFullScreenIntent。
+                    // 统一走它：先收掉浮层，再发带全屏意图的 HIGH 通知，
+                    // 系统会直接把 QuizActivity 盖到全屏播放器之上。
+                    // 2.9.4：**横屏/游戏场景也优先用 overlay**。
+                    // 旧逻辑认为"横屏全屏下浮层会被 Surface 盖住"，所以主动 hide 掉改走
+                    // Activity —— 但 Activity 层级低于画中画小窗，孩子点一下小窗就能
+                    // 放大回去继续看（真机复现：B 站 PiP 绕过答题）。
+                    // TYPE_APPLICATION_OVERLAY 的层级**高于 PiP 小窗**，能真正盖住，
+                    // 所以现在只要拿到悬浮窗权限就用 overlay；真的 show 失败才退回 Activity。
+                    // 2.9.5：**双层保障**（用户直接要求，不再二选一）。
+                    //   第 1 层：QuizOverlay —— TYPE_APPLICATION_OVERLAY，层级高于 PiP 小窗，
+                    //            能盖住悬浮窗，孩子无法点小窗放大绕过。
+                    //   第 2 层：QuizActivity —— 通过无障碍/通知顶起，保证有完整交互页面。
+                    // 两层同时上：overlay 负责"挡住"，Activity 负责"能答题"，
+                    // 任一被 ROM 限制住，另一层仍在。
+                    pauseMedia();                 // 2.9.7：先把视频暂停，再弹题
+                    // 2.9.32：**去掉 HOME**。真机实测证明：Android 12+ 按 HOME 正是
+                    // 视频 App 进入画中画(PiP)的触发器 —— HOME 把视频踢后台的同时，
+                    // 系统让它变成小窗，反而制造了"小窗绕过答题"。
+                    // 正解：不 HOME，用 TYPE_APPLICATION_OVERLAY 全屏盖住视频
+                    //（悬浮窗层级高于普通应用窗口，且不触发 PiP），再叠加 Activity。
+                    // 这是所有 Android 版本的标准做法，不依赖任何厂商特性。
+                    boolean canOverlay = Settings.canDrawOverlays(this);
+                    boolean overlayOk = false;
+                    if (canOverlay) {
+                        overlayOk = QuizOverlay.show(this);
+                        if (!overlayOk) {
+                            Log.w("Guard", "overlay 层失败：" + QuizOverlay.lastError());
+                        }
+                    }
+                    // Activity 层始终也上（overlay 成功也上，形成双层）
+                    notifyQuizFullScreen();
+                    GuardState.setQuizFailReason(this, overlayOk
+                            ? "双层：overlay + 答题页"
+                            : (canOverlay ? "overlay 失败，仅答题页" : "无悬浮窗权限，仅答题页"));
                 }
-                // Activity 层始终也上（overlay 成功也上，形成双层）
-                notifyQuizFullScreen();
-                GuardState.setQuizFailReason(this, overlayOk
-                        ? "双层：overlay + 答题页"
-                        : (canOverlay ? "overlay 失败，仅答题页" : "无悬浮窗权限，仅答题页"));
+                // 防抖通过且已实际弹题 → QUIZ；防抖未过（跳过整段）→ QUIZ_DEFERRED。
+                // 家长前台分支上面已 note(QUIZ_DEFERRED) 并 return，这里 note 幂等不会重复。
+                dualRun.note(quizFired ? GateDecision.QUIZ : GateDecision.QUIZ_DEFERRED);
+                return;
             }
-            // 防抖通过且已实际弹题 → QUIZ；防抖未过（跳过整段）→ QUIZ_DEFERRED。
-            // 家长前台分支上面已 note(QUIZ_DEFERRED) 并 return，这里 note 幂等不会重复。
-            dualRun.note(quizFired ? GateDecision.QUIZ : GateDecision.QUIZ_DEFERRED);
-            return;
-        }
-        // 到点强制休息
-        long restLeft = GuardState.restLeftMs(this);
-        // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
-        // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
-        if (restLeft == 0L && !RestOverlay.justReleased()) {
-            // 2.9.32：不 HOME（会触发视频 PiP），只用全屏 overlay 遮挡。
-            // 休息页本身是全屏遮挡，孩子看不了视频，不必额外暂停音频轨道。
-            boolean shown = RestOverlay.show(this);
-            // 2.9.32：去掉 `|| isLandscapeFullscreen()` —— 旧逻辑只要横屏就把
-            // 刚显示的休息页立刻 hide 掉，是"看到一半又没"的确定性 bug。
-            // 现在只有真正显示失败才走通知兜底。
-            if (!shown) {
-                notifyRest();
+                break;
+            case REST:
+            // 到点强制休息
+            long restLeft = GuardState.restLeftMs(this);
+            // 2.8.30：家长刚放行的 5 秒内不要再弹休息页
+            // （否则放行后立刻被重建，看起来就是「输了口令还卡在休息页」）
+            if (restLeft == 0L && !RestOverlay.justReleased()) {
+                // 2.9.32：不 HOME（会触发视频 PiP），只用全屏 overlay 遮挡。
+                // 休息页本身是全屏遮挡，孩子看不了视频，不必额外暂停音频轨道。
+                boolean shown = RestOverlay.show(this);
+                // 2.9.32：去掉 `|| isLandscapeFullscreen()` —— 旧逻辑只要横屏就把
+                // 刚显示的休息页立刻 hide 掉，是"看到一半又没"的确定性 bug。
+                // 现在只有真正显示失败才走通知兜底。
+                if (!shown) {
+                    notifyRest();
+                }
+                dualRun.note(GateDecision.REST);
             }
-            dualRun.note(GateDecision.REST);
+                break;
+            case ALLOW:
+            default:
+                dualRun.note(GateDecision.ALLOW);   // 四门禁全清，记一次供自检统计
+                break;
         }
-        // 走到这里说明四个门禁都没触发 → 领域判 ALLOW（note 幂等，前面已记过就不再记）。
-        dualRun.note(GateDecision.ALLOW);
+
     }
 
     /**
