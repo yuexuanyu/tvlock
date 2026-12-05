@@ -1855,6 +1855,7 @@ class Store:
 # @inline:store_config:end
 
     # ---------- 备份 ----------
+# @inline:store_backup:begin
     def backup(self):
         """把数据库热备到 <db目录>/backups/tvlock-YYYYMMDD.db，保留 14 天。
 
@@ -2049,6 +2050,7 @@ class Store:
                 c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('kp_status_backfill',?)",
                           (str(nback),))
                 print("[fix] 三分学情历史回填 %d 条" % nback, flush=True)
+# @inline:store_backup:end
 
     # ---------- 账号 ----------
 # @inline:store_account:begin
@@ -2318,6 +2320,7 @@ class Store:
 # @inline:store_device:end
 
     # ---------- 2.2.4 手机端 OTA ----------
+# @inline:store_apk:begin
     def set_app_release(self, channel, vc, vn, url, sha, size):
         with self.lock, self.conn() as c:
             c.execute("INSERT INTO app_release(channel,version_code,version_name,url,sha256,size,updated) "
@@ -2333,8 +2336,10 @@ class Store:
         with self.lock, self.conn() as c:
             row = c.execute("SELECT * FROM app_release WHERE channel=?", (channel,)).fetchone()
         return dict(row) if row else None
+# @inline:store_apk:end
 
     # ---------- 2.1.14 扫码：设备二维码 / 扫码登录 / 扫码授权 ----------
+# @inline:store_qr:begin
     def _qr_secret(self):
         """二维码签名密钥：首次生成后存 meta，重启不变。"""
         with self.lock, self.conn() as c:
@@ -2491,8 +2496,10 @@ class Store:
             c.execute("UPDATE devices SET account_id=?, bind_code=NULL, bind_exp=0 WHERE id=?",
                       (account_id, dev_id))
             return None
+# @inline:store_qr:end
 
     # ---------- 2.1.12 订阅 ----------
+# @inline:store_sub:begin
     def subscription(self, account_id):
         """订阅状态机。只在这里判定，客户端永远不判「欠费」——
         这是「没续费也不锁死电视」红线最便宜的实现。
@@ -2601,6 +2608,7 @@ class Store:
         with self.lock, self.conn() as c:
             return c.execute("SELECT * FROM devices WHERE id=? AND account_id=?",
                              (dev_id, account_id)).fetchone()
+# @inline:store_sub:end
 
 
 # ────────────────────────── 登录限速 ──────────────────────────
