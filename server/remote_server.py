@@ -791,7 +791,6 @@ LOGIN_MAX_FAILS = 8
 # ── 2.1.12 订阅 ─────────────────────────────────────────────
 SUB_DAY = 86400
 GRACE_DAYS = 7          # 到期后宽限期，期间仍可用远程看护
-NOTICE_DAYS = 15        # 提前 15 天开始提醒
 PLANS = {
     "month":   {"days": 30,  "price": 9.9, "label": "月付 ¥9.9"},
     "quarter": {"days": 90,  "price": 27,  "label": "季付 ¥27"},
@@ -833,26 +832,6 @@ def _load_ota_secret():
 OTA_SECRET_HEX = _load_ota_secret()
 
 
-def badges_of(cleared, total_stars, best_streak=0):
-    """2.9.69：勋章自动授予规则（全部由服务端算，客户端只显示）。
-
-    <p>只做"看得懂、摸得到"的成就，不做刷量型勋章。
-    """
-    out = []
-    # 4.1.3：每枚勋章带一句「怎么解锁」，客户端点未解锁勋章时显示，免去家长猜规则。
-    def add(key, name, icon, got, hint):
-        out.append({"key": key, "name": name, "icon": icon,
-                    "got": bool(got), "hint": hint})
-    add("first", "初出茅庐", "🌱", cleared >= 1, "闯过第 1 关就能拿到")
-    add("ten", "十关小将", "🎖", cleared >= 10, "累计闯过 10 关")
-    add("thirty", "三十而立", "🏅", cleared >= 30, "累计闯过 30 关")
-    add("star15", "星光闪闪", "✨", total_stars >= 15, "累计拿到 15 颗星星（每关最多 3 颗）")
-    add("star45", "星海遨游", "🌟", total_stars >= 45, "累计拿到 45 颗星星")
-    add("boss", "Boss 克星", "👾", cleared >= 5, "闯过第 5 关的 Boss")
-    add("perfect", "全对达人", "💯", best_streak >= 1, "有一次整关全部答对")
-    return out
-
-
 # ---------- 3.9.0：每日练习 · 记忆曲线选题 ----------
 DAILY_TOTAL = 10          # 每天每科固定题数
 DAILY_RECENT = 7          # 70% 最近学的
@@ -869,21 +848,6 @@ def _local_day(ts=None):
     return time.strftime("%Y-%m-%d", time.localtime(ts if ts is not None else time.time()))
 
 
-def kp_due_score(row, now):
-    """知识点该不该复习的分数 —— 越大越该复习。
-
-    错得多、太久没见、盒子低 → 分数高。
-    """
-    if row is None:
-        return 0.0
-    wrong = row["wrong_cnt"] or 0
-    right = row["right_cnt"] or 0
-    box = row["box"] or 0
-    due = row["due_at"] or 0
-    overdue_days = max(0.0, (now - due) / 86400.0) if due else 3.0
-    # 错误率（拉普拉斯平滑，避免 1/1 直接满分）
-    err_rate = (wrong + 0.5) / (wrong + right + 1.0)
-    return (wrong * 2.0 + err_rate * 6.0 + overdue_days * 1.5 + (5 - min(box, 5)) * 1.0)
 
 
 def _bump_mastery(child_id, subject, grade, kp, ok, locked=False):
@@ -1286,9 +1250,6 @@ def apk_meta_sig(meta):
     return hmac.new(bytes.fromhex(OTA_SECRET_HEX), canon, hashlib.sha256).hexdigest()
 
 
-def remote_allowed(sub):
-    """订阅是否允许「不在家也能看/改/停」。所有到期判定 ONLY 在服务端做。"""
-    return bool(sub) and sub.get("state") in ("active", "grace")
 
 
 def remote_data_allowed(sub, account_id):
@@ -1309,6 +1270,52 @@ def remote_data_allowed(sub, account_id):
         return bool(st.get("enabled"))
     except Exception:
         return False
+
+
+# @inline:progress:begin
+NOTICE_DAYS = 15        # 提前 15 天开始提醒
+
+
+def badges_of(cleared, total_stars, best_streak=0):
+    """2.9.69：勋章自动授予规则（全部由服务端算，客户端只显示）。
+
+    <p>只做"看得懂、摸得到"的成就，不做刷量型勋章。
+    """
+    out = []
+    # 4.1.3：每枚勋章带一句「怎么解锁」，客户端点未解锁勋章时显示，免去家长猜规则。
+    def add(key, name, icon, got, hint):
+        out.append({"key": key, "name": name, "icon": icon,
+                    "got": bool(got), "hint": hint})
+    add("first", "初出茅庐", "🌱", cleared >= 1, "闯过第 1 关就能拿到")
+    add("ten", "十关小将", "🎖", cleared >= 10, "累计闯过 10 关")
+    add("thirty", "三十而立", "🏅", cleared >= 30, "累计闯过 30 关")
+    add("star15", "星光闪闪", "✨", total_stars >= 15, "累计拿到 15 颗星星（每关最多 3 颗）")
+    add("star45", "星海遨游", "🌟", total_stars >= 45, "累计拿到 45 颗星星")
+    add("boss", "Boss 克星", "👾", cleared >= 5, "闯过第 5 关的 Boss")
+    add("perfect", "全对达人", "💯", best_streak >= 1, "有一次整关全部答对")
+    return out
+
+
+def kp_due_score(row, now):
+    """知识点该不该复习的分数 —— 越大越该复习。
+
+    错得多、太久没见、盒子低 → 分数高。
+    """
+    if row is None:
+        return 0.0
+    wrong = row["wrong_cnt"] or 0
+    right = row["right_cnt"] or 0
+    box = row["box"] or 0
+    due = row["due_at"] or 0
+    overdue_days = max(0.0, (now - due) / 86400.0) if due else 3.0
+    # 错误率（拉普拉斯平滑，避免 1/1 直接满分）
+    err_rate = (wrong + 0.5) / (wrong + right + 1.0)
+    return (wrong * 2.0 + err_rate * 6.0 + overdue_days * 1.5 + (5 - min(box, 5)) * 1.0)
+
+
+def remote_allowed(sub):
+    """订阅是否允许「不在家也能看/改/停」。所有到期判定 ONLY 在服务端做。"""
+    return bool(sub) and sub.get("state") in ("active", "grace")
 
 
 def _fmt_date(ts):
@@ -1335,7 +1342,7 @@ def sub_notice(sub):
     if st == "expired":
         return "远程看护已到期，电视本地管控照常可用；输入兑换码即可恢复。"
     return "账号已停用，电视本地管控照常可用。"
-
+# @inline:progress:end
 
 
 class Store:

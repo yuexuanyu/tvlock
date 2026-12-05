@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""P5b 内联机制护栏：模块 payload 与部署单文件逐字节一致 + SVG / 判分功能等价。
+"""P5b 内联机制护栏：模块 payload 与部署单文件逐字节一致 + SVG / 判分 / 勋章订阅纯函数功能等价。
 
 验证三件事：
   1. tools/build_server.py --check：模块 payload 与 remote_server.py 内联区一致（无漂移）。
-  2. 模块可独立 import 且 diagram_for / 判分函数可运行（开发态真相源本身是活代码）。
+  2. 模块可独立 import 且 diagram_for / 判分 / 勋章订阅函数可运行（开发态真相源本身是活代码）。
   3. 模块版与部署文件版对同一批输入输出逐字节相同 —— 证明
      「模块化 → 内联回单文件」没有改变线上行为。
 """
@@ -17,6 +17,7 @@ SERVER = os.path.join(ROOT, "server", "remote_server.py")
 MODULES = {
     "diagram_svg": os.path.join(ROOT, "server", "modules", "diagram_svg.py"),
     "grading": os.path.join(ROOT, "server", "modules", "grading.py"),
+    "progress": os.path.join(ROOT, "server", "modules", "progress.py"),
 }
 CHECKS = []
 
@@ -46,6 +47,9 @@ def main():
     gr_mod = load(MODULES["grading"], "grading_mod")
     for fn in ("stars_of", "_safe_int", "normalize_answer_text", "is_write_qtype", "grade_write"):
         check("模块 %s 可调用" % fn, callable(getattr(gr_mod, fn, None)))
+    pg_mod = load(MODULES["progress"], "progress_mod")
+    for fn in ("badges_of", "kp_due_score", "remote_allowed", "_fmt_date", "sub_notice"):
+        check("模块 progress.%s 可调用" % fn, callable(getattr(pg_mod, fn, None)))
 
     # 3. 部署文件版
     srv = load(SERVER, "remote_server_mod")
@@ -111,6 +115,55 @@ def main():
     check("模块版与部署版 _safe_int 等价（%d 组）" % len(safe_cases), same)
 
     check("WRITE_TYPES 口径一致", gr_mod.WRITE_TYPES == srv.WRITE_TYPES == ("write_cn", "write_en"))
+
+    # 5. progress 功能等价（口径与 server/test_progress.py golden 一致，不改期望值）
+    # NOTICE_DAYS 随 payload 搬迁：模块版与部署版同值，测试 srv.NOTICE_DAYS 口径不变。
+    check("NOTICE_DAYS 口径一致", pg_mod.NOTICE_DAYS == srv.NOTICE_DAYS == 15)
+
+    badge_cases = [(0, 0, 0), (1, 3, 1), (10, 20, 3), (30, 60, 7), (5, 45, 0)]
+    same = True
+    for cleared, stars, streak in badge_cases:
+        same &= pg_mod.badges_of(cleared, stars, streak) == srv.badges_of(cleared, stars, streak)
+    check("模块版与部署版 badges_of 等价（%d 组）" % len(badge_cases), same)
+
+    score_rows = [
+        (None, 1000000),
+        ({"wrong_cnt": 2, "right_cnt": 1, "box": 1, "due_at": 0}, 1000000),
+        ({"wrong_cnt": 0, "right_cnt": 5, "box": 5, "due_at": 1000000}, 1000000),
+        ({"wrong_cnt": 3, "right_cnt": 0, "box": 0, "due_at": 900000}, 1000000),
+    ]
+    same = True
+    for row, now in score_rows:
+        same &= pg_mod.kp_due_score(row, now) == srv.kp_due_score(row, now)
+    check("模块版与部署版 kp_due_score 等价（%d 组）" % len(score_rows), same)
+
+    sub_cases = [None, {}, {"state": "active"}, {"state": "grace"},
+                 {"state": "expired"}, {"state": "free"}, {"state": "banned"}]
+    same = True
+    for sub in sub_cases:
+        same &= pg_mod.remote_allowed(sub) == srv.remote_allowed(sub)
+    check("模块版与部署版 remote_allowed 等价（%d 组）" % len(sub_cases), same)
+
+    ts_cases = [0, 1000000, 1600000000]
+    same = True
+    for ts in ts_cases:
+        same &= pg_mod._fmt_date(ts) == srv._fmt_date(ts)
+    check("模块版与部署版 _fmt_date 等价（%d 组）" % len(ts_cases), same)
+
+    notice_cases = [
+        None,
+        {"state": "free", "expires_at": 1000000, "days_left": 0, "grace_left": 0},
+        {"state": "active", "expires_at": 1000000, "days_left": 1, "grace_left": 0},
+        {"state": "active", "expires_at": 1000000, "days_left": 16, "grace_left": 0},
+        {"state": "grace", "expires_at": 1000000, "days_left": 0, "grace_left": 3},
+        {"state": "expired", "expires_at": 1000000, "days_left": 0, "grace_left": 0},
+        {"state": "banned", "expires_at": 1000000, "days_left": 0, "grace_left": 0},
+        {"state": "active", "expires_at": 0, "days_left": 15, "grace_left": 0},
+    ]
+    same = True
+    for sub in notice_cases:
+        same &= pg_mod.sub_notice(sub) == srv.sub_notice(sub)
+    check("模块版与部署版 sub_notice 等价（%d 组）" % len(notice_cases), same)
 
     bad = [n for n, ok in CHECKS if not ok]
     if bad:
