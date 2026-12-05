@@ -16,8 +16,9 @@ package com.gathin.tvlock.domain;
  *   <li>② 窗口锁（L546-563）：{@code windowExceeded && !inChallenge && !windowJustReleased &&
  *       !parentVisible && !windowReleaseActive} → {@link GateDecision#WINDOW_LOCK}。</li>
  *   <li>③ 配额弹题（L565-629）：{@code quotaLeftMs<=0 && !inChallenge} → 防抖/家长前台
- *       通过则 {@link GateDecision#QUIZ}，否则本轮不决策；**无论是否弹出，本分支都结束判定，
- *       休息不再进入**（L629 的 return）。</li>
+ *       通过则 {@link GateDecision#QUIZ}，否则 {@link GateDecision#QUIZ_DEFERRED}；
+ *       **无论是否弹出，本分支都结束判定，休息不再进入**（L629 的 return）。
+ *       QUIZ_DEFERRED 与「四门禁全清」的 ALLOW 语义不同，刻意区分。</li>
  *   <li>④ 休息（L632-643）：{@code restLeftMs==0 && !restJustReleased} → {@link GateDecision#REST}；
  *       {@code inChallenge} 不阻断休息（L389 注释「休息照走」）。</li>
  * </ol>
@@ -78,7 +79,9 @@ public final class GateStateMachine {
             if (quizDebouncePassed && !ledger.parentVisible) {
                 return GateDecision.QUIZ;
             }
-            return GateDecision.ALLOW; // 防抖未过（<3000ms）或家长前台延后
+            // 配额分支消费了本 tick 但延后：生产 L629 无条件 return，休息不再判定。
+            // 必须与「四门禁全清」的 ALLOW 区分，否则真切换会误落到休息分支。
+            return GateDecision.QUIZ_DEFERRED;
         }
 
         // ---- ④ 休息（GuardService.java:632-645）----

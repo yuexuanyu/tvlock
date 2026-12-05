@@ -605,7 +605,7 @@ public class GuardService extends Service {
                 // UsageStats 仍返回知守包名，误判"家长在前台"→ 到点不弹题。
                 if (MainActivityGate.isParentUiReallyVisible()) {
                     Log.i("Guard", "家长界面在前台，本轮延后弹题");
-                    dualRun.note(GateDecision.ALLOW);   // 防抖已过但家长前台 → 领域判 ALLOW
+                    dualRun.note(GateDecision.QUIZ_DEFERRED);  // 配额分支消费本 tick 但延后（L629 return）
                     return;
                 }
                 GameWatcher.Info cur = GameWatcher.foreground(this);
@@ -651,9 +651,9 @@ public class GuardService extends Service {
                         ? "双层：overlay + 答题页"
                         : (canOverlay ? "overlay 失败，仅答题页" : "无悬浮窗权限，仅答题页"));
             }
-            // 防抖通过且已实际弹题 → QUIZ；防抖未过（跳过整段）→ ALLOW。
-            // 家长前台分支上面已 note(ALLOW) 并 return，这里 note 幂等不会重复。
-            dualRun.note(quizFired ? GateDecision.QUIZ : GateDecision.ALLOW);
+            // 防抖通过且已实际弹题 → QUIZ；防抖未过（跳过整段）→ QUIZ_DEFERRED。
+            // 家长前台分支上面已 note(QUIZ_DEFERRED) 并 return，这里 note 幂等不会重复。
+            dualRun.note(quizFired ? GateDecision.QUIZ : GateDecision.QUIZ_DEFERRED);
             return;
         }
         // 到点强制休息

@@ -58,7 +58,8 @@ public final class GateParityTest {
             if (quizDebounce && !l.parentVisible) {
                 return GateDecision.QUIZ;
             }
-            return GateDecision.ALLOW;
+            // L629 无条件 return：本轮延后，且休息不再判定。与四门禁全清的 ALLOW 区分。
+            return GateDecision.QUIZ_DEFERRED;
         }
 
         // ④ 休息（L659-672）：restLeftMs==0 && !RestOverlay.justReleased()（10 秒独立抑制期）；

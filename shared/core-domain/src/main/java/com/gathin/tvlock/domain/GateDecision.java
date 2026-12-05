@@ -16,6 +16,12 @@ public enum GateDecision {
     ALLOW,
     /** 配额弹题：{@code quotaLeftMs <= 0} 且 3 秒防抖已过且家长界面不在前台（GuardService.java:565-629）。 */
     QUIZ,
+    /**
+     * 配额延后：{@code quotaLeftMs <= 0} 但防抖未过或家长界面在前台。
+     * 生产在配额分支内 {@code return}（GuardService.java:606-609/656），本轮不判休息；
+     * 与「四门禁全清」的 {@link #ALLOW} 语义不同，必须区分，否则真切换会误落到休息分支。
+     */
+    QUIZ_DEFERRED,
     /** 强制休息：{@code restLeftMs == 0} 且非刚放行抑制期（GuardService.java:632-643）。 */
     REST,
     /** 滚动窗口硬锁：{@code windowExceeded} 且非家长放行中、非刚释放、家长界面不在前台（GuardService.java:546-562）。 */
