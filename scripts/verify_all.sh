@@ -57,6 +57,17 @@ run "门禁状态机 golden-vector GateStateMachineGoldenTest" bash -c '
     rm -rf "$TD"
     exit $RC
 '
+run "门禁状态机穷举对拍 GateParityTest（P3-c 决定性证据）" bash -c '
+    JH=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin
+    TD=$(mktemp -d)
+    "$JH"/javac -d "$TD" \
+        shared/core-domain/src/main/java/com/gathin/tvlock/domain/*.java \
+        shared/core-domain/src/test/java/com/gathin/tvlock/domain/GateParityTest.java \
+        && "$JH"/java -cp "$TD" com.gathin.tvlock.domain.GateParityTest | tail -2
+    RC=${PIPESTATUS[0]}
+    rm -rf "$TD"
+    exit $RC
+'
 run "ApiClient 契约 test_api_client.py" python3 tools/test_api_client.py
 run "TextFiles 契约 test_text_files.py" python3 tools/test_text_files.py
 run "QuestionGen 真相源一致性 sync_questiongen.py --check" python3 tools/sync_questiongen.py --check
