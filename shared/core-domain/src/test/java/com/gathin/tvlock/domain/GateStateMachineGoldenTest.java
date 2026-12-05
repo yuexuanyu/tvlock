@@ -81,7 +81,8 @@ public final class GateStateMachineGoldenTest {
                 + ",enabled=" + l.enabled + ",interactive=" + l.interactive
                 + ",overlay=" + l.overlayShowing + ",quizAct=" + l.quizActivityOpen
                 + ",exempt=" + l.exempt + ",parent=" + l.parentVisible
-                + ",justRel=" + l.justReleased + ",lastQuiz=" + l.lastQuizMs + "}";
+                + ",wJustRel=" + l.windowJustReleased + ",rJustRel=" + l.restJustReleased
+                + ",lastQuiz=" + l.lastQuizMs + "}";
     }
 
     private static String describe(GateConfig c) {
@@ -104,12 +105,12 @@ public final class GateStateMachineGoldenTest {
                     continue;
                 }
                 String[] f = line.split(",", -1);
-                if (f.length != 23) {
+                if (f.length != 24) {
                     throw new AssertionError("CSV line " + lineNo + " has " + f.length
-                            + " fields, expected 23: " + line);
+                            + " fields, expected 24: " + line);
                 }
                 // id,now,used,rest,quota,winExc,winRel,sched,chal,paused,consent,enabled,
-                // interactive,overlay,quizAct,exempt,parent,justRel,lastQuiz,qDeb,sDeb,
+                // interactive,overlay,quizAct,exempt,parent,winJustRel,restJustRel,lastQuiz,qDeb,sDeb,
                 // expected,comment
                 long now = Long.parseLong(f[1].trim());
                 Ledger ledger = Ledger.builder()
@@ -128,15 +129,16 @@ public final class GateStateMachineGoldenTest {
                         .quizActivityOpen(bool(f[14]))
                         .exempt(bool(f[15]))
                         .parentVisible(bool(f[16]))
-                        .justReleased(bool(f[17]))
-                        .lastQuizMs(parseLong(f[18]))
+                        .windowJustReleased(bool(f[17]))
+                        .restJustReleased(bool(f[18]))
+                        .lastQuizMs(parseLong(f[19]))
                         .build();
                 GateConfig config = GateConfig.builder()
-                        .quizDebounceMs(parseLong(f[19]))
-                        .scheduleDebounceMs(parseLong(f[20]))
+                        .quizDebounceMs(parseLong(f[20]))
+                        .scheduleDebounceMs(parseLong(f[21]))
                         .build();
-                GateDecision expected = GateDecision.valueOf(f[21].trim());
-                out.add(new Vector(f[0].trim(), now, ledger, config, expected, f[22].trim()));
+                GateDecision expected = GateDecision.valueOf(f[22].trim());
+                out.add(new Vector(f[0].trim(), now, ledger, config, expected, f[23].trim()));
             }
         }
         return out;

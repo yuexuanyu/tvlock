@@ -42,11 +42,13 @@ public final class GateParityTest {
         }
 
         // ② 窗口锁（L566-583）：windowLock 已在 windowExceeded() 内排除 windowReleaseActive；
-        //    生产分支再独立检查 !justReleased && !parentVisible（L570-571）。
+        //    生产分支独立检查 !WindowLockOverlay.justReleased() && !parentVisible（L570-571）。
+        //    注意：生产用的是 WindowLockOverlay 的 8 秒抑制期，与 RestOverlay 的 10 秒抑制期
+        //    是**两个独立信号**（旧领域类错误地合并为一个 justReleased）。
         //    oracle 的 windowExceeded 传入值按 GuardState.windowExceeded() 语义——
         //    即调用方需保证 windowReleaseActive⇒windowExceeded=false（测试枚举时遵守此不变量）。
         boolean windowLock = l.windowExceeded && !l.windowReleaseActive;
-        if (windowLock && !l.inChallenge && !l.justReleased && !l.parentVisible) {
+        if (windowLock && !l.inChallenge && !l.windowJustReleased && !l.parentVisible) {
             return GateDecision.WINDOW_LOCK;
         }
 
@@ -59,8 +61,9 @@ public final class GateParityTest {
             return GateDecision.ALLOW;
         }
 
-        // ④ 休息（L659-672）：restLeftMs==0 && !justReleased；inChallenge 不阻断。
-        if (l.restLeftMs == 0L && !l.justReleased) {
+        // ④ 休息（L659-672）：restLeftMs==0 && !RestOverlay.justReleased()（10 秒独立抑制期）；
+        //    inChallenge 不阻断。
+        if (l.restLeftMs == 0L && !l.restJustReleased) {
             return GateDecision.REST;
         }
 
@@ -79,45 +82,50 @@ public final class GateParityTest {
 
         int cases = 0;
         int mismatches = 0;
-        // 决策相关 7 个布尔：scheduleLocked, inChallenge, windowExceeded, windowReleaseActive,
-        // justReleased, parentVisible, （quota/rest/lastQuiz 用数组枚举）。
+        // 决策相关 8 个布尔：scheduleLocked, inChallenge, windowExceeded, windowReleaseActive,
+        // windowJustReleased, restJustReleased, parentVisible, （quota/rest/lastQuiz 用数组枚举）。
+        // 两个 justReleased 独立枚举，专门覆盖"休息刚放行但窗口仍超限"这类曾经被合并字段
+        // 掩盖的真实场景（生产锁窗口、旧领域模型判不锁）。
         for (boolean sched : bools)
             for (boolean chal : bools)
                 for (boolean wex : bools)
                     for (boolean wrel : bools)
-                        for (boolean just : bools)
-                            for (boolean parent : bools)
-                                for (long quota : quotaVals)
-                                    for (long rest : restVals)
-                                        for (long lastQuiz : lastQuizVals) {
-                                            // 不变量：GuardState.windowExceeded() 保证
-                                            // windowReleaseActive ⇒ 返回 false。
-                                            boolean win = wex && !wrel;
-                                            Ledger l = Ledger.builder()
-                                                    .scheduleLocked(sched)
-                                                    .inChallenge(chal)
-                                                    .windowExceeded(win)
-                                                    .windowReleaseActive(wrel)
-                                                    .justReleased(just)
-                                                    .parentVisible(parent)
-                                                    .quotaLeftMs(quota)
-                                                    .restLeftMs(rest)
-                                                    .lastQuizMs(lastQuiz)
-                                                    .build();
-                                            GateDecision domain = GateStateMachine.evaluate(now, l, cfg);
-                                            GateDecision prod = productionOracle(now, l);
-                                            cases++;
-                                            if (domain != prod) {
-                                                mismatches++;
-                                                if (mismatches <= 20) {
-                                                    System.out.println("MISMATCH sched=" + sched + " chal=" + chal
-                                                            + " win=" + win + " wrel=" + wrel + " just=" + just
-                                                            + " parent=" + parent + " quota=" + quota + " rest=" + rest
-                                                            + " lastQuiz=" + lastQuiz
-                                                            + " → domain=" + domain + " prod=" + prod);
+                        for (boolean wJust : bools)
+                            for (boolean rJust : bools)
+                                for (boolean parent : bools)
+                                    for (long quota : quotaVals)
+                                        for (long rest : restVals)
+                                            for (long lastQuiz : lastQuizVals) {
+                                                // 不变量：GuardState.windowExceeded() 保证
+                                                // windowReleaseActive ⇒ 返回 false。
+                                                boolean win = wex && !wrel;
+                                                Ledger l = Ledger.builder()
+                                                        .scheduleLocked(sched)
+                                                        .inChallenge(chal)
+                                                        .windowExceeded(win)
+                                                        .windowReleaseActive(wrel)
+                                                        .windowJustReleased(wJust)
+                                                        .restJustReleased(rJust)
+                                                        .parentVisible(parent)
+                                                        .quotaLeftMs(quota)
+                                                        .restLeftMs(rest)
+                                                        .lastQuizMs(lastQuiz)
+                                                        .build();
+                                                GateDecision domain = GateStateMachine.evaluate(now, l, cfg);
+                                                GateDecision prod = productionOracle(now, l);
+                                                cases++;
+                                                if (domain != prod) {
+                                                    mismatches++;
+                                                    if (mismatches <= 20) {
+                                                        System.out.println("MISMATCH sched=" + sched + " chal=" + chal
+                                                                + " win=" + win + " wrel=" + wrel
+                                                                + " wJust=" + wJust + " rJust=" + rJust
+                                                                + " parent=" + parent + " quota=" + quota + " rest=" + rest
+                                                                + " lastQuiz=" + lastQuiz
+                                                                + " → domain=" + domain + " prod=" + prod);
+                                                    }
                                                 }
                                             }
-                                        }
 
         System.out.println("穷举对数: " + cases + " 组合, 分歧: " + mismatches);
         if (mismatches != 0) {

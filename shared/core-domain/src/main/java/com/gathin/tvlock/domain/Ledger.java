@@ -24,7 +24,8 @@ package com.gathin.tvlock.domain;
  *   <li>{@code quizActivityOpen} ← QuizActivity.isOpenActive()（答题 Activity 活着，全局短路）</li>
  *   <li>{@code exempt} ← GuardState.isExempt(前台包)（家长豁免 App，全局短路）</li>
  *   <li>{@code parentVisible} ← MainActivityGate.isParentUiReallyVisible()</li>
- *   <li>{@code justReleased} ← RestOverlay.justReleased() / WindowLockOverlay.justReleased()（放行抑制期）</li>
+ *   <li>{@code windowJustReleased} ← WindowLockOverlay.justReleased()（窗口锁放行抑制期，8 秒）</li>
+ *   <li>{@code restJustReleased} ← RestOverlay.justReleased()（休息放行抑制期，10 秒）</li>
  *   <li>{@code lastQuizMs} ← K_LAST_QUIZ_MS ("last_quiz_ms")，3 秒防抖时间戳</li>
  *   <li>{@code windowReleaseActive} ← K_WINDOW_RELEASE_UNTIL ("window_release_until")，家长 PIN 临时放行窗口</li>
  * </ul>
@@ -60,8 +61,10 @@ public final class Ledger {
     public final boolean exempt;
     /** 家长 UI 真的在前台（MainActivityGate.isParentUiReallyVisible）。 */
     public final boolean parentVisible;
-    /** 家长刚放行，处于抑制期（just Released，避免放行后立刻重建窗口）。 */
-    public final boolean justReleased;
+    /** 窗口锁刚放行抑制期（WindowLockOverlay.justReleased()，8 秒）。 */
+    public final boolean windowJustReleased;
+    /** 休息刚放行抑制期（RestOverlay.justReleased()，10 秒）。 */
+    public final boolean restJustReleased;
     /** 上次弹题时刻（K_LAST_QUIZ_MS），用于 3 秒防抖。 */
     public final long lastQuizMs;
 
@@ -81,7 +84,8 @@ public final class Ledger {
         this.quizActivityOpen = b.quizActivityOpen;
         this.exempt = b.exempt;
         this.parentVisible = b.parentVisible;
-        this.justReleased = b.justReleased;
+        this.windowJustReleased = b.windowJustReleased;
+        this.restJustReleased = b.restJustReleased;
         this.lastQuizMs = b.lastQuizMs;
     }
 
@@ -107,7 +111,8 @@ public final class Ledger {
         private boolean quizActivityOpen;
         private boolean exempt;
         private boolean parentVisible;
-        private boolean justReleased;
+        private boolean windowJustReleased;
+        private boolean restJustReleased;
         private long lastQuizMs;
 
         /** 屏幕点亮时累计使用时长（「亮屏即计时」口径，K_USED_MS 的计时依据）。 */
@@ -142,8 +147,10 @@ public final class Ledger {
         public Builder exempt(boolean v) { this.exempt = v; return this; }
         /** 家长 UI 前台。 */
         public Builder parentVisible(boolean v) { this.parentVisible = v; return this; }
-        /** 刚放行抑制期。 */
-        public Builder justReleased(boolean v) { this.justReleased = v; return this; }
+        /** 窗口锁刚放行抑制期（WindowLockOverlay.justReleased()，8 秒）。 */
+        public Builder windowJustReleased(boolean v) { this.windowJustReleased = v; return this; }
+        /** 休息刚放行抑制期（RestOverlay.justReleased()，10 秒）。 */
+        public Builder restJustReleased(boolean v) { this.restJustReleased = v; return this; }
         /** 上次弹题时刻。 */
         public Builder lastQuizMs(long v) { this.lastQuizMs = v; return this; }
 

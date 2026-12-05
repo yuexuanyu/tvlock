@@ -37,7 +37,8 @@ public final class GateDualRun {
     private static final long SUMMARY_EVERY = 12;
 
     /** 在每个决策段开始前调用：把当前状态快照下来，旁算领域决策。 */
-    public void capture(long now, boolean parentVisible, boolean justReleased,
+    public void capture(long now, boolean parentVisible,
+                        boolean windowJustReleased, boolean restJustReleased,
                         boolean inChallenge, boolean scheduleLocked,
                         boolean windowExceeded, boolean windowReleaseActive,
                         long quotaLeftMs, long restLeftMs, long lastQuizMs) {
@@ -47,9 +48,9 @@ public final class GateDualRun {
         }
         try {
             // 能走到决策段，说明这些前置短路都已放过（GuardService onTick L326-438）。
-            // justReleased 领域只有一个字段，生产却有 Rest/WindowLock 两处独立抑制
-            // （L551/L635）；这里取 OR 近似。放行抑制只有 5 秒窗口，偶发的一条
-            // 分歧日志恰是「另一浮层刚放行」的信号，不影响生产、可人工甄别。
+            // 生产的放行抑制是两个独立信号：窗口锁用 WindowLockOverlay.justReleased()（8 秒），
+            // 休息用 RestOverlay.justReleased()（10 秒）——领域层已拆成两个字段逐一映射，
+            // 不再用 OR 近似（旧近似会在「休息刚放行但窗口仍超限」场景误判）。
             ledger = Ledger.builder()
                     .needsConsent(false)
                     .enabled(true)
@@ -59,7 +60,8 @@ public final class GateDualRun {
                     .quizActivityOpen(false)
                     .exempt(false)
                     .parentVisible(parentVisible)
-                    .justReleased(justReleased)
+                    .windowJustReleased(windowJustReleased)
+                    .restJustReleased(restJustReleased)
                     .inChallenge(inChallenge)
                     .scheduleLocked(scheduleLocked)
                     .windowExceeded(windowExceeded)
@@ -117,7 +119,8 @@ public final class GateDualRun {
             return "ledger=null";
         }
         return "parent=" + l.parentVisible
-                + " justRel=" + l.justReleased
+                + " wJustRel=" + l.windowJustReleased
+                + " rJustRel=" + l.restJustReleased
                 + " challenge=" + l.inChallenge
                 + " schedule=" + l.scheduleLocked
                 + " window=" + l.windowExceeded + "/" + l.windowReleaseActive

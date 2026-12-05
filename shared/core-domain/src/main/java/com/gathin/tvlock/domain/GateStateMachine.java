@@ -13,12 +13,12 @@ package com.gathin.tvlock.domain;
  *       熄屏、答题 Activity 活着、任一浮层显示、家长豁免 App → 不决策（ALLOW），也不计时。</li>
  *   <li>① 时段锁（L531-532）：{@code scheduleLocked && !inChallenge && now-lastQuizMs>3000L}
  *       → {@link GateDecision#SCHEDULE_LOCK}；优先级最高。</li>
- *   <li>② 窗口锁（L546-563）：{@code windowExceeded && !inChallenge && !justReleased &&
+ *   <li>② 窗口锁（L546-563）：{@code windowExceeded && !inChallenge && !windowJustReleased &&
  *       !parentVisible && !windowReleaseActive} → {@link GateDecision#WINDOW_LOCK}。</li>
  *   <li>③ 配额弹题（L565-629）：{@code quotaLeftMs<=0 && !inChallenge} → 防抖/家长前台
  *       通过则 {@link GateDecision#QUIZ}，否则本轮不决策；**无论是否弹出，本分支都结束判定，
  *       休息不再进入**（L629 的 return）。</li>
- *   <li>④ 休息（L632-643）：{@code restLeftMs==0 && !justReleased} → {@link GateDecision#REST}；
+ *   <li>④ 休息（L632-643）：{@code restLeftMs==0 && !restJustReleased} → {@link GateDecision#REST}；
  *       {@code inChallenge} 不阻断休息（L389 注释「休息照走」）。</li>
  * </ol>
  *
@@ -64,9 +64,9 @@ public final class GateStateMachine {
         }
 
         // ---- ② 窗口锁（GuardService.java:546-563）----
-        // windowReleaseActive 对应 L547 的提前 hide；justReleased/parentVisible 对应 L551-552。
+        // windowReleaseActive 对应 L547 的提前 hide；windowJustReleased/parentVisible 对应 L551-552。
         if (ledger.windowExceeded && !ledger.inChallenge
-                && !ledger.justReleased && !ledger.parentVisible
+                && !ledger.windowJustReleased && !ledger.parentVisible
                 && !ledger.windowReleaseActive) {
             return GateDecision.WINDOW_LOCK;
         }
@@ -83,7 +83,7 @@ public final class GateStateMachine {
 
         // ---- ④ 休息（GuardService.java:632-645）----
         // restLeftMs == 0 表示到期；-1 表示未开启休息，等价不触发。
-        if (ledger.restLeftMs == 0L && !ledger.justReleased) {
+        if (ledger.restLeftMs == 0L && !ledger.restJustReleased) {
             return GateDecision.REST;
         }
 

@@ -530,7 +530,8 @@ public class GuardService extends Service {
         if (GateDualRun.ENABLED) {
             dualRun.capture(now,
                     MainActivityGate.isParentUiReallyVisible(),
-                    RestOverlay.justReleased() || WindowLockOverlay.justReleased(),
+                    WindowLockOverlay.justReleased(),  // 窗口锁 8 秒抑制期（独立信号）
+                    RestOverlay.justReleased(),        // 休息 10 秒抑制期（独立信号）
                     inChallenge,
                     GuardState.scheduleLockedNow(this),
                     GuardState.windowExceeded(this),
