@@ -516,6 +516,15 @@ CREATE TABLE IF NOT EXISTS sub_events (
     detail     TEXT,
     created    INTEGER
 );
+-- 支付回调订单：out_trade_no 唯一 = 幂等键，重复回调只入账一次。
+CREATE TABLE IF NOT EXISTS pay_orders (
+    out_trade_no TEXT PRIMARY KEY,
+    account_id   INTEGER NOT NULL,
+    days         INTEGER NOT NULL,
+    amount_fen   INTEGER NOT NULL,
+    expires_at   INTEGER,
+    created      INTEGER NOT NULL
+);
 -- 2.2.4：手机端两个 App 的 OTA（按渠道分行，互不覆盖）
 CREATE TABLE IF NOT EXISTS app_release (
     channel      TEXT PRIMARY KEY,
@@ -830,6 +839,33 @@ def _load_ota_secret():
 
 
 OTA_SECRET_HEX = _load_ota_secret()
+
+
+# ---------- 支付回调密钥（二选一：环境变量 > 同目录 pay_secret.key） ----------
+# 未配置时 pay_callback_stub 保持原来的 501（向后兼容：线下兑换码流程不受影响）。
+def _load_pay_secret():
+    env = (os.environ.get("TVLOCK_PAY_SECRET") or "").strip()
+    if env:
+        return env
+    try:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        for d in (os.path.join(_here, "data"), _here):
+            f = os.path.join(d, "pay_secret.key")
+            if os.path.isfile(f):
+                with open(f) as fh:
+                    k = fh.read().strip()
+                if k:
+                    return k
+    except Exception:
+        pass
+    return ""
+
+
+PAY_SECRET = _load_pay_secret()
+# 套餐金额→天数白名单（分）。回调只能按白名单入账，防止篡改金额多买天数。
+# 与 docs/31 现有档位一致：月 ¥9.9 / 季 ¥27 / 年 ¥99。
+PAY_PLANS_FEN_TO_DAYS = {990: 30, 2700: 90, 9900: 365}
+PAY_REPLAY_WINDOW_S = 300  # 回调时间戳偏差超过 5 分钟拒绝，防重放
 
 
 # ---------- 3.9.0：每日练习 · 记忆曲线选题 ----------
@@ -4457,13 +4493,72 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                                 "devices": STORE.list_devices_summary()})
 
     def pay_callback_stub(self):
-        """支付渠道回调的预留位置（当前不挂载）。
+        """支付回调（签名 + 幂等 + 防重放 + 白名单入账）。
 
-        将来接微信支付时在这里做：签名校验 → 订单号幂等去重 →
-        set_subscription_days(订单里的 account_id, 套餐天数, "pay", 订单号)。
-        现在明确返回 501，避免出现「我以为自动扣了、结果停了」的假象。
+        未配置 TVLOCK_PAY_SECRET 时返回 501，保持原「兑换码续期」行为（向后兼容）。
+        配置后接受 POST JSON：
+            {"out_trade_no":"...", "account_id":123, "amount_fen":990,
+             "timestamp":<unix秒>, "sign":"<hmac-sha256-hex>"}
+        sign = HMAC-SHA256(PAY_SECRET, "out_trade_no|account_id|amount_fen|timestamp")。
+        真正接微信/支付宝时，在其回调里做完官方验签后按同样字段转发到这里即可；
+        这里只认自己的签名，绝不臆造第三方协议。
         """
-        return self._json(501, {"error": "支付渠道尚未接入；当前用兑换码续期"})
+        if not PAY_SECRET:
+            return self._json(501, {"error": "支付渠道尚未接入；当前用兑换码续期"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 16 * 1024:
+            return self._json(400, {"error": "bad length"})
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "不是合法 JSON"})
+        if not isinstance(body, dict):
+            return self._json(400, {"error": "需要 JSON 对象"})
+        trade_no = str(body.get("out_trade_no") or "").strip()
+        sign = str(body.get("sign") or "").strip().lower()
+        if not trade_no or len(trade_no) > 80 or not sign:
+            return self._json(400, {"error": "缺订单号或签名"})
+        try:
+            account_id = int(body["account_id"])
+            amount_fen = int(body["amount_fen"])
+            timestamp = int(body["timestamp"])
+        except (KeyError, TypeError, ValueError):
+            return self._json(400, {"error": "字段类型错误"})
+        # 防重放：时间戳偏差超过窗口直接拒
+        if abs(int(time.time()) - timestamp) > PAY_REPLAY_WINDOW_S:
+            return self._json(400, {"error": "回调已过期"})
+        # 验签（常量时间比较）
+        canon = "%s|%d|%d|%d" % (trade_no, account_id, amount_fen, timestamp)
+        want = hmac.new(PAY_SECRET.encode("utf-8"), canon.encode("utf-8"),
+                        hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sign, want):
+            return self._json(401, {"error": "签名不对"})
+        # 金额白名单：只能按档位入账，篡改金额无法多买天数
+        days = PAY_PLANS_FEN_TO_DAYS.get(amount_fen)
+        if not days:
+            return self._json(400, {"error": "金额不在套餐白名单"})
+        # 幂等入账：out_trade_no 唯一，重复回调只返回原结果不重复加天数
+        with STORE.lock, STORE.conn() as c:
+            existing = c.execute("SELECT * FROM pay_orders WHERE out_trade_no=?",
+                                 (trade_no,)).fetchone()
+            if existing is not None:
+                return self._json(200, {"ok": True, "duplicate": True,
+                                        "days": int(existing["days"])})
+            acc = c.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if acc is None:
+                return self._json(400, {"error": "账号不存在"})
+            now = int(time.time())
+            base = max(int(acc["expires_at"] or 0), now)
+            new_exp = base + days * SUB_DAY
+            c.execute("UPDATE accounts SET expires_at=?, plan='paid', status='active' "
+                      "WHERE id=?", (new_exp, account_id))
+            c.execute("INSERT INTO sub_events(account_id,kind,days,detail,created) "
+                      "VALUES(?,?,?,?,?)", (account_id, "pay", days, trade_no, now))
+            c.execute("INSERT INTO pay_orders(out_trade_no,account_id,days,amount_fen,"
+                      "expires_at,created) VALUES(?,?,?,?,?,?)",
+                      (trade_no, account_id, days, amount_fen, new_exp, now))
+        return self._json(200, {"ok": True, "duplicate": False, "days": days,
+                                "expires_at": _fmt_date(new_exp)})
 
     def page_bind_form(self):
         me = self._me()
