@@ -791,6 +791,32 @@ CREATE TABLE IF NOT EXISTS account_config (
     updated    INTEGER,
     rev        INTEGER NOT NULL DEFAULT 0
 );
+
+-- 76 · 宠物陪伴系统 P0：一个孩子一只宠物 + 互动流水（服务端权威，客户端不能伪造）
+CREATE TABLE IF NOT EXISTS child_pet (
+    child_id    INTEGER PRIMARY KEY,
+    species     TEXT NOT NULL DEFAULT 'fox',
+    name        TEXT NOT NULL DEFAULT '小伙伴',
+    level       INTEGER NOT NULL DEFAULT 1,
+    exp         INTEGER NOT NULL DEFAULT 0,
+    attr_learn  INTEGER NOT NULL DEFAULT 0,   -- 学识
+    attr_bond   INTEGER NOT NULL DEFAULT 0,   -- 亲密
+    attr_eye    INTEGER NOT NULL DEFAULT 0,   -- 守护值
+    attr_energy INTEGER NOT NULL DEFAULT 0,   -- 活力
+    attr_brave  INTEGER NOT NULL DEFAULT 0,   -- 勇气
+    evolved     INTEGER NOT NULL DEFAULT 1,   -- 形态阶段 1-4
+    created     INTEGER NOT NULL,
+    updated     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pet_interactions (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id INTEGER NOT NULL,
+    kind     TEXT NOT NULL,                    -- challenge / daily / rest / talk / pet / hint
+    content  TEXT,
+    reward   TEXT,                             -- 本次奖励 JSON（exp/属性）
+    created  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pet_inter_child ON pet_interactions(child_id, created);
 """
 
 SESSION_DAYS = 30
@@ -2646,6 +2672,125 @@ class Store:
                              (dev_id, account_id)).fetchone()
 # @inline:store_sub:end
 
+# @inline:store_pet:begin
+    # 宠物等级：每级所需经验（累积到下一级）
+    PET_LEVEL_EXP = 20          # level = 1 + exp // 20（简单线性，P0 够用）
+    PET_EVOLVE_LEVELS = (1, 2, 8, 15)  # 四形态对应等级（第一次进化早点，给孩子正反馈）
+    PET_DAILY_TALK_LIMIT = 30   # 每日聊天上限（防沉迷 + 控成本）
+
+    def pet_ensure(self, child_id):
+        """取宠物，没有就建一只（懒创建）。返回 sqlite Row。"""
+        with self.lock, self.conn() as c:
+            row = c.execute("SELECT * FROM child_pet WHERE child_id=?",
+                            (child_id,)).fetchone()
+            if row is None:
+                now = int(time.time())
+                c.execute("INSERT INTO child_pet(child_id,created,updated) VALUES(?,?,?)",
+                          (child_id, now, now))
+                row = c.execute("SELECT * FROM child_pet WHERE child_id=?",
+                                (child_id,)).fetchone()
+            return row
+
+    def pet_state(self, child_id):
+        """给客户端的宠物状态（含派生等级/形态/今日互动次数）。"""
+        row = self.pet_ensure(child_id)
+        exp = int(row["exp"] or 0)
+        level = 1 + exp // self.PET_LEVEL_EXP
+        evolved = self._pet_form_of(level, int(row["attr_bond"] or 0))
+        with self.lock, self.conn() as c:
+            today = time.strftime("%Y-%m-%d", time.localtime())
+            talk_n = c.execute(
+                "SELECT COUNT(*) FROM pet_interactions "
+                "WHERE child_id=? AND kind='talk' AND date(created,'unixepoch','localtime')=?",
+                (child_id, today)).fetchone()[0]
+        return {
+            "species": row["species"], "name": row["name"],
+            "level": level, "exp": exp, "evolved": evolved,
+            "attrs": {
+                "learn": int(row["attr_learn"] or 0),
+                "bond": int(row["attr_bond"] or 0),
+                "eye": int(row["attr_eye"] or 0),
+                "energy": int(row["attr_energy"] or 0),
+                "brave": int(row["attr_brave"] or 0),
+            },
+            "talk_today": int(talk_n),
+            "talk_limit": self.PET_DAILY_TALK_LIMIT,
+            "abilities": self._pet_abilities(level, evolved),
+            "phrase": self._pet_phrase(evolved, int(row["attr_bond"] or 0)),
+        }
+
+    def _pet_form_of(self, level, bond):
+        forms = self.PET_EVOLVE_LEVELS
+        form = 1
+        for i, lv in enumerate(forms, start=1):
+            if level >= lv:
+                form = i
+        # 最终形态额外要亲密≥60
+        if form == 4 and bond < 60:
+            form = 3
+        return form
+
+    def _pet_abilities(self, level, evolved):
+        """能力解锁（反哺孩子：提示/陪玩/话术/鼓励）。"""
+        return {
+            "hint": level >= 2,          # 学识：卡关提示（只给思路）
+            "eye_game": evolved >= 2,    # 守护值：护眼小游戏
+            "cheer": level >= 3,         # 勇气：专属鼓励话术
+            "deep_talk": evolved >= 3,   # 亲密：更懂孩子的话题
+        }
+
+    def _pet_phrase(self, evolved, bond):
+        """本地话术库（AI 不可用时的降级，P0 只用本地）。"""
+        phrases = {
+            1: ["你好呀，我是你的新朋友！", "今天想一起学点什么？", "我会一直陪着你的～"],
+            2: ["我们又见面啦，开心！", "你昨天好棒哦，我还记得呢～", "陪我一起看看窗外好不好？"],
+            3: ["你是我的最好伙伴！", "有你在，我什么都不怕～", "我们一起去闯关吧！"],
+            4: ["我会永远守护你！", "你的每一点进步我都看见啦✨", "今天也一起加油吧！"],
+        }
+        pool = phrases.get(evolved, phrases[1])
+        return pool[bond % len(pool)]
+
+    def pet_reward(self, child_id, reward, kind, content=None, locked=False):
+        """结算奖励（服务端权威）。locked=True 表示调用方已持 STORE.lock+cursor。
+
+        reward 形如 {"exp":2,"learn":1,"brave":1}。防刷由 kind 的每日上限约束
+        （talk 上限 PET_DAILY_TALK_LIMIT，其余靠调用点一次性触发 + 会话防重）。
+        """
+        now = int(time.time())
+        if locked:
+            c = self._conn()
+            try:
+                self._pet_reward_row(c, child_id, reward, kind, content, now)
+                c.commit()
+            finally:
+                c.close()
+            return
+        with self.lock, self.conn() as c:
+            self._pet_reward_row(c, child_id, reward, kind, content, now)
+
+    def _pet_reward_row(self, c, child_id, reward, kind, content, now):
+        # 确保宠物存在（用同一 cursor，避免嵌套连接）
+        row = c.execute("SELECT * FROM child_pet WHERE child_id=?", (child_id,)).fetchone()
+        if row is None:
+            c.execute("INSERT INTO child_pet(child_id,created,updated) VALUES(?,?,?)",
+                      (child_id, now, now))
+        exp = int(reward.get("exp", 0) or 0)
+        sets = ["exp=exp+?", "updated=?"]
+        vals = [exp, now]
+        for col, key in (("attr_learn", "learn"), ("attr_bond", "bond"),
+                         ("attr_eye", "eye"), ("attr_energy", "energy"),
+                         ("attr_brave", "brave")):
+            v = int(reward.get(key, 0) or 0)
+            if v:
+                sets.append(col + "=" + col + "+?")
+                vals.append(v)
+        vals.append(child_id)
+        c.execute("UPDATE child_pet SET " + ",".join(sets) + " WHERE child_id=?", vals)
+        c.execute("INSERT INTO pet_interactions(child_id,kind,content,reward,created) "
+                  "VALUES(?,?,?,?,?)",
+                  (child_id, kind, content or "", json.dumps(reward, ensure_ascii=False), now))
+# @inline:store_pet:end
+
 
 # ────────────────────────── 登录限速 ──────────────────────────
 
@@ -2779,6 +2924,7 @@ GET_ROUTES = {
     "/api/v1/practices": "api_practices_list",
     "/api/v1/challenge/map": "api_challenge_map",
     "/api/v1/challenge/daily": "api_challenge_daily",
+    "/api/v1/pet/state": "api_pet_state",
     "/api/v1/teacher/mine": "api_teacher_mine",
     "/api/v1/teacher/summary": "api_teacher_summary",
     "/api/v1/teacher/details": "api_teacher_details",
@@ -2806,6 +2952,8 @@ POST_ROUTES = {
     "/api/v1/challenge/next_same_kp": "api_challenge_next_same_kp",
     "/api/v1/challenge/skip": "api_challenge_skip",
     "/api/v1/child/profile": "api_child_profile",
+    "/api/v1/pet/talk": "api_pet_talk",
+    "/api/v1/pet/interact": "api_pet_interact",
     "/api/v1/challenge/config": "api_challenge_config_set",
     "/admin/ai/confirm": "api_ai_confirm",
     "/admin/practice/assign": "api_practice_assign",
@@ -5193,6 +5341,12 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         # 4.0.5：三分标记（只标记、不改判分口径；异常不影响主链）
         if kp:
             _bump_kp_status(sess["child_id"], sess["subject"], sess["grade"], kp, bool(ok))
+        # 76 · 宠物陪伴：答对长学识，答错涨勇气（错了也鼓励，异常不影响主链）
+        try:
+            _pet = {"exp": 1, "learn": 1} if ok else {"exp": 1, "brave": 1}
+            STORE.pet_reward(sess["child_id"], _pet, "answer", qid)
+        except Exception as e:
+            print("[pet] answer reward failed: %s" % str(e)[:120], flush=True)
         # 3.9.2：加练池 —— 答错累计触发、答对扣减。
         # 注意这里在事务外单独开连接（answer 端点不在 STORE.lock 里），
         # 自己负责关闭，不复用外层 c，避免和正在进行的提交抢锁。
@@ -5212,6 +5366,68 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if right_text:
             resp["right_text"] = right_text
         return self._json(200, resp)
+
+    # ── 76 · 宠物陪伴 P0 ──────────────────────────────────────
+    def _pet_child(self, q):
+        """宠物接口统一鉴权：登录 + child 归属校验。返回 (child_id, err_response)。"""
+        me = self._api_account2()
+        if me is None:
+            return None, self._json(401, {"error": "login required"})
+        child_id = _safe_int((q.get("child_id") or ["0"])[0], 0)
+        child = self._child_of(me["account_id"], child_id)
+        if not child:
+            return None, self._json(403, {"error": "孩子档案无效"})
+        return child_id, None
+
+    def api_pet_state(self):
+        """GET /api/v1/pet/state?child_id= — 取孩子宠物状态（懒创建）。"""
+        q = parse_qs(urlparse(self.path).query)
+        child_id, err = self._pet_child(q)
+        if err:
+            return err
+        return self._json(200, {"ok": True, "pet": STORE.pet_state(child_id)})
+
+    def api_pet_talk(self):
+        """POST /api/v1/pet/talk — 陪宠物说话（本地话术，每日次数上限）。"""
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        try:
+            b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                           .decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        child_id = _safe_int(b.get("child_id"), 0)
+        if not self._child_of(me["account_id"], child_id):
+            return self._json(403, {"error": "孩子档案无效"})
+        text = (b.get("text") or "").strip()
+        if not text or len(text) > 200:
+            return self._json(400, {"error": "话太长或为空"})
+        if any(ch in text for ch in "<>&"):
+            return self._json(400, {"error": "含非法字符"})
+        state = STORE.pet_state(child_id)
+        if state["talk_today"] >= state["talk_limit"]:
+            return self._json(200, {"ok": True, "phrase": "今天聊得够多啦，明天再来陪我吧～",
+                                    "limit_reached": True})
+        # 每日聊天给小额亲密 + 经验（防刷：上限已在上面卡住）
+        STORE.pet_reward(child_id, {"exp": 1, "bond": 1}, "talk", text[:60])
+        return self._json(200, {"ok": True, "phrase": STORE.pet_state(child_id)["phrase"]})
+
+    def api_pet_interact(self):
+        """POST /api/v1/pet/interact — 摸摸宠物（每日小额亲密，幂等靠调用节奏）。"""
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        try:
+            b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                           .decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        child_id = _safe_int(b.get("child_id"), 0)
+        if not self._child_of(me["account_id"], child_id):
+            return self._json(403, {"error": "孩子档案无效"})
+        STORE.pet_reward(child_id, {"exp": 1, "bond": 1}, "pet", None)
+        return self._json(200, {"ok": True, "pet": STORE.pet_state(child_id)})
 
     def api_challenge_next_same_kp(self):
         """4.0.4：答错后按「同知识点换一道新题」重练。
@@ -5507,6 +5723,15 @@ document.getElementById('d').addEventListener('submit', async (e) => {
                       " VALUES(?,?,?,?,?,?,?,?,?)",
                       (sess["child_id"], tok, sess["grade"], sess["subject"],
                        total, correct, accuracy, 1 if passed else 0, now))
+            # 76 · 宠物陪伴：闯关结算喂宠物（复用调用方 cursor c，自动随事务提交，
+            # 不另加锁/开连接——STORE.lock 不可重入，另开连接会死锁）。异常不影响主链。
+            try:
+                _pet_rw = ({"exp": 5, "learn": 2, "brave": 1} if passed
+                           else {"exp": 2, "brave": 1})
+                STORE._pet_reward_row(c, sess["child_id"], _pet_rw,
+                                      "challenge", sess["subject"], now)
+            except Exception as e:
+                print("[pet] submit reward failed: %s" % str(e)[:120], flush=True)
             # 2.9.68：逐题明细（用会话保存的洗牌顺序还原孩子选了什么、正确答案是什么）
             try:
                 opt_order = json.loads(sess["option_order"])

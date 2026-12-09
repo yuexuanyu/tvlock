@@ -81,6 +81,7 @@ run "勋章/订阅纯函数 golden test_progress.py" python3 server/test_progres
 run "路由表化等价性 test_routes.py" python3 server/test_routes.py
 run "信任根 golden test_trust_root.py" python3 server/test_trust_root.py
 run "支付回调契约 test_pay_callback.py" python3 server/test_pay_callback.py
+run "宠物陪伴 P0 契约 test_pet.py" python3 server/test_pet.py
 run "服务端 e2e_test.py" python3 server/e2e_test.py
 
 echo ""
