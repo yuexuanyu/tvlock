@@ -1,7 +1,10 @@
 package com.gathin.tvlock.guard;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -12,6 +15,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Locale;
 
 import org.json.JSONObject;
 
@@ -42,6 +48,10 @@ public class PetActivity extends Activity {
     private int loadSeq = 0;
     /** 当前形态，点宠物弹跳动画用。 */
     private int form = 1;
+    /** 宠物回应播报（复用讲解 TTS，尊重家长开关与静音）。 */
+    private ExplainTts petTts;
+    /** 🎤 说话请求码。 */
+    private static final int REQ_VOICE = 3001;
 
     @Override
     protected void onResume() {
@@ -53,7 +63,82 @@ public class PetActivity extends Activity {
     @Override
     protected void onPause() {
         ChallengeGate.onExit();
+        if (petTts != null) {
+            petTts.stop();
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (petTts != null) {
+            petTts.release();
+            petTts = null;
+        }
+        super.onDestroy();
+    }
+
+    /** 🎤 说话 → 系统语音识别 → 识别结果回填输入框并自动发送。 */
+    private void startVoiceInput() {
+        // Android 6+ 危险权限：录音需运行时申请。系统 RecognizerIntent 也可能自己申请，
+        // 但我们提前申请可以让没有 RECORD_AUDIO 授权时明确提示，而不是识别页一闪而过。
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_VOICE);
+            return;
+        }
+        launchRecognizer();
+    }
+
+    private void launchRecognizer() {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINESE.getLanguage());
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "和宠物说句话吧～");
+        try {
+            startActivityForResult(intent, REQ_VOICE);
+        } catch (Exception e) {
+            Toast.makeText(this, "这台设备没有语音输入，请用文字输入", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_VOICE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchRecognizer();
+            } else {
+                Toast.makeText(this, "需要允许录音才能说话哦～", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_VOICE || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (results == null || results.isEmpty()) {
+            Toast.makeText(this, "没听清，再说一次吧～", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String spoken = results.get(0).trim();
+        if (spoken.isEmpty()) {
+            return;
+        }
+        // 把识别结果当作一次「陪它聊聊」发给服务端（话术仍是本地库，不接 AI）。
+        JSONObject body = new JSONObject();
+        try {
+            body.put("child_id", childId);
+            body.put("text", spoken);
+        } catch (Exception ignored) {
+        }
+        postPet("/api/v1/pet/talk", body.toString(), null);
     }
 
     @Override
@@ -68,6 +153,7 @@ public class PetActivity extends Activity {
         }
         setTitle("我的宠物");
         childId = getSharedPreferences("guard", MODE_PRIVATE).getInt("kid_child_id", 0);
+        petTts = new ExplainTts(this);
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(KidsUi.PAGE);
@@ -96,7 +182,7 @@ public class PetActivity extends Activity {
         // 手绘宠物（呼吸/眨眼/点一下弹跳）
         petView = new PetView(this);
         petView.setForm(form);
-        petView.setOnPetClickListener(() -> postPet("/api/v1/pet/interact", "{}", "摸摸成功 💛"));
+        petView.setOnPetClickListener(() -> postPet("/api/v1/pet/interact", childJson(), "摸摸成功 💛"));
         LinearLayout.LayoutParams pvp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240));
         pvp.topMargin = Ui.dp(this, 4);
@@ -120,10 +206,15 @@ public class PetActivity extends Activity {
         // 陪聊：一行输入 + 发送
         EditText input = new EditText(this);
         input.setHint("和它说句话吧…");
+        input.setTextColor(KidsUi.INK);
+        input.setHintTextColor(KidsUi.MUTED);
+        input.setBackground(Ui.round(KidsUi.PANEL_BG, 0, this));
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        actions.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = Ui.dp(this, 10);
+        actions.addView(input, inputLp);
 
         Button talk = KidsUi.softPill(this, "💬 陪它聊聊", 48, v -> {
             String text = input.getText().toString().trim();
@@ -142,6 +233,9 @@ public class PetActivity extends Activity {
         });
         actions.addView(talk, pillMargin());
 
+        Button voice = KidsUi.softPill(this, "🎤 和它说话（语音）", 48, v -> startVoiceInput());
+        actions.addView(voice, pillMargin());
+
         Button rest = KidsUi.softPill(this, "🌤 护眼休息打卡 +守护值", 48,
                 v -> postPet("/api/v1/pet/rest", childJson(), "休息完成，眼睛很棒 🌤"));
         actions.addView(rest, pillMargin());
@@ -149,6 +243,15 @@ public class PetActivity extends Activity {
         Button refresh = KidsUi.softPill(this, "🔄 刷新状态", 46, v -> loadState());
         actions.addView(refresh, pillMargin());
         root.addView(actions);
+    }
+
+    /** 宠物回应播报：剥掉引号后用 ExplainTts 念出来；不可用时静默降级。 */
+    private void speakReply(String phrase) {
+        if (petTts == null) {
+            return;
+        }
+        String spoken = phrase.replace("“", "").replace("”", "").trim();
+        petTts.speak(spoken);
     }
 
     private String childJson() {
@@ -279,6 +382,7 @@ public class PetActivity extends Activity {
                         applyPet(pet);
                     } else if (!phrase.isEmpty()) {
                         phraseView.setText("“" + phrase + "”");
+                        speakReply(phrase);
                     }
                     if (successToast != null) {
                         Toast.makeText(this, successToast, Toast.LENGTH_SHORT).show();
@@ -310,6 +414,7 @@ public class PetActivity extends Activity {
         String phrase = pet.optString("phrase", "");
         if (!phrase.isEmpty()) {
             phraseView.setText("“" + phrase + "”");
+            speakReply(phrase);
         }
         JSONObject attrs = pet.optJSONObject("attrs");
         if (attrs != null) {
