@@ -61,6 +61,7 @@ BASELINE = {
         ("/api/v1/child/profile", "api_child_profile"),
         ("/api/v1/pet/talk", "api_pet_talk"),
         ("/api/v1/pet/interact", "api_pet_interact"),
+        ("/api/v1/pet/rest", "api_pet_rest"),
         ("/api/v1/challenge/config", "api_challenge_config_set"),
         ("/admin/ai/confirm", "api_ai_confirm"),
         ("/admin/practice/assign", "api_practice_assign"),

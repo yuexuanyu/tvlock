@@ -100,6 +100,14 @@ def main():
         check("talk_today=30", st5["talk_today"] == 30, st5["talk_today"])
         check("talk_today>=limit", st5["talk_today"] >= st5["talk_limit"], st5)
 
+        print("\n[6b] 休息护眼打卡 + 每日上限")
+        store.pet_reward(cid, {"exp": 2, "eye": 3, "energy": 1}, "rest", "远眺休息")
+        st_rest = store.pet_state(cid)
+        check("rest_today=1", st_rest["rest_today"] == 1, st_rest["rest_today"])
+        check("护眼值 +3", st_rest["attrs"]["eye"] == 3, st_rest["attrs"]["eye"])
+        check("活力 +1", st_rest["attrs"]["energy"] == 3, st_rest["attrs"]["energy"])
+        check("rest_limit=8", st_rest["rest_limit"] == 8, st_rest["rest_limit"])
+
         print("\n[7] 独立孩子隔离")
         cid2 = make_child(store, aid, "小熊猫", "panda_02", "一年级")
         st6 = store.pet_state(cid2)

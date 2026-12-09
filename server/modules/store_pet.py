@@ -14,6 +14,7 @@ class _Store_store_pet_Payload:
     PET_LEVEL_EXP = 20          # level = 1 + exp // 20（简单线性，P0 够用）
     PET_EVOLVE_LEVELS = (1, 2, 8, 15)  # 四形态对应等级（第一次进化早点，给孩子正反馈）
     PET_DAILY_TALK_LIMIT = 30   # 每日聊天上限（防沉迷 + 控成本）
+    PET_DAILY_REST_LIMIT = 8    # 每日休息打卡上限（护眼值防刷）
 
     def pet_ensure(self, child_id):
         """取宠物，没有就建一只（懒创建）。返回 sqlite Row。"""
@@ -40,6 +41,10 @@ class _Store_store_pet_Payload:
                 "SELECT COUNT(*) FROM pet_interactions "
                 "WHERE child_id=? AND kind='talk' AND date(created,'unixepoch','localtime')=?",
                 (child_id, today)).fetchone()[0]
+            rest_n = c.execute(
+                "SELECT COUNT(*) FROM pet_interactions "
+                "WHERE child_id=? AND kind='rest' AND date(created,'unixepoch','localtime')=?",
+                (child_id, today)).fetchone()[0]
         return {
             "species": row["species"], "name": row["name"],
             "level": level, "exp": exp, "evolved": evolved,
@@ -52,6 +57,8 @@ class _Store_store_pet_Payload:
             },
             "talk_today": int(talk_n),
             "talk_limit": self.PET_DAILY_TALK_LIMIT,
+            "rest_today": int(rest_n),
+            "rest_limit": self.PET_DAILY_REST_LIMIT,
             "abilities": self._pet_abilities(level, evolved),
             "phrase": self._pet_phrase(evolved, int(row["attr_bond"] or 0)),
         }
@@ -91,7 +98,8 @@ class _Store_store_pet_Payload:
         """结算奖励（服务端权威）。locked=True 表示调用方已持 STORE.lock+cursor。
 
         reward 形如 {"exp":2,"learn":1,"brave":1}。防刷由 kind 的每日上限约束
-        （talk 上限 PET_DAILY_TALK_LIMIT，其余靠调用点一次性触发 + 会话防重）。
+        （talk 上限 PET_DAILY_TALK_LIMIT，rest 每日上限 PET_DAILY_REST_LIMIT，
+        其余靠调用点一次性触发 + 会话防重）。
         """
         now = int(time.time())
         if locked:

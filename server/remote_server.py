@@ -2677,6 +2677,7 @@ class Store:
     PET_LEVEL_EXP = 20          # level = 1 + exp // 20（简单线性，P0 够用）
     PET_EVOLVE_LEVELS = (1, 2, 8, 15)  # 四形态对应等级（第一次进化早点，给孩子正反馈）
     PET_DAILY_TALK_LIMIT = 30   # 每日聊天上限（防沉迷 + 控成本）
+    PET_DAILY_REST_LIMIT = 8    # 每日休息打卡上限（护眼值防刷）
 
     def pet_ensure(self, child_id):
         """取宠物，没有就建一只（懒创建）。返回 sqlite Row。"""
@@ -2703,6 +2704,10 @@ class Store:
                 "SELECT COUNT(*) FROM pet_interactions "
                 "WHERE child_id=? AND kind='talk' AND date(created,'unixepoch','localtime')=?",
                 (child_id, today)).fetchone()[0]
+            rest_n = c.execute(
+                "SELECT COUNT(*) FROM pet_interactions "
+                "WHERE child_id=? AND kind='rest' AND date(created,'unixepoch','localtime')=?",
+                (child_id, today)).fetchone()[0]
         return {
             "species": row["species"], "name": row["name"],
             "level": level, "exp": exp, "evolved": evolved,
@@ -2715,6 +2720,8 @@ class Store:
             },
             "talk_today": int(talk_n),
             "talk_limit": self.PET_DAILY_TALK_LIMIT,
+            "rest_today": int(rest_n),
+            "rest_limit": self.PET_DAILY_REST_LIMIT,
             "abilities": self._pet_abilities(level, evolved),
             "phrase": self._pet_phrase(evolved, int(row["attr_bond"] or 0)),
         }
@@ -2754,7 +2761,8 @@ class Store:
         """结算奖励（服务端权威）。locked=True 表示调用方已持 STORE.lock+cursor。
 
         reward 形如 {"exp":2,"learn":1,"brave":1}。防刷由 kind 的每日上限约束
-        （talk 上限 PET_DAILY_TALK_LIMIT，其余靠调用点一次性触发 + 会话防重）。
+        （talk 上限 PET_DAILY_TALK_LIMIT，rest 每日上限 PET_DAILY_REST_LIMIT，
+        其余靠调用点一次性触发 + 会话防重）。
         """
         now = int(time.time())
         if locked:
@@ -2954,6 +2962,7 @@ POST_ROUTES = {
     "/api/v1/child/profile": "api_child_profile",
     "/api/v1/pet/talk": "api_pet_talk",
     "/api/v1/pet/interact": "api_pet_interact",
+    "/api/v1/pet/rest": "api_pet_rest",
     "/api/v1/challenge/config": "api_challenge_config_set",
     "/admin/ai/confirm": "api_ai_confirm",
     "/admin/practice/assign": "api_practice_assign",
@@ -5427,6 +5436,30 @@ document.getElementById('d').addEventListener('submit', async (e) => {
         if not self._child_of(me["account_id"], child_id):
             return self._json(403, {"error": "孩子档案无效"})
         STORE.pet_reward(child_id, {"exp": 1, "bond": 1}, "pet", None)
+        return self._json(200, {"ok": True, "pet": STORE.pet_state(child_id)})
+
+    def api_pet_rest(self):
+        """POST /api/v1/pet/rest — 休息/护眼打卡，涨守护值（每日上限防刷）。
+
+        护眼是 docs/76 的核心：休息从「被强制」反转成「陪宠物远眺」，
+        孩子休息完成由客户端调本接口，服务端权威记账，每日上限防反复刷。
+        """
+        me = self._api_account2()
+        if me is None:
+            return self._json(401, {"error": "login required"})
+        try:
+            b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                           .decode("utf-8"))
+        except Exception:
+            return self._json(400, {"error": "bad json"})
+        child_id = _safe_int(b.get("child_id"), 0)
+        if not self._child_of(me["account_id"], child_id):
+            return self._json(403, {"error": "孩子档案无效"})
+        state = STORE.pet_state(child_id)
+        if state["rest_today"] >= state["rest_limit"]:
+            return self._json(200, {"ok": True, "phrase": "今天就休息得够多啦，眼睛很棒～",
+                                    "limit_reached": True})
+        STORE.pet_reward(child_id, {"exp": 2, "eye": 3, "energy": 1}, "rest", "远眺休息")
         return self._json(200, {"ok": True, "pet": STORE.pet_state(child_id)})
 
     def api_challenge_next_same_kp(self):
