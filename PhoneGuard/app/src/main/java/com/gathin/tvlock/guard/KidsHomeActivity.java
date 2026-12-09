@@ -322,6 +322,15 @@ public class KidsHomeActivity extends Activity {
         });
         root.addView(stat);
 
+        // 宠物陪伴入口（docs/76）：大孩子模式也有自己的伙伴，位置在数据条下方。
+        Button petEntry = KidsUi.softPill(this, "🐾 我的宠物 · 陪它长大", 52,
+                v -> startActivity(new Intent(this, PetActivity.class)));
+        LinearLayout.LayoutParams pelp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        pelp.topMargin = KidsUi.dp(this, 14);
+        petEntry.setLayoutParams(pelp);
+        root.addView(petEntry);
+
         // 今日必做清单（4 项，孩子自己勾）
         TextView t = new TextView(this);
         t.setText("今天要处理");
@@ -444,6 +453,18 @@ public class KidsHomeActivity extends Activity {
         slp.rightMargin = KidsUi.dp(this, 12);
         slp.topMargin = -KidsUi.dp(this, 26);
         root.addView(stat, slp);
+
+        // ②-b 宠物陪伴入口（docs/76）：我的宠物在长大，摸摸它/陪聊/护眼打卡。
+        // 放在数据条和科目卡之间——孩子一进来就看到自己的伙伴，强化"陪着学"的感觉。
+        Button petEntry = KidsUi.softPill(this, "🐾 我的宠物 · 陪它长大", 52,
+                v -> startActivity(new Intent(this, PetActivity.class)));
+        LinearLayout.LayoutParams pelp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52));
+        pelp.topMargin = KidsUi.dp(this, 14);
+        pelp.leftMargin = KidsUi.dp(this, 12);
+        pelp.rightMargin = KidsUi.dp(this, 12);
+        petEntry.setLayoutParams(pelp);
+        root.addView(petEntry);
 
         // ③ 科目卡（彩色卡片，不是按钮）
         TextView sh = new TextView(this);

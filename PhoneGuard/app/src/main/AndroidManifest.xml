@@ -172,6 +172,12 @@
             android:label="闯关地图" />
 
         <activity
+            android:name=".PetActivity"
+            android:screenOrientation="unspecified"
+            android:exported="false"
+            android:label="我的宠物" />
+
+        <activity
             android:name=".ChallengeGameActivity"
             android:screenOrientation="unspecified"
             android:exported="false"
