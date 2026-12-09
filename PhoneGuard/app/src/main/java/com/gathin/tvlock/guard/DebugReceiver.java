@@ -45,6 +45,35 @@ public class DebugReceiver extends BroadcastReceiver {
             android.util.Log.i("Guard", "DEBUG: GuardState.enabled set false");
             return;
         }
+        // setup_kid：一键写入现场默认配置（2年级/看4分答5题/10分休息1分/距离检测30cm）。
+        // 仅用于真机部署调试，走 exported receiver；家长正常通过界面设置。
+        if ("setup_kid".equals(action)) {
+            GuardState.setGrade(ctx, "二年级");
+            GuardState.setWatchMinutes(ctx, 4);
+            GuardState.setQuestionsPerRound(ctx, 5);
+            GuardState.setRestEveryMinutes(ctx, 10);
+            GuardState.setRestMinutes(ctx, 1);
+            GuardState.setCamOn(ctx, true);
+            GuardState.setCamDistanceCm(ctx, 30);
+            android.util.Log.i("Guard", "DEBUG: setup_kid 配置已写入");
+            return;
+        }
+        // login_inject：把测试 token/user 写进 SP，绕过界面登录（小米 enabled=false 时也能用）。
+        // 真机自测专用；以广播参数显式传入，源码不含任何可用 token。
+        if ("login_inject".equals(action)) {
+            String tok = intent.getStringExtra("token");
+            String user = intent.getStringExtra("user");
+            if (tok == null || tok.isEmpty()) {
+                android.util.Log.w("Guard", "DEBUG login_inject: no token");
+                return;
+            }
+            ctx.getSharedPreferences("guard", Context.MODE_PRIVATE).edit()
+                    .putString("account_token", tok)
+                    .putString("account_user", (user == null || user.isEmpty()) ? "guardtest01" : user)
+                    .apply();
+            android.util.Log.i("Guard", "DEBUG login_inject: token 已写入");
+            return;
+        }
         if (!GuardState.enabled(ctx)) {
             android.util.Log.w("Guard", "DebugReceiver: 开关未开，忽略");
             return;

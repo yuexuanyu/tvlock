@@ -119,9 +119,9 @@ public final class GuardState {
         prefs(ctx).edit().putBoolean(K_ENABLED, on).apply();
     }
 
-    // ── 规则（默认值与电视端一致，现场正式默认 45/10）────────
+    // ── 规则（现场默认：看 4 分钟答 5 题；每 10 分钟休息 1 分钟）────────
     public static int watchMinutes(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 45));
+        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 4));
     }
 
     public static void setWatchMinutes(Context ctx, int m) {
@@ -295,7 +295,7 @@ public final class GuardState {
     }
 
     public static int questionsPerRound(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, 3));
+        return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, 5));
     }
 
     public static void setQuestionsPerRound(Context ctx, int n) {
@@ -303,7 +303,7 @@ public final class GuardState {
     }
 
     public static int restEveryMinutes(Context ctx) {
-        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 30));
+        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 10));
     }
 
     public static void setRestEveryMinutes(Context ctx, int m) {
@@ -311,7 +311,7 @@ public final class GuardState {
     }
 
     public static int restMinutes(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_REST_MINUTES, 10));
+        return Math.max(1, prefs(ctx).getInt(K_REST_MINUTES, 1));
     }
 
     public static void setRestMinutes(Context ctx, int m) {
@@ -321,6 +321,7 @@ public final class GuardState {
     // ── 距离与姿势提醒 ───────────────────────────────────
     /** 摄像头提醒总开关。默认关：这是有隐私感的权限，必须家长主动开。 */
     public static boolean camOn(Context ctx) {
+        // 隐私合规：摄像头出厂默认必须关闭，由家长在设置里显式开启（门禁 qa G74 锁定）。
         return prefs(ctx).getBoolean(K_CAM_ON, false);
     }
 
