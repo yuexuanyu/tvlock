@@ -148,7 +148,11 @@ public class MainActivity extends Activity {
      * @return true 表示已放行，调用方应直接返回。
      */
     private boolean enterIfExempt() {
-        if (GuardState.pausedUntil(this) <= GuardState.now()) {
+        // 4.x：豁免期内 **或** 本次进程已通过家长验证 → 轻量放行，跳过冷却与 PIN。
+        // parentVerified 是纯内存量：进程活着就一直信任（跳出去改权限回来、连续进出
+        // 都不再验证/不再等冷却），进程被杀重启后归零、限制自动恢复。
+        if (GuardState.pausedUntil(this) <= GuardState.now()
+                && !GuardState.isParentVerified(this)) {
             return false;
         }
         entered = true;
@@ -330,6 +334,8 @@ public class MainActivity extends Activity {
 
     /** 进入家长模式的公共成功动作：生物识别和 PIN 两条路径都走这里。 */
     private void onParentAuthSuccess() {
+        // 4.x：生物识别 / PIN 成功都走这里 → 置位进程级信任。
+        GuardState.markParentVerified(this);
         GuardState.clearPinFails(this);
         GuardState.markEntered(this);
         entered = true;
@@ -460,6 +466,7 @@ public class MainActivity extends Activity {
                     android.util.Log.w("Guard", "口令卡不见了，第 " + tries[0] + " 次重建");
                     // 直接重新 verify，不再走 askPin 全流程（避免又排一轮自检）
                     PinGate.verify(MainActivity.this, () -> {
+                        GuardState.markParentVerified(MainActivity.this);
                         GuardState.clearPinFails(MainActivity.this);
                         GuardState.markEntered(MainActivity.this);
                         entered = true;

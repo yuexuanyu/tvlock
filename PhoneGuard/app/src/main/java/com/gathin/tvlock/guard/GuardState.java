@@ -715,6 +715,30 @@ public final class GuardState {
      */
     // 内存标志：进程被杀后自然归 false，绝不会留下「永远不计时」的死状态
     private static volatile boolean parentUiPaused = false;
+
+    // ── 进程级「家长已验证」信任（4.x）────────────────────────────
+    // 用户要求：任意一处通过家长验证后，只要不退出程序就一直放行——
+    // 连续进出家长端不再等冷却、跳出去改系统权限再回来也不再弹 PIN；
+    // 只有进程被杀 / 真正退出程序后才恢复验证。
+    // 纯内存静态量正好满足：进程活着 → 一直 true；进程死 → 自然归 false，
+    // 不落盘，避免「永远不用再验证」的死状态。安全权衡已如实告知用户。
+    private static volatile boolean parentVerified = false;
+
+    /** 任意一处家长验证成功后置位（进程级，进程重启自动清零）。 */
+    public static void markParentVerified(Context ctx) {
+        parentVerified = true;
+    }
+
+    /** 本次进程内是否已经验证过家长身份。 */
+    public static boolean isParentVerified(Context ctx) {
+        return parentVerified;
+    }
+
+    /** 强制清空（仅排查/测试用，一般无需调用；正常靠进程重启归零）。 */
+    public static void clearParentVerified() {
+        parentVerified = false;
+    }
+
     /** 2.9.17：家长界面暂停标志的最后刷新时刻（用于超时自动过期）。 */
     private static volatile long parentUiPausedAt = 0L;
 

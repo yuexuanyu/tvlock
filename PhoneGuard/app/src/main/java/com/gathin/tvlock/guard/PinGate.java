@@ -140,6 +140,20 @@ public final class PinGate {
             }
             return;
         }
+        // 4.x：本进程已通过任意一处家长验证 → 一律直接放行，不再弹 PIN。
+        // 一处拦截覆盖所有验证点（答题页免答题、护眼放行、姿势遮挡、休息页、
+        // 窗口锁、进家长端）。跳出去改权限再回来、连续进出都不再验证；
+        // 只有进程被杀重启（parentVerified 归零）才恢复 PIN。安全权衡已告知用户。
+        if (GuardState.isParentVerified(ctx)) {
+            android.util.Log.i("PinGate", "本进程家长已验证，直接放行");
+            if (onOk != null) {
+                try {
+                    onOk.run();
+                } catch (Throwable ignored) {
+                }
+            }
+            return;
+        }
         currentOnCancel = onCancel;      // 2.9.31：记录取消回调
         final boolean isActivity = ctx instanceof Activity;
         // 先用可信时间校一次，避免家长看到的 HH:mm 与系统时间不一致时算错。
@@ -453,6 +467,8 @@ public final class PinGate {
                 typed.setLength(0);
                 echo.setText("");
                 GuardState.clearPinFails(ctx);
+                // 4.x：PIN 验证成功 → 置位进程级信任，之后全 App 不再弹 PIN。
+                GuardState.markParentVerified(ctx);
                 // 先让窗口真正消失，再执行调用方的动作（可能会 finish() 当前 Activity）。
                 // 顺序反过来就是那个「输对了没反应」的 bug。
                 dlg.dismiss();
