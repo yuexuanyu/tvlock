@@ -1410,6 +1410,54 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    /**
+     * 首次使用黑盒 P0-2：家长在配置页的每次触摸都算一次「真实生命周期活动」，
+     * 供 GuardService 的 60 秒泄漏兜底区分「正在操作的家长」与「onPause 丢失的僵尸」。
+     * 登录/注册对话框有自己的 Window，触摸不走这里，单独在对话框上挂监听。
+     */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+            MainActivityGate.touchInteraction();
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    /**
+     * 登录/注册对话框是独立 Window，触摸不经过本 Activity 的 dispatchTouchEvent，
+     * 故把它的视图树也接上同一路「真实交互」信号（监听器返回 false 不消费事件）。
+     */
+    private void watchGateTouches(android.view.View v) {
+        if (v == null) {
+            return;
+        }
+        // 返回 false 表示不消费事件，原有 onClick/onTouchEvent 照常执行。
+        // 登录/注册弹窗里只有 TextView/EditText/LinearLayout/普通按钮，
+        // 它们都不依赖 OnTouchListener（点击走 OnClickListener，输入走 onTouchEvent），
+        // 因此这里不需要（也无法通过公开 API）读取并转发旧的 OnTouchListener。
+        v.setOnTouchListener((view, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                MainActivityGate.touchInteraction();
+            }
+            return false;
+        });
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                watchGateTouches(g.getChildAt(i));
+            }
+        }
+    }
+
+    private void watchGateTouches(android.app.Dialog dlg) {
+        try {
+            if (dlg != null && dlg.getWindow() != null) {
+                watchGateTouches(dlg.getWindow().getDecorView());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private final android.os.Handler gateBeat =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable gateBeatTask = new Runnable() {
@@ -1631,7 +1679,7 @@ public class MainActivity extends Activity {
         codeEd.setSingleLine(true);
         box.addView(codeEd);
 
-        new AlertDialog.Builder(this)
+        AlertDialog regDlg = new AlertDialog.Builder(this)
                 .setTitle("注册账号")
                 .setView(box)
                 .setPositiveButton("注册并登录", (d, w) -> doRegister(
@@ -1640,6 +1688,7 @@ public class MainActivity extends Activity {
                         codeEd.getText().toString().trim()))
                 .setNegativeButton("取消", null)
                 .show();
+        watchGateTouches(regDlg);
     }
 
     private void doRegister(String u, String p, String code) {
@@ -1731,6 +1780,7 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .create();
         holder[0].show();
+        watchGateTouches(holder[0]);
     }
 
     private void doLogin(String u, String p) {

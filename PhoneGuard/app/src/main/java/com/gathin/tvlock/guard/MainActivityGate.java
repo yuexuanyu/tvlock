@@ -98,6 +98,23 @@ public final class MainActivityGate {
     }
 
     /**
+     * 首次使用黑盒 P0-2：家长在家长端有真实交互（触摸/按键）时刷新「生命周期变化」时刻。
+     *
+     * <p>GuardService 的 60 秒泄漏兜底只看 {@link #lastChangeAt()}，而它原来只在
+     * onResume/onPause 里更新。家长登录/改配置时 Activity 一直 RESUMED、没有生命周期
+     * 变化，60 秒一到兜底就把 gate 强制归零、恢复计时 → 登录表单被答题锁弹题抢占。
+     *
+     * <p>这里只在 {@code resumed} 为真时刷新：真正「onPause 丢失的僵尸」（用户已切到
+     * B 站、不再碰我们窗口）不会产生本 App 的交互事件，60 秒兜底照常触发，防僵尸语义不变。
+     * 单纯「静置阅读」也不刷新 —— 沿用原注释的取舍：顶多弹一次题，绝不让计时永久停摆。
+     */
+    public static void touchInteraction() {
+        if (resumed) {
+            lastChangeAt = System.currentTimeMillis();
+        }
+    }
+
+    /**
      * 2.7.5：本 App 内部 Activity 之间跳转的计数。
      *
      * <p>为什么需要：家长在配置页点「打开检测预览」进 CameraPreviewActivity 后，

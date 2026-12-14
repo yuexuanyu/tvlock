@@ -485,7 +485,13 @@ public class KidsHomeActivity extends Activity {
         Button start = KidsUi.pillButton(this, "🚀 出发闯关", 68, v -> {
             // 2.9.69：先进地图选关，而不是直接开始（闯关感）
             if (!ConfigSync.loggedIn(this)) {
-                Toast.makeText(this, "请家长先在「家长模式」里登录账号", Toast.LENGTH_LONG).show();
+                // 首次使用黑盒：原来这句「请家长先在家长模式里登录」是给家长看的术语，
+                // 孩子看不懂、又以为是按钮坏了。改成孩子能听懂的话，并指给孩子看
+                // 首页顶栏那张可点的登录卡（showDirectLoginDialog，无需输口令）。
+                // 安全口径不变：没登录账号依然不能闯关（服务端成绩/排行榜需要账号）。
+                Toast.makeText(this, "要让爸爸妈妈先登录账号，才能闯关哦～\n"
+                        + "把手机给爸爸妈妈，点上面的「家长请先登录」来登录吧。",
+                        Toast.LENGTH_LONG).show();
                 return;
             }
             if (nickname.isEmpty()) {
