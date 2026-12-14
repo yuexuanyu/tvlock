@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # 手机端答题锁 · 一键构建（macOS / Linux）
-#   ./scripts/build_phone.sh
+#   ./scripts/build_guard.sh
 # 产出：apk/TVLockGuard-1.0.0.apk，并打印版本号/签名指纹/SHA-256。
+#
+# 证书轮换（2.6.2）后线上 guard 用的是 keys-rotated/tvlock-release-v2.jks
+# （alias tvlock-v2，指纹 e7f1a97e…），不是 PhoneGuard/keys/kiosk-release.jks。
+# 这里默认读被 .gitignore 忽略的 keys-rotated/，并用同一目录的 .ota_secret
+# 注入 TVLOCK_OTA_SECRET——否则 build.gradle 会回退到全 0 占位密钥，
+# 包内 BuildConfig.OTA_SECRET_HEX 与服务端验签不符，资源/题库验签会失败。
+# 三者都可用同名环境变量显式覆盖。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 PROJ="$ROOT/PhoneGuard"
+ROTATED="$ROOT/keys-rotated"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -43,9 +51,25 @@ export ANDROID_SDK_ROOT="$SDK"
 export ANDROID_HOME="$SDK"
 printf 'sdk.dir=%s\n' "$SDK" > "$PROJ/local.properties"
 
+# ── 签名证书：轮换证书优先，环境变量可覆盖 ──────────────────────────
+if [ -z "${TVLOCK_KEYSTORE:-}" ] && [ -f "$ROTATED/tvlock-release-v2.jks" ] \
+   && [ -f "$ROTATED/.passphrase" ]; then
+  export TVLOCK_KEYSTORE="$ROTATED/tvlock-release-v2.jks"
+  export TVLOCK_STORE_PASS="$(cat "$ROTATED/.passphrase")"
+  export TVLOCK_KEY_ALIAS="tvlock-v2"
+  export TVLOCK_KEY_PASS="$TVLOCK_STORE_PASS"
+fi
+
+# ── OTA 共享密钥：与服务端验签同源，环境变量可覆盖 ──────────────────
+if [ -z "${TVLOCK_OTA_SECRET:-}" ] && [ -f "$ROTATED/.ota_secret" ]; then
+  export TVLOCK_OTA_SECRET="$(tr -d '[:space:]' < "$ROTATED/.ota_secret")"
+fi
+
 echo "源目录: $PROJ"
 echo "JDK   : $JAVA_HOME"
 echo "SDK   : $ANDROID_SDK_ROOT"
+echo "证书  : ${TVLOCK_KEYSTORE:-未指定（将用 signing.properties 旧证书）}"
+echo "OTA密钥: $([ -n "${TVLOCK_OTA_SECRET:-}" ] && echo '已注入（32 字节）' || echo '未注入（包内会是全 0 占位符！）')"
 echo
 
 cd "$PROJ"
