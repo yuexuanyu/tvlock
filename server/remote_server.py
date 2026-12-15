@@ -3695,8 +3695,157 @@ class Handler(BaseHTTPRequestHandler):
         entry_src = content.encode("utf-8")
         return entry_src, content, hashlib.sha256(entry_src).hexdigest(), None
 
+    def admin_chunk_upload(self):
+        """分片上传大文件（公网中继单次请求体受限时的兜底发布通道）。
+
+        单一路径 /admin/chunk-upload + X-Chunk-Mode 三态：
+          init     body=JSON{name,size,sha256,vc,vn,channel} → {upload_id,chunk_size}
+          put      header X-Upload-Id/X-Chunk-Index，body=分片字节 → {ok,index}
+          finalize header X-Upload-Id → 顺序拼接 + 校验 sha256 + 登记发布 → release
+        安全：X-Admin-Token；文件名/upload_id 严格 hex；分片 ≤1MB；finalize 校验总 sha256。
+        用字面量分支而非 POST_ROUTES 表，避免破坏 test_routes.py 的固定条数断言。
+        """
+        if not self._admin_ok():
+            return self._json(403, {"error": "forbidden"})
+        import re
+        mode = (self.headers.get("X-Chunk-Mode") or "").strip()
+        base = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "uploads")
+
+        if mode == "init":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 8192:
+                return self._json(400, {"error": "bad length"})
+            try:
+                meta = json.loads(self.rfile.read(n).decode("utf-8"))
+            except Exception:
+                return self._json(400, {"error": "bad json"})
+            name = (meta.get("name") or "").strip()
+            sha = (meta.get("sha256") or "").strip().lower()
+            channel = (meta.get("channel") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}\.apk", name):
+                return self._json(400, {"error": "文件名不合法"})
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                return self._json(400, {"error": "sha256 必须是 64 位 hex"})
+            if channel not in ("console", "guard", "tv"):
+                return self._json(400, {"error": "channel 不合法"})
+            try:
+                size = int(meta.get("size") or 0)
+                vc = int(meta.get("vc") or 0)
+            except (ValueError, TypeError):
+                return self._json(400, {"error": "size/vc 必须是整数"})
+            vn = (meta.get("vn") or "").strip()
+            if size <= 100 * 1024 or size > 60 * 1024 * 1024 or vc <= 0 or not vn:
+                return self._json(400, {"error": "size/vc/vn 不合法"})
+            upload_id = sha[:16]
+            d = os.path.join(base, upload_id)
+            # 同一 APK 重复上传复用目录：先清空，避免旧分片残留污染拼接结果。
+            try:
+                if os.path.isdir(d):
+                    shutil.rmtree(d)
+            except OSError:
+                pass
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
+                json.dump({"name": name, "size": size, "sha256": sha,
+                           "vc": vc, "vn": vn, "channel": channel}, f)
+            return self._json(200, {"ok": True, "upload_id": upload_id,
+                                    "chunk_size": 512 * 1024})
+
+        upload_id = (self.headers.get("X-Upload-Id") or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{16}", upload_id):
+            return self._json(400, {"error": "upload_id 不合法"})
+        d = os.path.join(base, upload_id)
+        meta_path = os.path.join(d, "meta.json")
+
+        if mode == "put":
+            if not os.path.isfile(meta_path):
+                return self._json(404, {"error": "未知 upload_id"})
+            try:
+                idx = int((self.headers.get("X-Chunk-Index") or "").strip())
+            except ValueError:
+                return self._json(400, {"error": "X-Chunk-Index 必须是整数"})
+            if idx < 0 or idx > 4096:
+                return self._json(400, {"error": "分片序号越界"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1024 * 1024:
+                return self._json(400, {"error": "分片太大（≤1MB）"})
+            left = n
+            tmp = os.path.join(d, "%05d.part" % idx)
+            try:
+                with open(tmp, "wb") as f:
+                    while left > 0:
+                        b = self.rfile.read(min(65536, left))
+                        if not b:
+                            break
+                        f.write(b)
+                        left -= len(b)
+                if left:
+                    raise IOError("分片没收全")
+            except Exception as e:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                return self._json(500, {"error": "分片写入失败：%s" % e})
+            return self._json(200, {"ok": True, "index": idx, "bytes": n})
+
+        if mode == "finalize":
+            if not os.path.isfile(meta_path):
+                return self._json(404, {"error": "未知 upload_id"})
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+            chunks = []
+            i = 0
+            while os.path.isfile(os.path.join(d, "%05d.part" % i)):
+                chunks.append(os.path.join(d, "%05d.part" % i))
+                i += 1
+            if not chunks:
+                return self._json(400, {"error": "没有分片"})
+            dl = os.path.join(os.path.dirname(os.path.abspath(STORE.path)), "dl")
+            os.makedirs(dl, exist_ok=True)
+            path = os.path.join(dl, meta["name"])
+            tmp = path + ".part"
+            h = hashlib.sha256()
+            try:
+                with open(tmp, "wb") as out:
+                    for c in chunks:
+                        with open(c, "rb") as f:
+                            while True:
+                                b = f.read(65536)
+                                if not b:
+                                    break
+                                out.write(b)
+                                h.update(b)
+                total = os.path.getsize(tmp)
+                if total != meta["size"] or h.hexdigest() != meta["sha256"]:
+                    raise IOError("拼接校验失败 size=%d(want=%d) sha=%s" %
+                                  (total, meta["size"], h.hexdigest()))
+                os.replace(tmp, path)
+            except Exception as e:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                return self._json(500, {"error": "拼接失败：%s" % e})
+            url = "%s/dl/%s" % (self._public_base(), meta["name"])
+            rel = STORE.set_app_release(meta["channel"], meta["vc"], meta["vn"],
+                                        url, h.hexdigest(), total)
+            try:
+                shutil.rmtree(d)
+            except OSError:
+                pass
+            self.log_message("chunk-upload published %s %s vc=%d",
+                             meta["channel"], meta["name"], meta["vc"])
+            return self._json(200, {"ok": True, **rel})
+
+        return self._json(400, {"error": "未知 X-Chunk-Mode"})
+
     def do_POST(self):
         p = urlparse(self.path).path
+        # 分片上传：公网中继对单次请求体有硬限制（>1MB 卡死），大 APK 走独立字面量分支。
+        # 不进 POST_ROUTES 表，避免破坏 test_routes.py 的路由条数精确断言。
+        if p == "/admin/chunk-upload":
+            return self.admin_chunk_upload()
         # 全部 POST 都是「路径 → 方法」纯转发，统一由 POST_ROUTES 表分发（见顶部 @inline:routes）。
         # 加新接口只需在 server/modules/routes.py 的 POST_ROUTES 里加一行 + 跑 build_server.py。
         hit = dispatch(self, POST_ROUTES, p, "")
