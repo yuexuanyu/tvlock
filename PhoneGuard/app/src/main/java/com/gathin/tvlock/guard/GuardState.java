@@ -119,9 +119,17 @@ public final class GuardState {
         prefs(ctx).edit().putBoolean(K_ENABLED, on).apply();
     }
 
-    // ── 规则（现场默认：看 4 分钟答 5 题；每 10 分钟休息 1 分钟）────────
+    // ── 规则（交付默认：看满 45 分钟弹题、答对 5 道放行、每 30 分钟强制休息 10 分钟）────
+    // board card-19102c7e：测试期把规则压成了 3 分钟 / 3 道 / 2 分钟 / 1 分钟，
+    // 直接装到客户家会让「45 分钟休息」变成 2 分钟一次，必须把代码默认改回交付值，
+    // 再用 applyDeliveryRules() 在升级后把设备上残留的测试值一次性抹回。
+    public static final int DEFAULT_WATCH_MINUTES = 45;
+    public static final int DEFAULT_QUESTIONS_PER_ROUND = 5;
+    public static final int DEFAULT_REST_EVERY_MINUTES = 30;
+    public static final int DEFAULT_REST_MINUTES = 10;
+
     public static int watchMinutes(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_MINUTES, 4));
+        return Math.max(1, prefs(ctx).getInt(K_MINUTES, DEFAULT_WATCH_MINUTES));
     }
 
     public static void setWatchMinutes(Context ctx, int m) {
@@ -295,7 +303,7 @@ public final class GuardState {
     }
 
     public static int questionsPerRound(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, 5));
+        return Math.max(1, prefs(ctx).getInt(K_QUESTIONS, DEFAULT_QUESTIONS_PER_ROUND));
     }
 
     public static void setQuestionsPerRound(Context ctx, int n) {
@@ -303,7 +311,7 @@ public final class GuardState {
     }
 
     public static int restEveryMinutes(Context ctx) {
-        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, 10));
+        return Math.max(0, prefs(ctx).getInt(K_REST_EVERY, DEFAULT_REST_EVERY_MINUTES));
     }
 
     public static void setRestEveryMinutes(Context ctx, int m) {
@@ -311,7 +319,53 @@ public final class GuardState {
     }
 
     public static int restMinutes(Context ctx) {
-        return Math.max(1, prefs(ctx).getInt(K_REST_MINUTES, 1));
+        return Math.max(1, prefs(ctx).getInt(K_REST_MINUTES, DEFAULT_REST_MINUTES));
+    }
+
+    /**
+     * 交付默认迁移（board card-19102c7e）：把测试期留在设备上的短阈值一次性抹回 45/5/30/10。
+     *
+     * <p>为什么不能只改代码默认：{@code getInt} 只在**键不存在**时用默认值，
+     * 而测试期的 {@code watch_minutes / rest_every_minutes / rest_minutes} 已经写进
+     * prefs，升级后旧值会一直盖住新默认。所以这里用标记 {@code delivery_rules_4510}：
+     * 只认**测试期那组特征值**（看 ≤5 分钟 + 每 2 分钟休 + 每次休 1 分钟，见
+     * {@code docs/43} 的测试记录）才改写，家长自设的其它节奏（如每 30 分钟休 10 分钟、
+     * 每 20 分钟休 5 分钟）不受影响。
+     *
+     * <p>标记不是「跑过就永不重来」：{@code ConfigSync.apply} 之后会再调一次，因为
+     * 服务端账号可能存着测试期的值，一次新的配置下发会把 45/10 又盖回 3/2/1。
+     * 判断条件是「已干净（不 test-like）且标记已置位」才跳过；一旦又被写成短值，
+     * 仍然改回交付默认。这保证「同步回滚」不会把迁移成果吃掉。
+     */
+    public static void applyDeliveryRules(Context ctx) {
+        try {
+            SharedPreferences p = prefs(ctx);
+            int w = watchMinutes(ctx);
+            int re = restEveryMinutes(ctx);
+            int rm = restMinutes(ctx);
+            boolean testLike = w <= 5 && re == 2 && rm == 1;
+            boolean alreadyClean = p.getBoolean("delivery_rules_4510", false) && !testLike;
+            if (alreadyClean) {
+                return;
+            }
+            if (testLike) {
+                prefs(ctx).edit()
+                        .putInt(K_MINUTES, DEFAULT_WATCH_MINUTES)
+                        .putInt(K_QUESTIONS, DEFAULT_QUESTIONS_PER_ROUND)
+                        .putInt(K_REST_EVERY, DEFAULT_REST_EVERY_MINUTES)
+                        .putInt(K_REST_MINUTES, DEFAULT_REST_MINUTES)
+                        .putBoolean("delivery_rules_4510", true)
+                        .apply();
+                android.util.Log.i("Guard", "交付默认迁移：规则已改回 "
+                        + DEFAULT_WATCH_MINUTES + "/" + DEFAULT_REST_EVERY_MINUTES
+                        + "/" + DEFAULT_REST_MINUTES
+                        + "（原 " + w + "/" + re + "/" + rm + "）");
+            } else {
+                prefs(ctx).edit().putBoolean("delivery_rules_4510", true).apply();
+            }
+        } catch (Throwable ignored) {
+            // 迁移失败不阻断启动；最坏情况保持旧值，和修复前一样
+        }
     }
 
     public static void setRestMinutes(Context ctx, int m) {

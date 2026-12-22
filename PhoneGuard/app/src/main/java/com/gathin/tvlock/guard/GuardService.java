@@ -81,6 +81,9 @@ public class GuardService extends Service {
         AppCrash.install(this);
         // 2.2.12：手机端只认时间动态口令，清掉老版本留下的固定口令
         GuardState.clearLegacyPin(this);
+        // 交付默认（card-19102c7e）：把测试期留在设备上的短阈值一次性抹回 45/5/30/10，
+        // 在服务启动时做一次，幂等；家长改过也不受影响。
+        GuardState.applyDeliveryRules(this);
         createChannel();
         // 2.3.1：常驻通知直接显示「还能看多久 / 该歇了」，不再是一句静态说明。
         // 静态文案对家长没有任何价值；剩余时长放在通知栏，不看手机也能一眼知道。

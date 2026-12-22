@@ -281,6 +281,10 @@ public final class ConfigSync {
             if (remoteRev >= 0L) {
                 GuardState.setConfigRev(ctx, remoteRev);
             }
+            // card-19102c7e：服务端账号可能存着测试期短值（3/2/1），一次新 rev 的下发
+            // 会把本地刚迁移好的 45/5/30/10 又盖回去。套完服务端配置立刻再跑一次迁移，
+            // 保证最终落点始终是交付默认。
+            GuardState.applyDeliveryRules(ctx);
         } catch (Throwable e) {
             Log.w(TAG, "apply 失败", e);
         }

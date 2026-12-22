@@ -107,6 +107,9 @@ public class MainActivity extends Activity {
         ThemeKit.applyActivityBackground(this);
         // 2.2.12：手机端只认时间动态口令，清掉老版本可能留下的固定口令
         GuardState.clearLegacyPin(this);
+        // 交付默认（card-19102c7e）：家长从 App 打开时同样补一次，
+        // 避免「只在服务启动时迁移」漏掉服务没起来的冷启动场景。
+        GuardState.applyDeliveryRules(this);
         // 2.9.68：真机自测入口。MIUI 的 Greezer 会拦截发给本应用的广播
         //（日志：Greezer Denial ... need cached broadcast），所以改走
         // Activity 启动参数 —— am start 不会被拦。

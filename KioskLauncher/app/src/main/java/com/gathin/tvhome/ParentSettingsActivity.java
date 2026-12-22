@@ -64,6 +64,9 @@ public class ParentSettingsActivity extends Activity {
     /** 出厂默认值，与 GateState 的字段默认值 / deploy.sh 写回的值保持同一套数字（现场正式默认 45/10）。 */
     private static final int DEFAULT_WATCH_MINUTES = 45;
     private static final int DEFAULT_QUESTIONS_PER_ROUND = 5;
+    /** card-19102c7e：休息节奏同样要写回交付默认，只写前两项会让设备上残留测试值。 */
+    private static final int DEFAULT_REST_EVERY_MINUTES = 30;
+    private static final int DEFAULT_REST_MINUTES = 10;
     /** 待确认态的有效窗口：5 秒内再点一次才执行。 */
     private static final long RESET_CONFIRM_MS = 5_000L;
     private static final String RESET_LABEL = "恢复默认阈值";
@@ -1824,6 +1827,10 @@ public class ParentSettingsActivity extends Activity {
             // 走既有的 put()：写 gate_cfg + gate.refresh()，和 stepper 改值是同一条路径
             put("watch_minutes", DEFAULT_WATCH_MINUTES);
             put("questions_per_round", DEFAULT_QUESTIONS_PER_ROUND);
+            // card-19102c7e：休息节奏也要写回，否则设备上残留的测试值（每 2 分钟休 1 分钟）
+            // 会一直盖住新默认，家长点完复位会看到数字没变。
+            put("rest_every_minutes", DEFAULT_REST_EVERY_MINUTES);
+            put("rest_minutes", DEFAULT_REST_MINUTES);
             overlayAfter = gate.overlayActiveFile();
         } catch (Throwable t) {
             AppCrash.record(this, "恢复默认阈值：写配置", t);
@@ -1845,6 +1852,8 @@ public class ParentSettingsActivity extends Activity {
         // 格式与 deploy.sh 的 grep 习惯保持一致（key=value 空格分隔）。
         Log.i(TAG, "CFG local reset watch_minutes=" + gate.watchMinutesValue()
                 + " questions_per_round=" + gate.questionsPerRound()
+                + " rest_every_minutes=" + gate.restEveryMinutes()
+                + " rest_minutes=" + gate.restMinutes()
                 + " accumulated=" + gate.accumulatedMs()
                 + " overlay=" + overlayAfter);
         Log.i(TAG, "CFG local reset overlay_before=" + overlayBefore
@@ -1858,7 +1867,9 @@ public class ParentSettingsActivity extends Activity {
             AppCrash.record(this, "恢复默认阈值：重画规则页", t);
         }
         toastSafe("已恢复默认：" + DEFAULT_WATCH_MINUTES + " 分钟 / "
-                + DEFAULT_QUESTIONS_PER_ROUND + " 道 / 累计清零");
+                + DEFAULT_QUESTIONS_PER_ROUND + " 道 / "
+                + "每 " + DEFAULT_REST_EVERY_MINUTES + " 分钟休 "
+                + DEFAULT_REST_MINUTES + " 分钟 / 累计清零");
     }
 
     /** g35：Toast 在电视盒子上经常根本不显示（没有通知服务），所以整段吞异常，绝不因为提示崩掉。 */
