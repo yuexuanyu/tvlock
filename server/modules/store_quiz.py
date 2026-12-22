@@ -150,6 +150,13 @@ class _StoreQuizPayload:
             }
             if is_write:
                 item["answer_text"] = r["answer_text"] or ""
+            # 3.9.28：数学题分步动画（只有匹配题型才带，其余题不增加包体）。
+            try:
+                an = anim_for(r)
+            except Exception:
+                an = None
+            if an:
+                item["anim"] = an
             out.append(item)
         return out
 

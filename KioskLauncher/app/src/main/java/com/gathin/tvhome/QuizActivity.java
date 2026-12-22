@@ -13,7 +13,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -132,6 +135,23 @@ public class QuizActivity extends Activity {
     private String explainForId = "";
     /** 2.1.3：反馈页的自动跳转 Runnable，换页时先摘掉，防止旧计时器把新题冲掉。 */
     private Runnable feedbackAdvance;
+    /**
+     * 3.9.28：数学题的分步动画（服务端 anim_for 下发，与服务端 SVG 同一份数据源）。
+     * 题目页显示 step 0 的静态题图（不泄露答案），讲解页逐步揭示图形并念讲解词。
+     */
+    private JSONObject anim;
+    /** 讲解页动画当前步（与 explainStep 同坐标系）。 */
+    private int animStep;
+    /** 讲解页动画是否在自动播放（遥控器可暂停）。 */
+    private boolean animPlaying;
+    /** 动画自动播放计时器，换页/退出时摘掉。 */
+    private Runnable animTimer;
+    /** 当前挂载的图形 View（换题/换页时被 root 重建，缓存它便于手动步进时只更新不重建）。 */
+    private MathFigureView animFigure;
+    private TextView animStepLine;
+    private TextView animTip;
+    private TextView animGo;
+    private TextView animPlayBtn;
     /** 2.1.3：每页两个「逃生口」按钮的引用，供 dispatchKeyEvent 判断焦点。 */
     private TextView skipUnknown;
     private TextView skipNotLearned;
@@ -281,6 +301,16 @@ public class QuizActivity extends Activity {
             root.removeCallbacks(feedbackAdvance);
             feedbackAdvance = null;
         }
+        // 3.9.28：动画计时器与图形缓存同样要在换页时摘掉，否则旧计时器会把新题冲掉。
+        if (animTimer != null) {
+            root.removeCallbacks(animTimer);
+            animTimer = null;
+        }
+        animFigure = null;
+        animStepLine = null;
+        animTip = null;
+        animGo = null;
+        animPlayBtn = null;
         // g32：每次重画先清掉上一题的控件引用。旧版 optionViews 从不 clear，
         // 第二题起焦点链指向已 detach 的旧 View，遥控器方向键选不动，还可能越界。
         optionViews.clear();
@@ -486,7 +516,18 @@ public class QuizActivity extends Activity {
         // 2.2.0：加一条进度条。只写「还差 3 道」是数字，进度条是「看得见在往前走」——
         // 对孩子来说后者才是激励，前者只是倒计时。
         addProgress();
-        addStem(current.stem);
+        TextView stemView = addStem(current.stem);
+
+        // 3.9.28：有动画题就先画题目图（step 0，只画题、不含答案），再排选项。
+        // 题图占一屏高度，题干字号同步降到 34sp，避免 720p 电视上把选项挤出屏外。
+        anim = currentAnim(current);
+        animPlaying = false;
+        if (anim != null) {
+            stemView.setTextSize(34);
+            animFigure = makeFigure(anim, figureHeightDp(260, 180));
+            animFigure.setStep(0, false);
+            root.addView(animFigure);
+        }
 
         // g2.0：有免答券就给一个显式入口——连续答对 3 道攒下来的，孩子能自己用掉。
         if (gate.freePasses() > 0) {
@@ -872,6 +913,11 @@ public class QuizActivity extends Activity {
     /** 3.9.20：确认键在讲解页的动作——还有下一步就推进，最后一步才进下一题。 */
     private void advanceExplainOrNext() {
         if (explainStep + 1 < explainSteps.length) {
+            if (anim != null) {
+                // 手动步进后自动播放停住（按钮文字随 renderExplain 重建为「播放」）。
+                animPlaying = false;
+                stopAnimTimer();
+            }
             explainStep++;
             android.util.Log.i("GateDiag", "EXPLAIN step " + explainStep + "/"
                     + explainSteps.length);
@@ -890,16 +936,40 @@ public class QuizActivity extends Activity {
     }
 
     private void renderExplain() {
+        anim = currentAnim(current);
         // 3.9.20：进讲解页时按题拆步（同一题重绘不重置，换题才重拆），并朗读第一步。
         if (current != null && !nvl(current.id).equals(explainForId)) {
             explainForId = nvl(current.id);
-            explainSteps = splitExplainSteps(current.tip);
+            // 3.9.28：有动画题时，讲解步直接用 anim.steps[].say（句句贴着图形变化），
+            // 没有动画就退回原来的 tip 按句拆分，绝不改变既有行为。
+            anim = currentAnim(current);
+            String[] animSay = animSteps(anim);
+            explainSteps = animSay != null ? animSay : splitExplainSteps(current.tip);
             explainStep = 0;
+            animStep = 0;
+            animPlaying = false;
             if (explainSteps.length > 0 && feedback != null) {
                 feedback.say(explainSteps[0]);
-                android.util.Log.i("GateDiag", "EXPLAIN steps=" + explainSteps.length);
+                android.util.Log.i("GateDiag", "EXPLAIN steps=" + explainSteps.length
+                        + (anim != null ? " anim=" + animStepCount(anim) : ""));
             }
         }
+        // 3.9.28：有动画时整页套 ScrollView（内容多，小屏电视不滚会把「下一题」按钮挤出屏幕）。
+        // render 期间临时把 root 指向 ScrollView 里的 content，让后面的 addHeader/addStem/
+        // option 原样落到 content 上；finally 一定恢复，兜底路径仍拿得到真正的外层 root。
+        LinearLayout explainOuter = root;
+        if (anim != null) {
+            ScrollView sv = new ScrollView(this);
+            sv.setFillViewport(true);
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(content, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            explainOuter.addView(sv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root = content;
+        }
+        try {
         boolean right = lastAnswerRight;
         // 2.1.3：走「我不会 / 没学过」进来的，不能说「答错了」——它不是错。
         String head;
@@ -912,7 +982,15 @@ public class QuizActivity extends Activity {
         // 2.2.0：答对给正反馈（连对越多话越热），答错先接住情绪再讲题。
         addHeader(head);
         if (current != null) {
-            addStem(current.stem);
+            TextView stem = addStem(current.stem);
+            if (anim != null) stem.setTextSize(34);
+            // 3.9.28：讲解页在题干下面挂上图形动画，起始步 = 当前讲解步。
+            if (anim != null) {
+                animFigure = makeFigure(anim, figureHeightDp(300, 190));
+                animStep = Math.min(explainStep, Math.max(0, animStepCount(anim) - 1));
+                animFigure.setStep(animStep, false);
+                root.addView(animFigure);
+            }
             TextView ans = new TextView(this);
             ans.setText("正确答案：" + current.options.get(current.answer));
             ans.setTextColor(current.options.size() == 2 ? TEXT : RIGHT);
@@ -949,6 +1027,7 @@ public class QuizActivity extends Activity {
                     slp.topMargin = dp(20);
                     stepLine.setLayoutParams(slp);
                     root.addView(stepLine);
+                    animStepLine = stepLine;
                 }
                 TextView tip = new TextView(this);
                 tip.setText(explainSteps[idx]);
@@ -960,6 +1039,7 @@ public class QuizActivity extends Activity {
                 tp.topMargin = dp(14);
                 tip.setLayoutParams(tp);
                 root.addView(tip);
+                animTip = tip;
             }
         }
         boolean moreSteps = explainStep + 1 < explainSteps.length;
@@ -974,8 +1054,133 @@ public class QuizActivity extends Activity {
         TextView go = option(goText);
         go.setOnClickListener(v -> advanceExplainOrNext());
         root.addView(go);
-        root.post(go::requestFocus);
+        animGo = go;
+        if (anim != null) {
+            // 3.9.28：动画控制条（重播/上一步/播放/下一步）。遥控器左右键移动、确认键点击。
+            // 不做进页自动播放：图形要等孩子看，避免没人看时图自己动完。
+            LinearLayout ctrl = new LinearLayout(this);
+            ctrl.setOrientation(LinearLayout.HORIZONTAL);
+            ctrl.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ctrl.addView(animButton("重播", v -> {
+                pauseAutoPlay();
+                animStep = 0;
+                if (animFigure != null) animFigure.setStep(0, false);
+                updateAnimSay();
+            }));
+            ctrl.addView(animButton("上一步", v -> {
+                pauseAutoPlay();
+                stepAnim(-1);
+            }));
+            animPlayBtn = animButton(animPlaying ? "暂停" : "播放", v -> {
+                animPlaying = !animPlaying;
+                if (animPlaying && animStep + 1 >= Math.max(1, animStepCount(anim))) {
+                    // 已在最后一步按「播放」= 从头重播。
+                    animStep = 0;
+                    if (animFigure != null) animFigure.setStep(0, false);
+                    updateAnimSay();
+                }
+                animPlayBtn.setText(animPlaying ? "暂停" : "播放");
+                if (animPlaying) autoPlayAnim(); else stopAnimTimer();
+            });
+            ctrl.addView(animPlayBtn);
+            ctrl.addView(animButton("下一步", v -> {
+                pauseAutoPlay();
+                stepAnim(1);
+            }));
+            root.addView(ctrl);
+            root.post(animPlayBtn::requestFocus);
+        } else {
+            root.post(go::requestFocus);
+        }
+        } finally {
+            root = explainOuter;
+        }
     }
+
+    /** 3.9.28：动画控制按钮（遥控器可聚焦、可点击）。 */
+    private TextView animButton(String text, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(TEXT);
+        t.setTextSize(26);
+        t.setPadding(dp(20), dp(14), dp(20), dp(14));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackground(paint(CARD));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p.leftMargin = dp(6);
+        p.rightMargin = dp(6);
+        t.setLayoutParams(p);
+        t.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(paint(focused ? FOCUS : CARD)));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    /** 3.9.28：动画前进/后退一步，图形与讲解文字一起换。 */
+    private void stepAnim(int delta) {
+        int count = Math.max(1, animStepCount(anim));
+        int next = Math.max(0, Math.min(count - 1, animStep + delta));
+        if (next == animStep) return;
+        animStep = next;
+        if (animFigure != null) animFigure.setStep(animStep, true);
+        updateAnimSay();
+    }
+
+    /** 3.9.28：动画步进后更新文字讲解与步数（只换文字，不重建页面，避免丢焦点）。 */
+    private void updateAnimSay() {
+        if (anim == null || animStep >= explainSteps.length) return;
+        explainStep = animStep;
+        if (animTip != null) {
+            animTip.setText(explainSteps[animStep]);
+            if (animStepLine != null) {
+                animStepLine.setText("讲解 " + (animStep + 1) + "/" + explainSteps.length);
+            }
+            if (feedback != null) {
+                feedback.say(explainSteps[animStep]);
+            }
+        }
+        if (animGo != null && explainStep + 1 < explainSteps.length) {
+            animGo.setText("确认键：下一步（" + (animStep + 2) + "/" + explainSteps.length + "）");
+        }
+    }
+
+    /** 3.9.28：自动播放模式——念完当前步，等一会儿自动前进，到底自动停。 */
+    private void autoPlayAnim() {
+        stopAnimTimer();
+        animTimer = new Runnable() {
+            @Override
+            public void run() {
+                if (!animPlaying || anim == null || animFigure == null) return;
+                if (animStep + 1 < Math.max(1, animStepCount(anim))) {
+                    stepAnim(1);
+                    int len = animStep < explainSteps.length ? explainSteps[animStep].length() : 10;
+                    root.postDelayed(this, 2200L + Math.min(8000L, len * 130L));
+                } else {
+                    animPlaying = false;
+                    if (animPlayBtn != null) animPlayBtn.setText("重播");
+                }
+            }
+        };
+        root.postDelayed(animTimer, 1200L);
+    }
+
+    private void stopAnimTimer() {
+        if (animTimer != null) {
+            root.removeCallbacks(animTimer);
+            animTimer = null;
+        }
+    }
+
+    /** 3.9.28：手动操作时停掉自动播放并同步按钮文字。 */
+    private void pauseAutoPlay() {
+        animPlaying = false;
+        stopAnimTimer();
+        if (animPlayBtn != null) animPlayBtn.setText("播放");
+    }
+
 
     private void renderResult() {
         boolean ok = correct >= target;
@@ -1596,6 +1801,10 @@ public class QuizActivity extends Activity {
             root.removeCallbacks(feedbackAdvance);
             feedbackAdvance = null;
         }
+        if (animTimer != null && root != null) {
+            root.removeCallbacks(animTimer);
+            animTimer = null;
+        }
         if (feedback != null) {
             feedback.release();   // shutdown TTS / ToneGenerator
             feedback = null;
@@ -1744,7 +1953,64 @@ public class QuizActivity extends Activity {
         root.addView(h);
     }
 
-    private void addStem(String text) {
+    /** 3.9.28：当前题的动画数据（服务端 anim_for 下发）；没有 ops 就当没有动画。 */
+    private JSONObject currentAnim(Questions.Q q) {
+        if (q == null || q.raw == null) return null;
+        JSONObject a = q.raw.optJSONObject("anim");
+        if (a == null) return null;
+        JSONArray ops = a.optJSONArray("ops");
+        if (ops == null || ops.length() == 0) return null;
+        return a;
+    }
+
+    /** 3.9.28：图的高度——大屏（>=900px 高）用高的，小屏用矮的，别把选项挤出去。 */
+    private int figureHeightDp(int tall, int shortDp) {
+        return getResources().getDisplayMetrics().heightPixels >= 900 ? tall : shortDp;
+    }
+
+    /** 3.9.28：按动画数据建一个图形 View（不含步进，调用方自己 setStep）。 */
+    private MathFigureView makeFigure(JSONObject anim, int hDp) {
+        MathFigureView v = new MathFigureView(this);
+        v.setAnim(anim);
+        v.setBackground(paint(Design.SURFACE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(hDp));
+        lp.topMargin = dp(10);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** 3.9.28：动画每步的讲解词（与图形同一数据源）；无动画返回 null，交回原 tip 拆句。 */
+    private String[] animSteps(JSONObject anim) {
+        if (anim == null) return null;
+        JSONArray steps = anim.optJSONArray("steps");
+        if (steps == null || steps.length() == 0) return null;
+        String[] out = new String[steps.length()];
+        for (int i = 0; i < steps.length(); i++) {
+            JSONObject st = steps.optJSONObject(i);
+            String say = st != null ? st.optString("say", "") : "";
+            out[i] = say.isEmpty() ? "看图中的这一步。" : say;
+        }
+        return out;
+    }
+
+    /** 3.9.28：动画总步数（steps 数与 ops 最大 step+1 取大者，至少 1）。 */
+    private int animStepCount(JSONObject anim) {
+        if (anim == null) return 1;
+        int n = 1;
+        JSONArray steps = anim.optJSONArray("steps");
+        if (steps != null) n = Math.max(n, steps.length());
+        JSONArray ops = anim.optJSONArray("ops");
+        if (ops != null) {
+            for (int i = 0; i < ops.length(); i++) {
+                JSONObject o = ops.optJSONObject(i);
+                if (o != null) n = Math.max(n, o.optInt("step", 0) + 1);
+            }
+        }
+        return n;
+    }
+
+    private TextView addStem(String text) {
         TextView s = new TextView(this);
         s.setText(text);
         s.setTextColor(TEXT);
@@ -1756,6 +2022,7 @@ public class QuizActivity extends Activity {
         p.topMargin = dp(20);
         s.setLayoutParams(p);
         root.addView(s);
+        return s;
     }
 
     private TextView small(String text) {
