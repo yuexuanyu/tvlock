@@ -364,6 +364,18 @@ public final class Questions {
         List<Q> cand = new ArrayList<>();
         for (String id : ids) {
             Q q = findById(ctx, id);
+            if (q == null) {
+                // 生成题不在题库里：从 GateState 的错题详情缓存还原（2026-12-23）。
+                String j = gate.wrongQuestion(id);
+                if (j != null && !j.isEmpty()) {
+                    try {
+                        Q g = new Q(new org.json.JSONObject(j));
+                        q = g.valid() ? g : null;
+                    } catch (org.json.JSONException ignored) {
+                        q = null;
+                    }
+                }
+            }
             if (q == null) continue;
             if (usedThisRound != null && contains(usedThisRound, q.id)) continue;
             // 错题也要守题库来源：家长选了「只练我导入的」时不该冒出系统题。

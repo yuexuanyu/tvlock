@@ -40,11 +40,14 @@ public final class Design {
     public static final int SURFACE_3 = 0xFFE8D4A8;
 
     /** 品牌主色 / 焦点态（橙）。全项目焦点只允许这一种橙，配墨蓝描边最跳。 */
-    public static final int FOCUS = 0xFFFF8A3D;
+    /** 2026-12-23 对比度修正：白字在其上的对比度需 ≥4.5（原 #FF8A3D 仅 2.35）。 */
+    public static final int FOCUS = 0xFFB74A0E;
     /** 已选中（选中项填充，青绿以区别于焦点橙）。 */
-    public static final int SELECTED = 0xFF3DD68C;
+    /** 2026-12-23 对比度修正：白字在原 #3DD68C 上仅 1.88。 */
+    public static final int SELECTED = 0xFF177A50;
     /** 正确 / 通过（翠绿）。 */
-    public static final int SUCCESS = 0xFF27B36B;
+    /** 2026-12-23 对比度修正：SUCCESS 自身当文字用时在 BG/SURFACE_2/SURFACE_3 上均需 ≥3.0。 */
+    public static final int SUCCESS = 0xFF1E7F4F;
     /** 错误 / 答错（纯红）。 */
     public static final int DANGER = 0xFFE5484D;
     /** 警告文字（琥珀）。 */
@@ -55,9 +58,11 @@ public final class Design {
     /** 主文字（墨蓝）。 */
     public static final int TEXT = 0xFF2B2A44;
     /** 次级文字（说明、单位、副标题）。 */
-    public static final int TEXT_DIM = 0xFF5E5C7A;
+    /** 2026-12-23 对比度修正：TEXT_DIM 压在 SURFACE_3 上原 4.38，不足 4.5。 */
+    public static final int TEXT_DIM = 0xFF4C4A66;
     /** 三级文字（脚注、版本号）。 */
-    public static final int TEXT_FAINT = 0xFF7E7C98;
+    /** 2026-12-23 对比度修正：TEXT_FAINT 当脚注在 BG 上原 3.67，不足 4.5。 */
+    public static final int TEXT_FAINT = 0xFF6B6884;
 
     /** 休息页底色（浅薄荷，与答题页刻意区分：一个是"停下来"，一个是"做件事"）。 */
     public static final int REST_BG = 0xFFE8F7F0;

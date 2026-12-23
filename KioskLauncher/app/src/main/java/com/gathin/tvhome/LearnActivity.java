@@ -126,6 +126,19 @@ public class LearnActivity extends Activity {
 
     private Drawable paint(int color) { return Design.round(this, color, Design.R_MD); }
 
+    /**
+     * 2026-12-23 对比度修正：浅色底（SURFACE 系 / AMBER_BG / REST_BG）上必须用深色文字，
+     * 深色高亮底（FOCUS / SELECTED / SUCCESS / DANGER）才用白字，否则 WCAG 对比度不足。
+     */
+    private static int fgOn(int bgColor) {
+        if (bgColor == 0 || bgColor == Design.FOCUS || bgColor == Design.SELECTED
+                || bgColor == Design.SUCCESS || bgColor == Design.DANGER
+                || bgColor == Design.HUD_BG) {
+            return Color.WHITE;
+        }
+        return Design.TEXT;
+    }
+
     private TextView text(CharSequence s, int sizeSp, int color, int bgColor) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -140,14 +153,16 @@ public class LearnActivity extends Activity {
 
     /** 可点击卡片：焦点时用 focusColor 高亮，点击回调。 */
     private TextView card(CharSequence label, int focusColor, final Runnable onClick) {
-        TextView t = text(label, Design.T_BODY, Color.WHITE, focusColor);
+        TextView t = text(label, Design.T_BODY, fgOn(focusColor), focusColor);
         t.setFocusable(true);
         t.setClickable(true);
         t.setGravity(android.view.Gravity.CENTER_VERTICAL);
         t.setMinHeight(dp(64));
         t.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackground(paint(hasFocus ? Design.FOCUS : focusColor));
+                int bg = hasFocus ? Design.FOCUS : focusColor;
+                v.setBackground(paint(bg));
+                ((TextView) v).setTextColor(fgOn(bg));
             }
         });
         t.setOnClickListener(v -> { if (onClick != null) onClick.run(); });
@@ -203,13 +218,15 @@ public class LearnActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView back = text("← 返回", Design.T_LABEL, Color.WHITE, Design.SURFACE_2);
+        TextView back = text("← 返回", Design.T_LABEL, fgOn(Design.SURFACE_2), Design.SURFACE_2);
         back.setFocusable(true);
         back.setClickable(true);
         back.setMinWidth(dp(120));
         back.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackground(paint(hasFocus ? Design.FOCUS : Design.SURFACE_2));
+                int bg = hasFocus ? Design.FOCUS : Design.SURFACE_2;
+                v.setBackground(paint(bg));
+                ((TextView) v).setTextColor(fgOn(bg));
             }
         });
         back.setOnClickListener(v -> onBack());
@@ -402,7 +419,8 @@ public class LearnActivity extends Activity {
             spacer(6);
             add(text(ex.explanation, Design.T_BODY, Design.TEXT, Design.SURFACE_2));
             spacer(6);
-            add(text("答案：" + optionLabel(ex), Design.T_BODY, Design.SUCCESS, Design.SURFACE_3));
+            // SURFACE_3 是浅色底，SUCCESS 做文字在该底上不足 3.0；答案标签改用深色字。
+            add(text("答案：" + optionLabel(ex), Design.T_BODY, Design.TEXT, Design.SURFACE_3));
         }
         spacer(8);
         add(card("开始变式练习", Design.FOCUS, () -> startPractice(point, point.practice, MODE_GUIDE)));
@@ -412,14 +430,16 @@ public class LearnActivity extends Activity {
     }
 
     private TextView animButton(String label, final Runnable onClick) {
-        TextView t = text(label, Design.T_LABEL, Color.WHITE, Design.SURFACE_3);
+        TextView t = text(label, Design.T_LABEL, fgOn(Design.SURFACE_3), Design.SURFACE_3);
         t.setFocusable(true);
         t.setClickable(true);
         t.setGravity(android.view.Gravity.CENTER);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, dp(64), 1));
         t.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackground(paint(hasFocus ? Design.FOCUS : Design.SURFACE_3));
+                int bg = hasFocus ? Design.FOCUS : Design.SURFACE_3;
+                v.setBackground(paint(bg));
+                ((TextView) v).setTextColor(fgOn(bg));
             }
         });
         t.setOnClickListener(v -> onClick.run());
@@ -502,7 +522,7 @@ public class LearnActivity extends Activity {
         spacer(8);
         if (practiceIndex >= practiceIds.size()) { renderPracticeDone(); return; }
 
-        Questions.Q q = Questions.findById(this, practiceIds.get(practiceIndex));
+        Questions.Q q = findQ(practiceIds.get(practiceIndex));
         if (q == null || !q.valid()) {
             practiceIndex++;
             refreshPractice();
@@ -516,7 +536,7 @@ public class LearnActivity extends Activity {
             final int idx = i;
             if (answered) {
                 int bg = idx == correct ? Design.SUCCESS : (idx == chosen ? Design.DANGER : Design.SURFACE);
-                int fg = (idx == correct || idx == chosen) ? Color.WHITE : Design.TEXT;
+                int fg = fgOn(bg);
                 TextView o = text(optionLabel(i, opts.get(i)), Design.T_BODY, fg, bg);
                 root.addView(o);
             } else {
@@ -527,8 +547,9 @@ public class LearnActivity extends Activity {
         }
         spacer(4);
         if (answered) {
+            // SURFACE_2 浅底：正文用深色字，至少 4.5 对比度（成功/失败由文案区分）。
             add(text(lastRight ? "答对了，继续保持" : "答错了，已记入错题本", Design.T_BODY,
-                    lastRight ? Design.SUCCESS : Design.DANGER, Design.SURFACE_2));
+                    Design.TEXT, Design.SURFACE_2));
             spacer(6);
             String nextLabel = practiceIndex + 1 >= practiceIds.size() ? "完成" : "下一题";
             add(card(nextLabel, Design.FOCUS, () -> {
@@ -554,12 +575,12 @@ public class LearnActivity extends Activity {
         answered = true;
         boolean right = idx == correct;
         lastRight = right;
-        Questions.Q q = Questions.findById(this, practiceIds.get(practiceIndex));
+        Questions.Q q = findQ(practiceIds.get(practiceIndex));
         if (q != null) {
             gate.noteAnswer(q.knowledge, q.subject, right);
             gate.noteQuestionResult(q.id, right);
             store.notePractice(practiceKpId, right);
-            if (right) gate.clearWrong(q.id); else gate.noteWrong(q.id);
+            if (right) gate.clearWrong(q.id); else gate.noteWrong(q.id, q.raw != null ? q.raw.toString() : null);
         }
         if (feedback != null) feedback.play(right, right ? "答对了" : "答错了，已记入错题本");
         refreshPractice();
@@ -609,7 +630,7 @@ public class LearnActivity extends Activity {
         List<String> valid = new ArrayList<>();
         List<Questions.Q> qs = new ArrayList<>();
         for (String id : ids) {
-            Questions.Q q = Questions.findById(this, id);
+            Questions.Q q = findQ(id);   // 生成题不在题库，走错题详情缓存还原
             if (q != null && q.valid()) { valid.add(id); qs.add(q); }
         }
         for (Questions.Q q : qs) {
@@ -627,6 +648,24 @@ public class LearnActivity extends Activity {
             if (knowledge.equals(p.knowledgePoint)) return p;
         }
         return null;
+    }
+
+    /** 按 id 找题：题库优先，题库里没有的（生成题）从 GateState 的错题详情缓存还原。 */
+    private Questions.Q findQ(String id) {
+        Questions.Q q = Questions.findById(this, id);
+        if (q != null) {
+            return q;
+        }
+        String j = gate.wrongQuestion(id);
+        if (j == null || j.isEmpty()) {
+            return null;
+        }
+        try {
+            Questions.Q g = new Questions.Q(new org.json.JSONObject(j));
+            return g.valid() ? g : null;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
     }
 
     private void startPracticeFromWrong(Questions.Q q) {

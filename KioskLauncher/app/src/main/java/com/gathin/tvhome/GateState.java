@@ -670,6 +670,53 @@ public final class GateState {
         }
     }
 
+    /**
+     * 2026-12-23：错题详情缓存。生成题（id 形如 gen-*）由 Questions.genAny 内存构造、不在题库里，
+     * 只存 id 的话错题本卡片被 findById 过滤掉（计数 2 实际只渲染 1 张）、复习也抽不回。
+     * 答错时把题面 JSON 一并存下；答对/挤出时同步清掉。键是题目 id，值是该题的原始 JSON。
+     */
+    public void noteWrong(String id, String questionJson) {
+        noteWrong(id);
+        if (questionJson == null || questionJson.isEmpty()) {
+            return;
+        }
+        try {
+            String raw = prefs.getString("wrong_qbank", "");
+            org.json.JSONObject m = (raw == null || raw.isEmpty()) ? new org.json.JSONObject() : new org.json.JSONObject(raw);
+            m.put(id, questionJson);
+            java.util.List<String> keep = wrongIds();
+            java.util.Iterator<String> it = m.keys();
+            java.util.List<String> drop = new java.util.ArrayList<>();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (!keep.contains(k)) {
+                    drop.add(k);
+                }
+            }
+            for (String k : drop) {
+                m.remove(k);
+            }
+            prefs.edit().putString("wrong_qbank", m.toString()).commit();
+        } catch (RuntimeException | org.json.JSONException ignored) {
+        }
+    }
+
+    /** 错题本 / 复习 / 练习：生成题找不到时从错题详情缓存还原题面。没有就返回 null。 */
+    public String wrongQuestion(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        try {
+            String raw = prefs.getString("wrong_qbank", "");
+            if (raw == null || raw.isEmpty()) {
+                return null;
+            }
+            return new org.json.JSONObject(raw).optString(id, "");
+        } catch (RuntimeException | org.json.JSONException e) {
+            return null;
+        }
+    }
+
     /** 答对：出池。返回是否真的移除了（给日志/统计用）。 */
     public boolean clearWrong(String id) {
         if (id == null || id.isEmpty()) {
@@ -680,12 +727,21 @@ public final class GateState {
             return false;
         }
         prefs.edit().putString("wrong_ids", android.text.TextUtils.join(",", ids)).commit();
+        try {
+            String raw = prefs.getString("wrong_qbank", "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONObject m = new org.json.JSONObject(raw);
+                m.remove(id);
+                prefs.edit().putString("wrong_qbank", m.toString()).commit();
+            }
+        } catch (RuntimeException | org.json.JSONException ignored) {
+        }
         android.util.Log.i("GateDiag", "WRONGBOOK -1 -> " + ids.size() + " (" + id + ")");
         return true;
     }
 
     public void clearWrongBook() {
-        prefs.edit().remove("wrong_ids").commit();
+        prefs.edit().remove("wrong_ids").remove("wrong_qbank").commit();
     }
 
     /**

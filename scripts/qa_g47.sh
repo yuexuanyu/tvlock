@@ -14,7 +14,7 @@ chk "GateState.noteWrong 入池" "grep -q 'public void noteWrong(String id)' $J/
 chk "GateState.clearWrong 出池" "grep -q 'public boolean clearWrong(String id)' $J/GateState.java"
 chk "Questions 有 wrongReview 抽错题" "grep -q 'private static Q wrongReview' $J/Questions.java"
 chk "pick() 里错题优先（本轮首题必复习）" "grep -q 'roundStart || RANDOM.nextInt(4) == 0' $J/Questions.java"
-chk "答对出池 / 答错入池 都接了" "grep -q 'gate.clearWrong(current.id)' $J/QuizActivity.java && grep -q 'gate.noteWrong(current.id)' $J/QuizActivity.java"
+chk "答对出池 / 答错入池 都接了" "grep -q 'gate.clearWrong(current.id)' $J/QuizActivity.java && grep -q 'gate.noteWrong(current.id' $J/QuizActivity.java"
 
 echo "── 家长入口兜底（上键连按 5 次）──"
 chk "QuizActivity 有 enterReleasePin()" "grep -q 'private void enterReleasePin()' $J/QuizActivity.java"

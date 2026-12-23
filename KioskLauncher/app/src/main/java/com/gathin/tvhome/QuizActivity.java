@@ -793,7 +793,9 @@ public class QuizActivity extends Activity {
         }
         TextView big = new TextView(this);
         big.setText(title);
-        big.setTextColor(TEXT);
+        // 2026-12-23 对比度修正：右侧 SELECTED 深绿底上 64sp 大字用白字（5.34）；
+        // 浅黄（AMBER_BG）与红（DANGER）底仍是深色大字。
+        big.setTextColor(right ? Color.WHITE : TEXT);
         big.setTextSize(64);
         big.setTypeface(Typeface.DEFAULT_BOLD);
         big.setGravity(Gravity.CENTER);
@@ -1556,7 +1558,8 @@ public class QuizActivity extends Activity {
         if (lastAnswerRight) {
             gate.clearWrong(current.id);
         } else {
-            gate.noteWrong(current.id);
+            // 生成题不在题库里：错题详情一并缓存，错题本/复习才找得回（2026-12-23）。
+            gate.noteWrong(current.id, current.raw != null ? current.raw.toString() : null);
         }
         if (lastAnswerRight) {
             correct++;

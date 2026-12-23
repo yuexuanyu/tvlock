@@ -96,7 +96,7 @@ public class ChallengeGameActivity extends Activity {
     private TextView teachHow;
     /* 4.1.1：富媒体分步讲解——服务端按题生成的 SVG 图示（排队/周长/面积/比多少/平均分），
        有图时在讲解弹窗里显示，帮孩子看懂"讲到哪步是什么图"。 */
-    private android.webkit.WebView teachDiagram;
+    private DiagramSvgView teachDiagram;
     /* 4.1.2：分步讲解改为「自动演示」——所有步骤一次列出，自动逐步高亮+朗读，
        孩子不用点「下一步」（更符合低龄儿童观看习惯）。 */
     private Button explainSpeakBtn;   // 改成「🔊 重播讲解」
@@ -270,9 +270,10 @@ public class ChallengeGameActivity extends Activity {
 
         // 4.1.1：富媒体图示（服务端按题生成的 SVG），有图才显示。
         try {
-            teachDiagram = new android.webkit.WebView(this);
+            // 4.4.16：不再 new WebView —— 首次加载 Chromium 会阻塞主线程 4–5s，进入本页即 ANR；
+            // 图示只是静态 SVG，改用原生 Canvas 自绘（DiagramSvgView），零冷启动。
+            teachDiagram = new DiagramSvgView(this);
             teachDiagram.setBackgroundColor(0x00000000);
-            teachDiagram.getSettings().setJavaScriptEnabled(false);
             teachDiagram.setVisibility(android.view.View.GONE);
             android.widget.LinearLayout.LayoutParams dlp =
                     new android.widget.LinearLayout.LayoutParams(
@@ -416,7 +417,7 @@ public class ChallengeGameActivity extends Activity {
             try { teachDlg.dismiss(); } catch (Throwable ignored) {}
         }
         if (teachDiagram != null) {
-            try { teachDiagram.destroy(); } catch (Throwable ignored) {}
+            try { teachDiagram.clear(); } catch (Throwable ignored) {}
             teachDiagram = null;
         }
         super.onDestroy();
@@ -869,9 +870,8 @@ public class ChallengeGameActivity extends Activity {
             return;
         }
         try {
-            String html = "<html><body style='margin:0;background:transparent;'>"
-                    + svg + "</body></html>";
-            teachDiagram.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            // 4.4.16：原生 Canvas 绘制（见 DiagramSvgView），不再走 WebView。
+            teachDiagram.setSvg(svg);
             teachDiagram.setVisibility(android.view.View.VISIBLE);
         } catch (Throwable t) {
             teachDiagram.setVisibility(android.view.View.GONE);
