@@ -1012,8 +1012,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             card.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline outline) {
-                    // 16dp at the design width, scaled down with the tile so small tiles keep the same shape.
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius(view.getWidth(), density));
+                    // 像素风：硬直角轮廓（贴纸底板自带硬投影，轮廓只负责平直裁切）。
+                    outline.setRect(0, 0, view.getWidth(), view.getHeight());
                 }
             });
             card.setClipToOutline(true);

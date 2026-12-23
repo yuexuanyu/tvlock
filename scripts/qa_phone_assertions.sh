@@ -19,7 +19,7 @@ chk "门禁页有中性占位页（防白屏）"              "grep -q 'showGate
 chk "Home 离开时收起口令卡（不残留悬浮窗）"     "grep -q 'onUserLeaveHint' $G/MainActivity.java"
 chk "答错反馈在选项正下方且停留 1.6s"          "grep -q '1600' $G/QuizOverlay.java"
 chk "口令 = 时+分之和倒序"                     "grep -q 'reverseSum' $G/GuardState.java"
-chk "口令口径与电视端一致（50 → 05）"         "grep -q 'return new StringBuilder(s).reverse().toString();' $G/GuardState.java"
+chk "口令口径与电视端一致（50 → 05）"         "grep -q 'return new StringBuilder(s).reverse().toString();' shared/core-domain/src/main/java/com/gathin/tvlock/core/PinRules.java && grep -q 'PinRules.reverseSum' $G/GuardState.java"
 chk "同时接受省略前导零的写法（05 或 5 都放行）" "grep -q 'String loose = relaxed(pin);' $G/GuardState.java"
 chk "支持 1~2 位歧义等待（pinHasLonger）"      "grep -q 'pinHasLonger' $G/GuardState.java"
 chk "口令基准可锚定（跨分钟不误判）"           "grep -q 'pinCandidates(long baseMs)' $G/GuardState.java"

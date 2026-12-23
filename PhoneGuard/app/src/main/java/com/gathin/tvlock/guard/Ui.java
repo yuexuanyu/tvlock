@@ -13,7 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * 卡通风格设计系统（集中配色与圆角控件）。
+ * 像素风卡通设计系统（集中配色、贴纸底板与文字层级）。
  *
  * <p>设计取向：浅色、明亮、圆润、友好 —— 给孩子看也不刺眼，给家长看也清楚。
  * 之前主界面是商务蓝灰、悬浮/答题页是深色，三套风格割裂、零圆角、字号杂乱；
@@ -21,10 +21,10 @@ import android.widget.TextView;
  */
 public final class Ui {
 
-    // ── 卡通柔和配色（浅色明亮）──
-    public static final int BG        = Color.parseColor("#EAF3FF"); // 浅天蓝背景
-    public static final int CARD      = Color.parseColor("#FFFFFF"); // 卡片白
-    public static final int INK       = Color.parseColor("#3A4A66"); // 主文字 柔墨蓝
+    // ── 像素风卡通配色（奶油底纸 + 墨蓝描边 + 高饱和贴纸色）──
+    public static final int BG        = Color.parseColor("#FFF4D9"); // 奶油底纸（页面底色）
+    public static final int CARD      = Color.parseColor("#FFFDF4"); // 卡片（近白奶油）
+    public static final int INK       = Color.parseColor("#2B2A44"); // 主文字 / 墨蓝描边（AA 达标）
     // 2.9.54：对比度修偏（WCAG AA 实测）
     //   SUB #8C9AB5 on 白=2.84:1、on BG=2.53:1  → 全 App 20 处 13sp 说明文字不达标
     //   白字 on PRIMARY #54A0FF=2.68:1          → 主按钮字难读
@@ -32,8 +32,8 @@ public final class Ui {
     public static final int SUB       = Color.parseColor("#667795"); // 次文字（AA 达标）
     public static final int PRIMARY   = Color.parseColor("#2563BE"); // 主色 深蓝（白字 5.82:1）
     public static final int PRIMARY_DK= Color.parseColor("#1E4F9C"); // 主色按下/深蓝字
-    public static final int SOFT      = Color.parseColor("#E8F1FF"); // 浅蓝底（未选中）
-    public static final int SOFT_LINE = Color.parseColor("#D9E6FB"); // 浅蓝描边
+    public static final int SOFT      = Color.parseColor("#FDEBC8"); // 沙色底（未选中）
+    public static final int SOFT_LINE = Color.parseColor("#E8D4A8"); // 沙色描边
     public static final int GREEN     = Color.parseColor("#4FD1A0"); // 答对 柔绿
     public static final int RED       = Color.parseColor("#FF8F9C"); // 答错 柔红
     public static final int YELLOW    = Color.parseColor("#FFD66B"); // 高亮黄
@@ -42,6 +42,11 @@ public final class Ui {
     public static final int ORANGE_DEEP = Color.parseColor("#B15C00");
     public static final int GOOD_TXT  = Color.parseColor("#1F7A5C"); // 状态成功文字（AA 达标）
     public static final int BAD_TXT   = Color.parseColor("#B3323F"); // 状态警示文字（AA 达标）
+
+    /** 像素描边色（贴纸墨蓝边），与 INK 同色，全项目唯一的描边令牌。 */
+    public static final int INK_LINE = Color.parseColor("#2B2A44");
+    /** 像素硬投影色（主体右下错位 4dp 的深块）。 */
+    public static final int SHADOW    = Color.parseColor("#552B2A44");
 
     /** 默认圆角（dp）。 */
     public static final int R = 18;
@@ -53,32 +58,44 @@ public final class Ui {
         return (int) (v * ctx.getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    /** 圆角纯色背景。 */
-    public static GradientDrawable round(int fill, int radiusDp, Context ctx) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(dp(ctx, radiusDp));
-        return g;
+    /**
+     * 像素贴纸底板（硬直角 + 墨蓝粗描边 + 右下硬投影）。
+     * 半径参数只保留语义：≤6dp 的细长元素返回无描边无投影的纯色块；≥16dp 才带硬投影。
+     */
+    public static PixelShape round(int fill, int radiusDp, Context ctx) {
+        if (radiusDp <= 6) return new PixelShape(fill, 0, 0, 0, 0);
+        boolean light = luminance(fill) > 0.22 && (fill >>> 24) > 200;
+        int outline = light ? INK : 0;
+        int ow = light ? Math.max(2, dp(ctx, 2)) : 0;
+        int lip = radiusDp >= 16 ? Math.max(2, dp(ctx, 4)) : Math.max(2, dp(ctx, 2));
+        int shadow = radiusDp >= 16 && light ? SHADOW : 0;
+        return new PixelShape(fill, outline, ow, shadow, lip);
     }
 
-    /** 圆角 + 描边背景。 */
-    public static GradientDrawable roundStroke(int fill, int stroke, int wDp, int radiusDp,
-                                              Context ctx) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(dp(ctx, radiusDp));
-        g.setStroke(dp(ctx, wDp), stroke);
-        return g;
+    /** 像素贴纸 + 描边背景（描边色优先，未给时按填充色自动取墨蓝）。 */
+    public static PixelShape roundStroke(int fill, int stroke, int wDp, int radiusDp,
+                                         Context ctx) {
+        if (stroke == 0) return round(fill, radiusDp, ctx);
+        int ow = Math.max(2, dp(ctx, wDp));
+        boolean light = luminance(fill) > 0.22 && (fill >>> 24) > 200;
+        int lip = radiusDp >= 16 ? Math.max(2, dp(ctx, 4)) : Math.max(2, dp(ctx, 2));
+        int shadow = radiusDp >= 16 && light ? SHADOW : 0;
+        return new PixelShape(fill, stroke, ow, shadow, lip);
     }
 
-    /** 竖直渐变背景（卡通天空感），用于悬浮/全屏页。 */
+    /** 相对亮度（决定要不要自动补墨蓝描边）。 */
+    private static double luminance(int c) {
+        return (0.2126 * Color.red(c) + 0.7152 * Color.green(c) + 0.0722 * Color.blue(c)) / 255.0;
+    }
+
+    /** 竖直渐变背景（暖奶油天空感），用于悬浮/全屏页。 */
     public static GradientDrawable sky(Context ctx) {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#EAF3FF"), Color.parseColor("#D3E6FF")});
+                new int[]{Color.parseColor("#FFF7E0"), Color.parseColor("#FDEBC8")});
         return g;
     }
 
-    /** 白底圆角卡片，带浅描边 + 轻投影（仅普通窗口生效），默认下边距 14dp。 */
+    /** 奶油底卡片，带沙色描边 + 贴纸硬投影，默认下边距 14dp。 */
     public static LinearLayout card(Context ctx) {
         LinearLayout c = new LinearLayout(ctx);
         c.setOrientation(LinearLayout.VERTICAL);
@@ -196,7 +213,7 @@ public final class Ui {
         b.setTextColor(selected ? Color.WHITE : PRIMARY_DK);
         b.setBackground(round(selected ? PRIMARY : SOFT, 14, ctx));
         b.setPadding(dp(ctx, 4), 0, dp(ctx, 4), 0);
-        b.setMinHeight(dp(ctx, 42));
+        b.setMinHeight(dp(ctx, 48));
         if (l != null) {
             b.setOnClickListener(l);
         }

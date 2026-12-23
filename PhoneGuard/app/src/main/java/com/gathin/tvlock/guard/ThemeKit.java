@@ -219,28 +219,42 @@ public final class ThemeKit {
             return;
         }
         android.graphics.drawable.Drawable bg = v.getBackground();
-        if (!(bg instanceof android.graphics.drawable.GradientDrawable)) return;
-        android.graphics.drawable.GradientDrawable gd =
-                (android.graphics.drawable.GradientDrawable) bg.mutate();
         int solid;
         try {
-            android.content.res.ColorStateList cs = gd.getColor();
-            if (cs == null) return;
-            solid = cs.getDefaultColor();
+            if (bg instanceof PixelShape) {
+                // 像素贴纸：直接读填充色，保留描边与硬投影，只把亮底换成夜间表面色。
+                solid = ((PixelShape) bg).getFillColor();
+            } else if (bg instanceof android.graphics.drawable.GradientDrawable) {
+                android.graphics.drawable.GradientDrawable gd =
+                        (android.graphics.drawable.GradientDrawable) bg.mutate();
+                android.content.res.ColorStateList cs = gd.getColor();
+                if (cs == null) return;
+                solid = cs.getDefaultColor();
+                // 圆角路径：替换为同圆角的夜间 GradientDrawable
+                if (!isVeryLight(solid)) return;
+                float radius;
+                try {
+                    radius = gd.getCornerRadius();
+                } catch (Throwable t) {
+                    radius = dp(v.getContext(), 12);
+                }
+                android.graphics.drawable.GradientDrawable n =
+                        new android.graphics.drawable.GradientDrawable();
+                n.setColor(isNearWhite(solid) ? NIGHT_SURFACE : NIGHT_SURFACE_2);
+                if (radius > 0) n.setCornerRadius(radius);
+                v.setBackground(n);
+                changed.add(v);
+                return;
+            } else {
+                return;
+            }
         } catch (Throwable t) {
             return;
         }
         // 只处理「很亮」的底（白卡片、浅蓝输入框）；绿色/红色等状态色保持原样
         if (!isVeryLight(solid)) return;
-        float radius;
-        try {
-            radius = gd.getCornerRadius();
-        } catch (Throwable t) {
-            radius = dp(v.getContext(), 12);
-        }
-        android.graphics.drawable.GradientDrawable n = new android.graphics.drawable.GradientDrawable();
-        n.setColor(isNearWhite(solid) ? NIGHT_SURFACE : NIGHT_SURFACE_2);
-        if (radius > 0) n.setCornerRadius(radius);
+        PixelShape n = ((PixelShape) bg).withFill(
+                isNearWhite(solid) ? NIGHT_SURFACE : NIGHT_SURFACE_2);
         v.setBackground(n);
         changed.add(v);
     }

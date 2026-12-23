@@ -59,8 +59,7 @@ final class VpnBadge extends ReplacementSpan {
      */
     static StateListDrawable pillBackground(boolean up, float density) {
         StateListDrawable bg = new StateListDrawable();
-        GradientDrawable focused = pillShape(up, density);
-        focused.setStroke(Math.round(3 * density), 0xFFFFFFFF);
+        PixelBox focused = pillShape(up, density);
         bg.addState(new int[]{android.R.attr.state_focused}, focused);
         // Dark glass, so the state colour reads over a bright wallpaper as well as a dark one.
         GradientDrawable rest = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -80,11 +79,9 @@ final class VpnBadge extends ReplacementSpan {
         return focused ? INK_OFF : RED;
     }
 
-    private static GradientDrawable pillShape(boolean up, float density) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(up ? GREEN : RED);
-        shape.setCornerRadius(21 * density);
-        return shape;
+    private static PixelBox pillShape(boolean up, float density) {
+        return new PixelBox(up ? GREEN : RED, 0xFFFFFFFF,
+                Math.max(2, Math.round(3 * density)), 0, 0);
     }
 
     private float textSize(Paint p) {

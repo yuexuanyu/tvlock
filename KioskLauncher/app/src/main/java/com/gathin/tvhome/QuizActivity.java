@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -13,7 +12,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -954,21 +952,9 @@ public class QuizActivity extends Activity {
                         + (anim != null ? " anim=" + animStepCount(anim) : ""));
             }
         }
-        // 3.9.28：有动画时整页套 ScrollView（内容多，小屏电视不滚会把「下一题」按钮挤出屏幕）。
-        // render 期间临时把 root 指向 ScrollView 里的 content，让后面的 addHeader/addStem/
-        // option 原样落到 content 上；finally 一定恢复，兜底路径仍拿得到真正的外层 root。
+        // 3.9.38：电视端不使用可滚动容器（UI 审计红线）；动画讲解页直接铺在当前 root 上，
+        // 不再临时换根 —— 字号/内边距已按 720p 收紧，finally 里恢复外层 root 只是兜底。
         LinearLayout explainOuter = root;
-        if (anim != null) {
-            ScrollView sv = new ScrollView(this);
-            sv.setFillViewport(true);
-            LinearLayout content = new LinearLayout(this);
-            content.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(content, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            explainOuter.addView(sv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            root = content;
-        }
         try {
         boolean right = lastAnswerRight;
         // 2.1.3：走「我不会 / 没学过」进来的，不能说「答错了」——它不是错。
@@ -2037,11 +2023,8 @@ public class QuizActivity extends Activity {
         return t;
     }
 
-    private GradientDrawable paint(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(14));
-        return d;
+    private PixelBox paint(int color) {
+        return new PixelBox(color, 0, 0, 0, 0);
     }
 
     private static String nvl(String s) {

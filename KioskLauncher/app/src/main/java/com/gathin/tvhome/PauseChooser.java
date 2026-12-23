@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -87,11 +86,9 @@ final class PauseChooser {
         });
     }
 
-    private static GradientDrawable round(int d, int color) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(12 * d);
-        return g;
+    private static PixelBox round(int d, int color) {
+        return new PixelBox(color, Design.INK, Math.max(2, Math.round(2f * d)), 0,
+                Math.max(2, Math.round(4f * d)));
     }
 
     private static LinearLayout.LayoutParams lp(int d, int topMarginDp) {

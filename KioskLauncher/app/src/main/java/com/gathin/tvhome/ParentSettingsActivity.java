@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -2420,11 +2419,8 @@ public class ParentSettingsActivity extends Activity {
         return t;
     }
 
-    private GradientDrawable paint(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(12));
-        return d;
+    private PixelBox paint(int color) {
+        return new PixelBox(color, Design.INK, 0, 0, 0);
     }
 
     @Override

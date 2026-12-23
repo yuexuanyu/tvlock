@@ -28,7 +28,6 @@ import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
@@ -194,6 +193,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private View btnInputs;
     /** g31 起顶栏唯一可见的设置入口（btnSettings 被收掉），必须进焦点链。 */
     private View btnParent;
+    /** 学习模块入口（离线教-练-记闭环，见 LearnActivity）。 */
+    private View btnLearn;
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
     private TextView btnWifi;
@@ -1075,6 +1076,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // g34：统一走 openParentSettings()，别在这里裸 startActivity
             btnParent.setOnClickListener(v -> openParentSettings("顶栏"));
         }
+        // 学习模块入口：普通全屏页，直接进（不需要口令）。
+        btnLearn = findViewById(R.id.btnLearn);
+        if (btnLearn != null) {
+            btnLearn.setOnClickListener(v -> startActivity(new Intent(this, LearnActivity.class)));
+        }
         btnInputs.setOnClickListener(v -> showInputs());
         btnWifi.setOnClickListener(v -> openNetworkPill());
         btnVpn.setOnClickListener(v -> openVpnPill());
@@ -1200,10 +1206,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnReorder.setOnKeyListener(pillKeys);
         btnLibraryTop.setOnKeyListener(pillKeys);
         if (btnParent != null) btnParent.setOnKeyListener(pillKeys);
+        if (btnLearn != null) btnLearn.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
             List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
             if (btnParent != null) pills.add(btnParent);
+            if (btnLearn != null) pills.add(btnLearn);
             pills.addAll(topAppButtons);
             for (View button : pills) {
                 button.setOnFocusChangeListener((view, focused) -> view.animate()
@@ -2375,9 +2383,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             heroDots.removeAllViews();
             for (int i = 0; i < count; i++) {
                 View dot = new View(this);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(3 * density);
-                dot.setBackground(bg);
+                dot.setBackground(PixelBox.flat(0x4DFFFFFF));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (6 * density), (int) (6 * density));
                 if (i > 0) lp.leftMargin = (int) (6 * density);
                 heroDots.addView(dot, lp);
@@ -2386,7 +2392,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         for (int i = 0; i < count; i++) {
             View dot = heroDots.getChildAt(rtlAppGrid ? count - 1 - i : i);
             boolean on = i == position;
-            ((GradientDrawable) dot.getBackground()).setColor(on ? 0xFFFFFFFF : 0x4DFFFFFF);
+            dot.setBackground(PixelBox.flat(on ? 0xFFFFFFFF : 0x4DFFFFFF));
             ViewGroup.LayoutParams lp = dot.getLayoutParams();
             int w = (int) ((on ? 20 : 6) * density);
             if (lp.width != w) {
@@ -3118,10 +3124,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             raceSessions.setVisibility(View.VISIBLE);
             updateRace();
         } else {
-            GradientDrawable bar = new GradientDrawable();
-            bar.setCornerRadius(1.5f * density);
-            bar.setColor(t.colour);
-            raceBar.setBackground(bar);
+            raceBar.setBackground(PixelBox.flat(t.colour));
             raceKicker.setText(t.topLine);
             if (GameDay.live(t, now)) {
                 SpannableString live = new SpannableString("\u25CF  " + getString(R.string.game_live));
@@ -3150,10 +3153,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             int size = Math.round(5 * density);
             for (int k = 0; k < count; k++) {
                 View dot = new View(this);
-                GradientDrawable d = new GradientDrawable();
-                d.setShape(GradientDrawable.OVAL);
-                d.setColor(0xFFFFFFFF);
-                dot.setBackground(d);
+                dot.setBackground(PixelBox.flat(0xFFFFFFFF));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
                 lp.setMarginEnd(size);
                 racePager.addView(dot, lp);

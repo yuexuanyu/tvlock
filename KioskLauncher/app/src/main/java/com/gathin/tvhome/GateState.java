@@ -2051,6 +2051,20 @@ public final class GateState {
         e.commit();
     }
 
+    /**
+     * 学习模块用：某个知识点当前的错 / 连对 / 是否已掌握（w_、c_、m_ 的只读视图）。
+     *
+     * <p>学习模块的「掌握度」不另起账本——答对答错都记在 {@link #noteAnswer}，这里只读出来展示。
+     * 返回 {@code {wrong, streak, mastered}}，mastered 为 0/1。
+     */
+    public int[] pointStats(String knowledge) {
+        SharedPreferences st = app.getSharedPreferences("gate_stats", Context.MODE_PRIVATE);
+        int wrong = knowledge == null ? 0 : st.getInt("w_" + knowledge, 0);
+        int streak = knowledge == null ? 0 : st.getInt("c_" + knowledge, 0);
+        boolean mastered = knowledge != null && st.getInt("m_" + knowledge, 0) == 1;
+        return new int[]{wrong, streak, mastered ? 1 : 0};
+    }
+
     /** 答错≥2 次且还没连对 2 次的知识点，家长端显示"薄弱点"，出题时优先。 */
     public void noteAnswer(String knowledge, String subject, boolean right) {
         if (knowledge == null || knowledge.isEmpty()) {

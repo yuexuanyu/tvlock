@@ -108,7 +108,7 @@ public class RestActivity extends Activity {
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(Design.round(this, BG, 16));
         // 2.3.3 适配：56dp 是为 1080p 定的；720p / 小屏电视上四周各 56dp 会把
         // 「休息好了 / 家长放行」两个按钮挤到屏幕外。按真实宽高的较小维度取 4%。
         android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -156,13 +156,13 @@ public class RestActivity extends Activity {
         parentBtn.setGravity(Gravity.CENTER);
         parentBtn.setFocusable(true);
         parentBtn.setClickable(true);
-        parentBtn.setBackgroundColor(KEY_BG);
+        parentBtn.setBackground(Design.round(this, KEY_BG, 16));
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pp.topMargin = dp(18);
         parentBtn.setLayoutParams(pp);
         parentBtn.setOnFocusChangeListener(
-                (v, focused) -> v.setBackgroundColor(focused ? KEY_FOCUS : KEY_BG));
+                (v, focused) -> v.setBackground(Design.round(this, focused ? KEY_FOCUS : KEY_BG, 16)));
         parentBtn.setOnClickListener(v -> askParentPin());
         root.addView(parentBtn);
         // 休息页上唯一可聚焦的常驻控件就是它：给上焦点，遥控器一进来就能按。
@@ -272,7 +272,7 @@ public class RestActivity extends Activity {
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackgroundColor(BG);
+            box.setBackground(Design.round(this, BG, 16));
             box.setPadding(dp(24), dp(20), dp(24), dp(20));
             box.addView(echo);
             box.addView(tip);
@@ -538,8 +538,8 @@ public class RestActivity extends Activity {
         k.setFocusable(true);
         k.setClickable(true);
         k.setPadding(0, dp(14), 0, dp(14));
-        k.setBackgroundColor(KEY_BG);
-        k.setOnFocusChangeListener((v, focused) -> v.setBackgroundColor(focused ? KEY_FOCUS : KEY_BG));
+        k.setBackground(Design.round(this, KEY_BG, 16));
+        k.setOnFocusChangeListener((v, focused) -> v.setBackground(Design.round(this, focused ? KEY_FOCUS : KEY_BG, 16)));
         return k;
     }
 
@@ -671,7 +671,7 @@ public class RestActivity extends Activity {
         go.setTextSize(34);
         go.setGravity(Gravity.CENTER);
         go.setFocusable(true);
-        go.setBackgroundColor(Design.SELECTED);
+        go.setBackground(Design.round(this, Design.SELECTED, 16));
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin = dp(40);

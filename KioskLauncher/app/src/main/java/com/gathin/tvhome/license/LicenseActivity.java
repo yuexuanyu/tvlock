@@ -3,7 +3,7 @@ package com.gathin.tvhome.license;
 import android.app.Activity;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import com.gathin.tvhome.PixelBox;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -260,11 +260,8 @@ public class LicenseActivity extends Activity {
         return t;
     }
 
-    private GradientDrawable paint(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(10));
-        return d;
+    private PixelBox paint(int color) {
+        return new PixelBox(color, 0, 0, 0, 0);
     }
 
     private int dp(float v) {

@@ -380,6 +380,13 @@
                     android:nextFocusDown="@+id/grid" />
 
                 <TextView
+                    android:id="@+id/btnLearn"
+                    style="@style/TopButton"
+                    android:text="学习"
+                    android:drawableStart="@drawable/ic_book"
+                    android:nextFocusDown="@+id/grid" />
+
+                <TextView
                     android:id="@+id/btnSettings"
                     style="@style/TopButton"
                     android:text="@string/settings"

@@ -1,7 +1,8 @@
 package com.gathin.tvhome;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 
 /**
  * Design —— 全项目唯一的视觉令牌表（2.0.0 · 设计系统落地）。
@@ -11,14 +12,15 @@ import android.graphics.drawable.GradientDrawable;
  * 里各抄了一遍，字号也是散落的魔法数字。改一次配色要改四个文件、漏一个就出现两套视觉。
  * 现在颜色、字号、间距、圆角只有这一份定义，界面里只允许引用令牌。
  *
- * <p><b>令牌值全部等于 1.x 的既有取值</b>，所以这次落地是「零视觉变更」的重构：
- * 唯一有意改变的是桌面 HUD（见 MainActivity.addRuleBanner）——17sp 在 3 米外看不清。
+ * <p><b>2.2 像素风卡通改版</b>：令牌从「圆润柔和」换成「贴纸像素」——页面底色暖奶油、焦点橙、
+ * 描边统一墨蓝；圆角不再使用，所有底板走 {@link #round}，底层由 {@link PixelBox}
+ * 画出硬直角、粗墨线和右下硬投影。
  *
  * <p><b>字号纪律（TV 主交互区）</b>：可聚焦控件与主信息一律 ≥ {@link #T_MIN}（18sp）。
  * 电视的观看距离是手机的 4~6 倍，18sp 相当于手机上的 11sp，已经是下限；
  * 再小的字（版本号、图表坐标）只允许出现在「非交互的辅助信息」上。
  *
- * <p>本类刻意只依赖 {@link GradientDrawable}（一个 drawable 工具方法），
+ * <p>本类只依赖 {@link PixelBox}（一个 drawable 工具方法），
  * 其余都是纯常量，方便被任何界面引用。
  */
 public final class Design {
@@ -28,43 +30,48 @@ public final class Design {
 
     // ────────────────────────── 颜色 ──────────────────────────
 
-    /** 页面底色（卡通浅天蓝）。 */
-    public static final int BG = 0xFFEAF3FF;
+    /** 页面底色（奶油底，像素贴纸的底纸）。 */
+    public static final int BG = 0xFFFFF4D9;
     /** 卡片 / 未聚焦控件底色（白）。 */
-    public static final int SURFACE = 0xFFFFFFFF;
-    /** 次级表面（图表空柱、分隔，浅蓝）。 */
-    public static final int SURFACE_2 = 0xFFE8F1FF;
-    /** 三级表面（刻度、弱分隔，浅蓝描边色）。 */
-    public static final int SURFACE_3 = 0xFFD9E6FB;
+    public static final int SURFACE = 0xFFFFFDF4;
+    /** 次级表面（图表空柱、分隔，沙色）。 */
+    public static final int SURFACE_2 = 0xFFFDEBC8;
+    /** 三级表面（刻度、弱分隔，深沙色）。 */
+    public static final int SURFACE_3 = 0xFFE8D4A8;
 
-    /** 品牌主色 / 焦点态（卡通蓝）。全项目焦点只允许这一种蓝。 */
-    public static final int FOCUS = 0xFF54A0FF;
-    /** 已选中（选中项填充，友好绿以区别于焦点蓝）。 */
-    public static final int SELECTED = 0xFF4FD1A0;
-    /** 正确 / 通过（柔绿）。 */
-    public static final int SUCCESS = 0xFF3FBE8C;
-    /** 错误 / 答错（柔红，不用纯红）。 */
-    public static final int DANGER = 0xFFE26A78;
-    /** 警告文字（橙）。 */
-    public static final int WARN = 0xFFE89A4C;
-    /** 提示横幅底色（半透明琥珀）。 */
-    public static final int AMBER_BG = 0xCCFFD66B;
+    /** 品牌主色 / 焦点态（橙）。全项目焦点只允许这一种橙，配墨蓝描边最跳。 */
+    public static final int FOCUS = 0xFFFF8A3D;
+    /** 已选中（选中项填充，青绿以区别于焦点橙）。 */
+    public static final int SELECTED = 0xFF3DD68C;
+    /** 正确 / 通过（翠绿）。 */
+    public static final int SUCCESS = 0xFF27B36B;
+    /** 错误 / 答错（纯红）。 */
+    public static final int DANGER = 0xFFE5484D;
+    /** 警告文字（琥珀）。 */
+    public static final int WARN = 0xFFE08314;
+    /** 提示横幅底色（奶油黄）。 */
+    public static final int AMBER_BG = 0xFFFFE07A;
 
-    /** 主文字（柔墨蓝）。 */
-    public static final int TEXT = 0xFF3A4A66;
+    /** 主文字（墨蓝）。 */
+    public static final int TEXT = 0xFF2B2A44;
     /** 次级文字（说明、单位、副标题）。 */
-    public static final int TEXT_DIM = 0xFF8C9AB5;
+    public static final int TEXT_DIM = 0xFF5E5C7A;
     /** 三级文字（脚注、版本号）。 */
-    public static final int TEXT_FAINT = 0xFF6B7A99;
+    public static final int TEXT_FAINT = 0xFF7E7C98;
 
     /** 休息页底色（浅薄荷，与答题页刻意区分：一个是"停下来"，一个是"做件事"）。 */
     public static final int REST_BG = 0xFFE8F7F0;
     /** 休息页主文字。 */
-    public static final int REST_TEXT = 0xFF3A4A66;
+    public static final int REST_TEXT = 0xFF2B2A44;
     /** 休息页次级文字。 */
-    public static final int REST_DIM = 0xFF8C9AB5;
+    public static final int REST_DIM = 0xFF5E5C7A;
     /** 休息页数字键底色。 */
-    public static final int REST_KEY = 0xFFE8F1FF;
+    public static final int REST_KEY = 0xFFFFFDF4;
+
+    /** 像素描边色（所有贴纸的墨蓝边），全项目唯一的描边令牌。 */
+    public static final int INK = 0xFF2B2A44;
+    /** 像素硬投影色（主体右下错位 4dp 的深块）。 */
+    public static final int SHADOW = 0x552B2A44;
 
     /** 桌面 HUD 的半透明底（压在壁纸/视频上，保证任何壁纸下都读得清，保留深色）。 */
     public static final int HUD_BG = 0xB30B1220;
@@ -107,12 +114,26 @@ public final class Design {
 
     // ────────────────────────── 工具 ──────────────────────────
 
-    /** 单色圆角矩形。界面里画背景一律走它，不要各写各的 GradientDrawable。 */
-    public static GradientDrawable round(Context ctx, int color, int radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(radiusDp * ctx.getResources().getDisplayMetrics().density);
-        return d;
+    /**
+     * 像素贴纸底板。界面里画背景一律走它，不要各写各的 Drawable。
+     *
+     * <p>半径参数在像素风里只保留语义：≤6dp（进度条等细长元素）返回无描边无投影的纯色块，
+     * 避免投影把细条吃掉；≥16dp 的卡片/按钮才带 4dp 硬投影；其余（12dp 档）只带描边。
+     */
+    public static Drawable round(Context ctx, int color, int radiusDp) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        if (radiusDp <= 6) return new PixelBox(color, 0, 0, 0, 0);
+        boolean light = luminance(color) > 0.22 && (color >>> 24) > 200;
+        int outline = light ? INK : 0;
+        int ow = light ? Math.max(2, Math.round(2f * d)) : 0;
+        int lip = radiusDp >= 16 ? Math.max(2, Math.round(4f * d)) : Math.max(2, Math.round(2f * d));
+        int shadow = radiusDp >= 16 && light ? SHADOW : 0;
+        return new PixelBox(color, outline, ow, shadow, lip);
+    }
+
+    /** 相对亮度（决定要不要给描边）。 */
+    private static double luminance(int c) {
+        return (0.2126 * Color.red(c) + 0.7152 * Color.green(c) + 0.0722 * Color.blue(c)) / 255.0;
     }
 
     /** 把 dp 换成像素。 */

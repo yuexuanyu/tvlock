@@ -11,7 +11,6 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -129,12 +128,8 @@ final class AppLibraryDialog {
         highlight.setAlpha(1f);
     }
 
-    private GradientDrawable surface(int color, int radius) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(dp(radius));
-        bg.setStroke(dp(1), 0x18FFFFFF);
-        return bg;
+    private PixelBox surface(int color, int radius) {
+        return new PixelBox(color, Design.INK, dp(2), 0, dp(radius >= 16 ? 4 : 2));
     }
 
     private void resize(int width, int height) {

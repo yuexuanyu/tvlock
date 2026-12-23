@@ -9,7 +9,6 @@ import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -209,12 +208,8 @@ public final class KidsUi {
         b.setTextColor(Color.WHITE);
         b.setPadding(dp(ctx, 24), 0, dp(ctx, 24), 0);
         int h = dp(ctx, heightDp);
-        GradientDrawable g = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{CTA_TOP, CTA_BOTTOM});
-        g.setCornerRadius(h / 2f);
-        g.setStroke(dp(ctx, 3), CTA_POP);
-        b.setBackground(g);
+        // 像素风：直角块 + 墨线描边 + 硬投影（替换原来的大圆角渐变胶囊）。
+        b.setBackground(new PixelShape(CTA_TOP, 0xFF7A1F00, dp(ctx, 3), 0x552B2A44, dp(ctx, 4)));
         b.setMinHeight(0);
         b.setMinWidth(0);
         b.setStateListAnimator(null);
@@ -259,11 +254,7 @@ public final class KidsUi {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(INK);
         int h = dp(ctx, heightDp);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.WHITE);
-        g.setCornerRadius(h / 2f);
-        g.setStroke(dp(ctx, 2), BADGE_LINE);
-        b.setBackground(g);
+        b.setBackground(new PixelShape(Color.WHITE, BADGE_LINE, dp(ctx, 2), 0x552B2A44, dp(ctx, 2)));
         b.setMinHeight(0);
         b.setMinWidth(0);
         b.setStateListAnimator(null);
@@ -286,11 +277,18 @@ public final class KidsUi {
             // 天空渐变
             p.setShader(new android.graphics.LinearGradient(0, 0, 0, h,
                     SKY_TOP, SKY_BOTTOM, Shader.TileMode.CLAMP));
-            c.drawRoundRect(new RectF(0, 0, w, h), dp(ctx, 28), dp(ctx, 28), p);
+            c.drawRect(0, 0, w, h, p);
             // 右上光晕
             p.setShader(new RadialGradient(w * 0.82f, h * 0.18f, h * 0.9f,
                     new int[]{0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
-            c.drawRoundRect(new RectF(0, 0, w, h), dp(ctx, 28), dp(ctx, 28), p);
+            c.drawRect(0, 0, w, h, p);
+            // 像素风墨线描边（替换 28dp 圆角）
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(ctx, 2));
+            p.setColor(INK);
+            c.drawRect(1f, 1f, w - 1f, h - 1f, p);
+            p.setStyle(Paint.Style.FILL);
             p.setShader(null);
             // 装饰星星
             drawStar(c, w * 0.86f, h * 0.30f, dp(ctx, 7), STAR, true, 0, ctx);
@@ -334,10 +332,7 @@ public final class KidsUi {
     public static LinearLayout statStrip(Context ctx, String[][] items) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.WHITE);
-        g.setCornerRadius(dp(ctx, 20));
-        row.setBackground(g);
+        row.setBackground(new PixelShape(Color.WHITE, BADGE_LINE, dp(ctx, 2), 0x552B2A44, dp(ctx, 2)));
         row.setElevation(dp(ctx, 6));
         row.setPadding(dp(ctx, 8), dp(ctx, 12), dp(ctx, 8), dp(ctx, 12));
         for (String[] it : items) {
@@ -370,12 +365,9 @@ public final class KidsUi {
                                    boolean selected, int heightDp,
                                    View.OnClickListener l) {
         FrameLayout f = new FrameLayout(ctx);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(SUB_FACE[idx % SUB_FACE.length]);
-        bg.setCornerRadius(dp(ctx, 24));
-        bg.setStroke(dp(ctx, selected ? 3 : 1),
-                selected ? INK : SUB_EDGE[idx % SUB_EDGE.length]);
-        f.setBackground(bg);
+        f.setBackground(new PixelShape(SUB_FACE[idx % SUB_FACE.length],
+                selected ? INK : SUB_EDGE[idx % SUB_EDGE.length],
+                dp(ctx, selected ? 3 : 2), 0x552B2A44, dp(ctx, 2)));
         f.setClickable(true);
         f.setFocusable(true);
         f.setContentDescription(title + (selected ? "，已选中" : ""));

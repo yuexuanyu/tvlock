@@ -638,6 +638,12 @@ public final class QuizOverlay {
                     == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         } catch (Throwable ignored) {
         }
+        // 最后兜底：读 DisplayMetrics 的真实宽高比较（多窗口 / 无 rotation 时）。
+        try {
+            android.util.DisplayMetrics dm = app.getResources().getDisplayMetrics();
+            return dm.widthPixels > dm.heightPixels;
+        } catch (Throwable ignored) {
+        }
         return false;
     }
 
@@ -910,7 +916,7 @@ public final class QuizOverlay {
 
                 questionTxt = new TextView(app);
                 questionTxt.setTextColor(Ui.INK);
-                questionTxt.setTextSize(land ? 18 : 30);
+                questionTxt.setTextSize(land ? 22 : 30);
                 questionTxt.setTypeface(Typeface.DEFAULT_BOLD);
                 questionTxt.setMaxLines(4);
                 questionTxt.setEllipsize(TextUtils.TruncateAt.END);
@@ -924,7 +930,7 @@ public final class QuizOverlay {
 
                 // ── 选项：2×2 网格，单手可及 ──
                 opts = new Button[4];
-                int cellH = Ui.dp(app, land ? 44 : 92);
+                int cellH = Ui.dp(app, land ? 56 : 92);
                 int gap = Ui.dp(app, 12);
                 for (int row = 0; row < 2; row++) {
                     LinearLayout rowBox = new LinearLayout(app);

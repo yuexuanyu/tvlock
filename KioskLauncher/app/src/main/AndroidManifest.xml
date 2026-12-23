@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- 闸门：前台服务心跳 + 用它判断"现在屏幕前面是谁"（appop 由安装脚本授予）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- API 34：specialUse 类型的前台服务必须单独声明这个权限（否则 startForeground 直接 SecurityException）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 断电重启后自己把闸门拉回来，不依赖 ADB（本机 ADB 每次重启自动关闭）。 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- g38：答题/休息结束后把原应用整个 task 带回前台，保住播放页、进度与「广告已播完」状态。
@@ -229,6 +231,18 @@
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|uiMode"
             android:theme="@style/Theme.GateTranslucent" />
 
+        <!-- 学习模块（离线教-练-记闭环）：由桌面顶部「学习」pill 显式启动。
+             纯本地：不联网、不接 LLM，内容来自 assets/learn_content.json。 -->
+        <activity
+            android:name=".LearnActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <!-- 家长设置页：由桌面顶部「家长设置」pill 显式启动（Intent 指向本类，不依赖 intent-filter）。
              g41：去掉 LEANBACK_LAUNCHER —— 它会在应用网格里多出一块图标/文字都渲染不出来的灰块，
              而顶部 pill 已经是入口，用户实测认为那块没用。 -->
@@ -291,7 +305,12 @@
              却不再被绑定（Bound services 为空），必须等用户在设置里亲手点一次。 -->
         <service
             android:name=".GateService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="parental_screen_time_guard" />
+        </service>
 
         <!-- 开机广播：起前台服务。没有它，重启后固件把原厂画面顶上来，而我们没有任何进程在跑。 -->
         <receiver

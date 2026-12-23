@@ -298,7 +298,7 @@ public class ChallengeGameActivity extends Activity {
                 KidsUi.CANDY_TEAL, v -> replayExplain());
         android.widget.LinearLayout.LayoutParams esp =
                 new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
         esp.topMargin = Ui.dp(this, 8);
         teachPanel.addView(explainSpeakBtn, esp);
 
@@ -330,7 +330,7 @@ public class ChallengeGameActivity extends Activity {
         giveUpBtn.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         giveUpBtn.setOnClickListener(v -> showGiveUpDialog());
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
         glp.topMargin = Ui.dp(this, 2);
         oCol.addView(giveUpBtn, glp);
 

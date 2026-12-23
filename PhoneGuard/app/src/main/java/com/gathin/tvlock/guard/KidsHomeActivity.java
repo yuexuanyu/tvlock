@@ -250,7 +250,7 @@ public class KidsHomeActivity extends Activity {
         gear.setText("⚙️");
         gear.setTextSize(18);
         gear.setGravity(Gravity.CENTER);
-        int gs = KidsUi.dp(this, 36);
+        int gs = KidsUi.dp(this, 48);
         gear.setBackground(Ui.round(KidsUi.INK, 18, this));
         gear.setTextColor(Color.WHITE);
         gear.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)));
@@ -431,9 +431,9 @@ public class KidsHomeActivity extends Activity {
         String sub = nickname.isEmpty()
                 ? "先取个名字、挑个头像吧（不要用真实姓名哦）"
                 : "今天也要加油哦 ✨";
-        View hero = KidsUi.heroCard(this, emojiOf(avatarId), name, sub, 150);
+        View hero = KidsUi.heroCard(this, emojiOf(avatarId), name, sub, 170);
         root.addView(hero, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 150)));
+                ViewGroup.LayoutParams.MATCH_PARENT, KidsUi.dp(this, 170)));
 
         // ② 悬浮数据条（压在英雄区下沿）
         LinearLayout stat = KidsUi.statStrip(this, new String[][]{
@@ -845,7 +845,7 @@ ThemeKit.apply(_tk, this); _tk.show(); }
                         gradeViews[k].setTextColor(me ? android.graphics.Color.WHITE : Ui.INK);
                     }
                 });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
                 lp.rightMargin = Ui.dp(this, 6);
                 lp.bottomMargin = Ui.dp(this, 6);
                 line.addView(b, lp);

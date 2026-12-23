@@ -394,7 +394,7 @@ final class ParentSettingsPanel {
                 Toast.makeText(activity, "周" + dayNames[fd] + (anyOn ? " 整天禁用" : " 全天放开"),
                         Toast.LENGTH_SHORT).show();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(activity, 34), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f);
             lp.setMargins(1, 0, 1, 0);
             b.setLayoutParams(lp);
             dayRow.addView(b);
@@ -494,7 +494,7 @@ final class ParentSettingsPanel {
     private Button smallBtn(String text, Runnable onClick) {
         Button b = Ui.chip(activity, text, false, null);
         b.setOnClickListener(v -> onClick.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(activity, 40), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f);
         lp.rightMargin = Ui.dp(activity, 6);
         b.setLayoutParams(lp);
         return b;

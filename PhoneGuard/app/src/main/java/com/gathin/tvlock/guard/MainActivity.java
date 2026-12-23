@@ -2109,7 +2109,7 @@ public class MainActivity extends Activity {
     private Button smallBtn(String text, Runnable onClick) {
         Button b = Ui.chip(this, text, false, null);
         b.setOnClickListener(v -> onClick.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
         lp.rightMargin = dp(6);
         b.setLayoutParams(lp);
         return b;
@@ -2188,7 +2188,7 @@ public class MainActivity extends Activity {
                 pushConfigAsync();
                 refresh();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
             lp.rightMargin = dp(4);
             subjectBtns[i].setLayoutParams(lp);
             row.addView(subjectBtns[i]);
@@ -2218,7 +2218,7 @@ public class MainActivity extends Activity {
                 refresh();
                 Toast.makeText(this, "出题年级：" + g, Toast.LENGTH_SHORT).show();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
             lp.rightMargin = dp(4);
             gradeBtns[i].setLayoutParams(lp);
             row.addView(gradeBtns[i]);
