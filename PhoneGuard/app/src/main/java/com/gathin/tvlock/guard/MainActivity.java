@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 42;
     private EditText gameMinEdit;
     private EditText gameQEdit;
+    /** card-88d78a76：上次把 GuardState 数值同步进设置页输入框时的 config rev（-1=还没同步过）。 */
+    private long lastConfigInputRev = -1L;
     private Button[] gradeBtns;
     private Button[] subjectBtns;
     private static final String[] SUBJECTS = {"数学", "语文", "英语"};
@@ -2373,6 +2375,39 @@ public class MainActivity extends Activity {
         if (quizInfo != null) {
             quizInfo.setText((QuestionBank.usingRemote() ? "在线题库：" : "内置题库（尚未同步）：")
                     + QuestionBank.poolSize() + " 题\n上次同步：" + QuizSync.lastResult(this));
+        }
+        syncConfigInputs();
+    }
+
+    /**
+     * card-88d78a76：设置页的 6 个数字输入框只在 buildUi 时取过一次初值；
+     * 云端新 rev 经 ConfigSync.apply 写进 GuardState 后，refresh() 只刷状态文字、
+     * 不刷输入框 → 家长眼前仍是旧数字（再点保存还会把旧值推回云端）。
+     * 这里在 configRev 变化时把没有被聚焦的输入框对齐到 GuardState；
+     * 正在输入的框不碰，避免把家长刚敲的字冲掉。
+     */
+    private void syncConfigInputs() {
+        long rev = GuardState.configRev(this);
+        if (rev == lastConfigInputRev) {
+            return;
+        }
+        lastConfigInputRev = rev;
+        syncEdit(minutesEdit, GuardState.watchMinutes(this));
+        syncEdit(questionsEdit, GuardState.questionsPerRound(this));
+        syncEdit(restEveryEdit, GuardState.restEveryMinutes(this));
+        syncEdit(restMinutesEdit, GuardState.restMinutes(this));
+        syncEdit(gameMinEdit, GuardState.gameMinutesPer(this));
+        syncEdit(gameQEdit, GuardState.gameQuestionsPer(this));
+    }
+
+    private void syncEdit(EditText ed, int value) {
+        if (ed == null || ed.hasFocus()) {
+            return;
+        }
+        String want = String.valueOf(value);
+        String have = ed.getText() == null ? "" : ed.getText().toString().trim();
+        if (!want.equals(have)) {
+            ed.setText(want);
         }
     }
 
