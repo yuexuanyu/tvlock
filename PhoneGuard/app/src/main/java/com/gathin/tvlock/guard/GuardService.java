@@ -518,9 +518,17 @@ public class GuardService extends Service {
         if (!caughtUp && !inChallenge) {
             if (GuardState.earnMode(this)) {
                 GuardState.addEarnTodayUsedMs(this, delta);
+                // 4.4.16：挣时长模式不再调 addUsedMs，而 K_REST_MS 只挂在 addUsedMs 里，
+                // 休息倒计时会被冻结；单独补推进休息累计。
+                GuardState.addRestMs(this, delta);
             } else {
                 GuardState.addUsedMs(this, delta);
             }
+        } else if (!caughtUp && inChallenge) {
+            // 4.4.16：闯关时观看时长不累计（护眼/学习不算使用时长），但休息计时照常，
+            // 否则 rest_acc_ms 冻结，「闯关时护眼继续」的承诺实际不成立
+            // （2026-12-23 phone-timer 运行时复核发现）。
+            GuardState.addRestMs(this, delta);
         }
 
         // 到点弹题（3 秒防抖，避免连续弹）

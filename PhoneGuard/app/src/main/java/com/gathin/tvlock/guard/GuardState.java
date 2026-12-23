@@ -1194,6 +1194,26 @@ public final class GuardState {
     }
 
     /**
+     * 4.4.16：只推进「距离下次休息」的累计（{@link #restAccMs}），不动观看时长/余额。
+     *
+     * <p>背景：{@link #addUsedMs} 是唯一写 {@code K_REST_MS} 的地方，而
+     * {@code GuardService} 在闯关（{@code inChallenge}）和挣时长（{@link #addEarnTodayUsedMs}）
+     * 两条路径上都不会调 {@code addUsedMs}，导致这两种情况下休息倒计时被冻结，
+     * 与「闯关时护眼/休息仍生效」的实现承诺相反（2026-12-23 phone-timer 取证发现）。
+     * 这两个场景下观看时长本来就不该累计，但休息累计必须继续走，故拆出此方法单独调用。
+     *
+     * <p>不调用 {@code noteWindowWatch}：窗口累计只属于观看时长，由调用方按各自路径负责。
+     */
+    public static void addRestMs(Context ctx, long delta) {
+        if (delta <= 0) {
+            return;
+        }
+        rollDay(ctx);
+        SharedPreferences p = prefs(ctx);
+        p.edit().putLong(K_REST_MS, p.getLong(K_REST_MS, 0L) + delta).apply();
+    }
+
+    /**
      * 剩余可用毫秒。
      * 挣时长模式 = balance（可能为 0，此时该锁）；
      * 固定模式 = watch_minutes - used_ms（旧行为，不变）。
