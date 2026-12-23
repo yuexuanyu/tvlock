@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.CountDownTimer;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -57,6 +58,8 @@ public class RestActivity extends Activity {
     private static final int KEY_FOCUS = Design.FOCUS;
     /** ① + ② 固定 34 秒，③ 是总时长扣掉这段。 */
     private static final long INTRO_MS = 34_000L;
+    /** 口令框弹起后的去抖窗口：窗口内的首个按键不计入校验，防止误触即锁。 */
+    private static final long DEBOUNCE_MS = 400L;
 
     private LinearLayout root;
     private TextView big;
@@ -77,6 +80,8 @@ public class RestActivity extends Activity {
     private boolean dayOver;
     private boolean windowLock;
     private boolean scheduleLock;
+    /** 口令框刚弹起的 400ms 内吞掉首个按键：孩子/遥控器误触一个数字不该直接锁死。 */
+    private long pinFirstIgnoreUntil = 0L;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -378,6 +383,9 @@ public class RestActivity extends Activity {
             firstAction.setNextFocusUpId(zero.getId());
 
             dialog.setOnShowListener(d -> {
+                Log.i("GateDiag", "REST pin dialog shown");
+                // 口令框刚弹起的 400ms 内吞掉首个按键：孩子/遥控器误触一个数字不该直接锁死。
+                pinFirstIgnoreUntil = SystemClock.uptimeMillis() + DEBOUNCE_MS;
                 boolean okFocus = firstKey[0] != null && firstKey[0].requestFocus();
                 if (!okFocus) {
                     firstAction.requestFocus();
@@ -395,6 +403,11 @@ public class RestActivity extends Activity {
     private void onPinKey(GateState gate, boolean fixed, int digit,
                           StringBuilder buf, TextView echo, TextView tip,
                           AlertDialog dialog) {
+        // 刚弹框的窗口内，首个误触数字直接吞掉，不计入校验/失败（防止误触即锁）。
+        if (SystemClock.uptimeMillis() < pinFirstIgnoreUntil) {
+            Log.i("GateDiag", "REST pin key debounce ignore digit=" + digit);
+            return;
+        }
         if (gate.pinLocked()) {
             dialog.dismiss();
             hint("口令已锁定，请等 " + lockLeft(gate) + " 后再试");
