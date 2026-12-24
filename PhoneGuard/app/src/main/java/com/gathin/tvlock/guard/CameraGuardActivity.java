@@ -212,6 +212,9 @@ public class CameraGuardActivity extends Activity {
         }, "cam-trial").start();
     }
 
+    /** 4.4.16 真机修复：本页此前从不申请 CAMERA 运行时权限（全库只有本页的保存入口会启动相机前台服务）。 */
+    private static final int REQ_CAMERA = 77;
+
     /** 保存：把界面上的值写入配置，并按需启停相机服务。 */
     private void onSave() {
         if (licState == LIC_UNKNOWN) {
@@ -223,6 +226,42 @@ public class CameraGuardActivity extends Activity {
             return;
         }
         boolean wantCam = camSwitch != null && camSwitch.isChecked();
+        if (wantCam && !hasCameraPermission()) {
+            // 华为真机实测：android.permission.CAMERA granted=false，开关勾着但 CameraGuardService.start()
+            // 只会返回「没有相机权限…」。先弹系统授权，回调里再落配置。
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        applySave(wantCam);
+    }
+
+    private boolean hasCameraPermission() {
+        return checkSelfPermission(android.Manifest.permission.CAMERA)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_CAMERA) {
+            return;
+        }
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            applySave(camSwitch != null && camSwitch.isChecked());
+        } else {
+            // 拒绝权限：开关自动弹回关闭，不保存 cam_on（docs/43 §11 第 2 项）。
+            if (camSwitch != null) {
+                camSwitch.setChecked(false);
+            }
+            GuardState.setCamOn(this, false);
+            Toast.makeText(this, "没有相机权限，距离与姿势提醒打不开", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 权限确认后真正落盘并启停相机服务。 */
+    private void applySave(boolean wantCam) {
         GuardState.setCamPosture(this, camPosture != null && camPosture.isChecked());
         GuardState.setCamWalk(this, camWalk != null && camWalk.isChecked());
         GuardState.setCamEat(this, camEat != null && camEat.isChecked());
