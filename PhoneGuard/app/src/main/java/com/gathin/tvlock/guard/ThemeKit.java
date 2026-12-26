@@ -62,6 +62,9 @@ public final class ThemeKit {
     private static final int NIGHT_DIALOG_BG = 0xFF14203A;
     private static final int NIGHT_DIALOG_TXT = 0xFFE8EEF9;
     private static final int NIGHT_DIALOG_SUB = 0xFFA9B8D1;
+    /** 夜间弹层上暗色业务状态字的浅色映射（2026-12-26 WCAG 复核）。 */
+    private static final int NIGHT_BAD_TXT = 0xFFFF9EB0;   // 压 #243453 = 6.37:1
+    private static final int NIGHT_OK_TXT  = 0xFF7BE0B8;   // 压 #243453 = 7.80:1
 
     private ThemeKit() {
     }
@@ -270,10 +273,10 @@ public final class ThemeKit {
         if (v == null) return;
         if (v instanceof TextView) {
             TextView t = (TextView) v;
-            // 保留业务方刻意设置的彩色状态字（绿/红/蓝），只把「深色默认字」提亮
-            int cur = t.getCurrentTextColor();
-            if (isNearBlack(cur) || Color.red(cur) == Color.green(cur)) {
-                t.setTextColor(dialogText(ctx));
+            // 深色默认字与暗色业务字（墨蓝/深红/深绿/灰蓝）在夜间压暗表面上都会掉到 1.1–3.1:1，统一映射到浅色
+            int night = nightText(t.getCurrentTextColor(), ctx);
+            if (night != 0) {
+                t.setTextColor(night);
             }
         }
         if (v instanceof ViewGroup) {
@@ -282,6 +285,18 @@ public final class ThemeKit {
                 forceLightText(g.getChildAt(i), ctx);
             }
         }
+    }
+
+    /** 返回夜间模式下该文字色的安全替代色；白天或无需转换时返回 0。 */
+    private static int nightText(int cur, Context ctx) {
+        if (!isNight(ctx)) return 0;
+        int argb = cur | 0xFF000000;
+        if (argb == KidsUi.INK || argb == 0xFF1F3B73) return NIGHT_DIALOG_TXT;
+        if (argb == KidsUi.BAD_TXT || argb == Ui.BAD_TXT) return NIGHT_BAD_TXT;
+        if (argb == KidsUi.OK_TXT || argb == Ui.GOOD_TXT) return NIGHT_OK_TXT;
+        if (argb == KidsUi.MUTED || argb == Ui.SUB) return NIGHT_DIALOG_SUB;
+        if (isNearBlack(cur) || Color.red(cur) == Color.green(cur)) return dialogText(ctx);
+        return 0;
     }
 
     private static android.graphics.drawable.Drawable roundRect(int color, Context ctx) {

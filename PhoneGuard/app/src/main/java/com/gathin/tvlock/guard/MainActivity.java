@@ -1278,7 +1278,7 @@ public class MainActivity extends Activity {
         // 当前状态一眼可见（开关本身在 CameraGuardActivity 里管，这里只展示+跳转，避免两处状态打架）
         TextView visionState = new TextView(this);
         visionState.setTextSize(14);
-        visionState.setTextColor(GuardState.camOn(this) ? Ui.GREEN : P_SUB);
+        visionState.setTextColor(GuardState.camOn(this) ? Ui.GOOD_TXT : P_SUB);
         visionState.setText("当前状态：" + (GuardState.camOn(this) ? "已开启" : "未开启")
                 + "（点下面按钮开启/关闭）");
         visionState.setPadding(0, dp(4), 0, dp(10));

@@ -200,7 +200,8 @@ public class ChallengeMapActivity extends Activity {
                     LinearLayout cell = new LinearLayout(this);
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setBackground(Ui.round(has ? KidsUi.OK_BG : 0xFFE3EAF5, 12, this));
+                    // 2026-12-26 WCAG：未解锁勋章名 10sp 压 0xFFE3EAF5 仅 4.42:1，提亮底到 0xFFF0F4FA（4.85:1）
+                    cell.setBackground(Ui.round(has ? KidsUi.OK_BG : 0xFFF0F4FA, 12, this));
                     TextView ic = new TextView(this);
                     ic.setText(has ? b.optString("icon", "🏅") : "🔒");
                     ic.setTextSize(18);

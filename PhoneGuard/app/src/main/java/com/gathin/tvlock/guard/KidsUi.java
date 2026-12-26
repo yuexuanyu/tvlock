@@ -311,14 +311,15 @@ public final class KidsUi {
         nm.setText(name);
         nm.setTextSize(23);
         nm.setTypeface(Typeface.DEFAULT_BOLD);
-        nm.setTextColor(Color.WHITE);
-        nm.setShadowLayer(dp(ctx, 1), 0, dp(ctx, 1), 0x55000000);
+        // 2026-12-26 WCAG：浅蓝渐变 + 白光晕上白字仅 1.20–1.66:1（23sp bold 大字也不达 3:1），改用 INK（6.53–9.08:1）
+        nm.setTextColor(INK);
+        nm.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
         col.addView(nm);
 
         TextView sub = new TextView(ctx);
         sub.setText(subtitle);
         sub.setTextSize(14);
-        sub.setTextColor(0xEEFFFFFF);
+        sub.setTextColor(INK);
         col.addView(sub);
 
         root.addView(col, new FrameLayout.LayoutParams(

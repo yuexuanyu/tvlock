@@ -160,7 +160,8 @@ public class CameraGuardActivity extends Activity {
                         ? (desc.startsWith("已开通") ? desc : ("已开通 · " + desc))
                         : ("未开通 · " + desc);
                 statusView.setText(text);
-                statusView.setTextColor(ok ? Ui.GREEN : Ui.BAD_TXT);
+                // 2026-12-26 WCAG：Ui.GREEN 填充色压浅底仅 1.75:1，状态文字改用 GOOD_TXT（4.80:1）
+                statusView.setTextColor(ok ? Ui.GOOD_TXT : Ui.BAD_TXT);
             }
             if (trialBtn != null) {
                 boolean canTrial = !ok && "not_started".equals(

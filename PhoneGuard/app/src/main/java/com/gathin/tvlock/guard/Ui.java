@@ -28,8 +28,9 @@ public final class Ui {
     // 2.9.54：对比度修偏（WCAG AA 实测）
     //   SUB #8C9AB5 on 白=2.84:1、on BG=2.53:1  → 全 App 20 处 13sp 说明文字不达标
     //   白字 on PRIMARY #54A0FF=2.68:1          → 主按钮字难读
-    // 改用：#667795（白底 4.53:1）/ #2563BE（白字 5.82:1）
-    public static final int SUB       = Color.parseColor("#667795"); // 次文字（AA 达标）
+    // 2026-12-26 WCAG 复核：#667795 只在纯白 4.53:1，压在 BG/SOFT/CARD 等米黄浅底只有 3.86–4.44:1；
+    //   改 #566681（最差浅底 SOFT 4.95:1）一次覆盖 40+ 处次级文字。主色不变 #2563BE（白字 5.82:1）。
+    public static final int SUB       = Color.parseColor("#566681"); // 次文字（浅底 AA 达标）
     public static final int PRIMARY   = Color.parseColor("#2563BE"); // 主色 深蓝（白字 5.82:1）
     public static final int PRIMARY_DK= Color.parseColor("#1E4F9C"); // 主色按下/深蓝字
     public static final int SOFT      = Color.parseColor("#FDEBC8"); // 沙色底（未选中）
