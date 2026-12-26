@@ -62,16 +62,14 @@ public class LearnActivity extends Activity {
     // 例题动画。
     private MathFigureView animFigure;
     private TextView animSay;
+    private TextView animPlayBtn;
     private JSONObject anim;
     private int animStep = 0;
     private int animCount = 1;
     private final Handler animHandler = new Handler(Looper.getMainLooper());
     private final Runnable animRunnable = new Runnable() {
         @Override public void run() {
-            if (animStep + 1 < animCount) {
-                stepAnim(1, false);
-                animHandler.postDelayed(this, 2800L);
-            }
+            autoAnimStep();
         }
     };
 
@@ -397,10 +395,11 @@ public class LearnActivity extends Activity {
             spacer(8);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            TextView prev = animButton("上一步", () -> stepAnim(-1, false));
-            TextView replay = animButton("重播", () -> stepAnim(0, true));
+            TextView prev = animButton("上一步", () -> manualAnimStep(-1));
+            TextView replay = animButton("重播", () -> startAnimAuto(true));
             TextView play = animButton("播放", () -> togglePlay());
-            TextView next = animButton("下一步", () -> stepAnim(1, false));
+            TextView next = animButton("下一步", () -> manualAnimStep(1));
+            animPlayBtn = play;
             focusRight(prev, replay);
             focusLeft(replay, prev);
             focusRight(replay, play);
@@ -413,7 +412,8 @@ public class LearnActivity extends Activity {
             row.addView(next);
             root.addView(row);
             focusables.add(prev); focusables.add(replay); focusables.add(play); focusables.add(next);
-            stepAnim(0, false);
+            renderAnimStep(0);
+            syncAnimControls();
         } else {
             add(text("这道例题用文字讲解：", Design.T_LABEL, Design.TEXT_DIM, 0));
             spacer(6);
@@ -448,16 +448,49 @@ public class LearnActivity extends Activity {
     }
 
     private void togglePlay() {
-        if (animHandler.hasCallbacks(animRunnable)) {
-            animHandler.removeCallbacks(animRunnable);
+        if (animHandler.hasCallbacks(animRunnable)) stopAnimAuto();
+        else startAnimAuto(false);
+    }
+
+    private void syncAnimControls() {
+        if (animPlayBtn == null) return;
+        animPlayBtn.setText(animHandler.hasCallbacks(animRunnable) ? "暂停"
+                : (animStep >= animCount - 1 ? "重播" : "播放"));
+    }
+
+    private void stopAnimAuto() {
+        animHandler.removeCallbacks(animRunnable);
+        syncAnimControls();
+    }
+
+    private void startAnimAuto(boolean fromStart) {
+        if (anim == null) return;
+        animHandler.removeCallbacks(animRunnable);
+        if (fromStart || animStep >= animCount - 1) renderAnimStep(0);
+        animHandler.postDelayed(animRunnable, 2800L);
+        syncAnimControls();
+    }
+
+    private void manualAnimStep(int delta) {
+        if (anim == null) return;
+        stopAnimAuto();
+        renderAnimStep(animStep + delta);
+        syncAnimControls();
+    }
+
+    private void autoAnimStep() {
+        if (anim == null) { stopAnimAuto(); return; }
+        if (animStep + 1 < animCount) {
+            renderAnimStep(animStep + 1);
+            animHandler.postDelayed(animRunnable, 2800L);
         } else {
-            animHandler.post(animRunnable);
+            stopAnimAuto();
         }
     }
 
-    private void stepAnim(int delta, boolean startPlay) {
+    private void renderAnimStep(int target) {
         if (anim == null) return;
-        int next = Math.max(0, Math.min(animCount - 1, animStep + delta));
+        int next = Math.max(0, Math.min(animCount - 1, target));
         animStep = next;
         if (animFigure != null) animFigure.setStep(next, true);
         if (animSay != null) {
@@ -465,7 +498,6 @@ public class LearnActivity extends Activity {
             animSay.setText(say);
             if (feedback != null) feedback.say(say);
         }
-        if (startPlay) animHandler.post(animRunnable);
     }
 
     private int animStepCount(JSONObject anim) {
